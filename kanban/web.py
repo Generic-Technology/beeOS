@@ -3408,10 +3408,16 @@ const RADIAL_ARC_SLACK = 18;
 // × radial-center 的 scale。绕行时它跟别的卡片一样是障碍。
 const RADIAL_CENTER_CARD_W = 108 * 1.14;
 const RADIAL_CENTER_CARD_H = 72 * 1.14;
-const RADIAL_PAD = 30;
+// 画布四周的余量：虚线框离画布边多远。
+// **小一点**：画布是按高度卡满的（k = 可视高度 / 画布高度），
+// 画布每矮 1px，图就大一点；而画布矮下来的那部分，
+// 正好是图上方那条**空带**（框上方那一大片）。
+const RADIAL_PAD = 10;
 // BeeBox Map 边界离卡片多远
-const FIELD_PAD = 26;
-// 立方体 3D 投影探出卡片上沿的高度：画布按卡片量高不够，得给它留出来
+const FIELD_PAD = 18;
+// 立方体 3D 投影探出卡片上沿的高度：画布按卡片量高不够，得给它留出来。
+// **这一块不能省**：省了，最上面那只盒子的立方体就被画布削平了
+// （看着像立方体被切了一刀）。
 const CUBE_ALLOW = 46;
 
 // 从盒子中心沿单位方向 (ux,uy) 走到盒子外框的那个点
