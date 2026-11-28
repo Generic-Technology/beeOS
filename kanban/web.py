@@ -687,7 +687,11 @@ HTML_PAGE = f"""<!DOCTYPE html>
   }}
   .side-task-meta {{
     font-size: 10px; color: #94a3b8; font-weight: 400;
-    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    /* **换行，不截断**：这行是「谁 · 哪个编号 · 几只盒子 · 什么时候」——
+       截掉哪一段都是信息。而 nowrap 更糟：它的最小宽度会一路传到栏宽上，
+       整条左栏被撑宽（260 → 375），中栏被挤瘦。
+       换行：栏宽守住设计值，信息也全在。 */
+    line-height: 1.45;
   }}
   .side-task-dots {{ display: flex; gap: 3px; margin-top: 2px; }}
   .side-task-dot {{
@@ -2830,8 +2834,14 @@ function fitRadial() {{
     availH -= (parseFloat(cs.marginTop) || 0) + (parseFloat(cs.marginBottom) || 0);
   }}
   let k = Math.max(0.6, Math.min(1, avail / W));
-  // 高度那条的下限松一点（0.45）：宁可小一点，也要**一屏看全整个环**——
-  // 看一半的图比看一张小图更让人以为「就这些了」。
+  // 高度那条的下限 0.45：**再小就读不清了**。
+  // 低于这个比例时，宁可让读者滚一下（图的上面那段还在画面里），
+  // 也不把整张环缩成一团——缩到 0.3 就没人读得动接线了。
+  //
+  // 正常窗口下这条用不上：视口够高就能一屏看全（k = 可视高度 / 画布高度）。
+  // **图的大小是按视口高度定的**——窗口矮 100px，图就小一截，
+  // 所以验收时的视口高度要跟用户浏览器里的**实际视口**一样（浏览器边框
+  // 不算页面高度），否则拿无头浏览器的整屏截图去比，量到的是另一张图。
   if (availH > 0) k = Math.max(0.45, Math.min(k, availH / H));
   if (k < 1) {{
     // **缩放加在画布上，不是加在这一层上**。
