@@ -445,16 +445,19 @@ def test_the_field_boundary_is_drawn_and_follows_the_cards():
     )
 
 
-def test_the_boundary_is_labelled_with_the_products_own_name():
-    """边界上写的是 **BeeBox Map**——产品自己的名字，不自造词
+def test_the_boundary_is_labelled_with_the_scope_it_delimits():
+    """虚线框角上写的是 **Scope**——它标的是「这个范围到哪儿为止」
 
-    「活儿」「场」这类自造词，业务方看不懂，还得再解释一遍；
-    而产品名（BeeBox）本来就在标题里出现过，是现成的词。
+    **为什么不是「BeeBox Map」**：框上方那行标题已经写着
+    「<范围> 协作范围的 BeeBox Map」——角标再说一遍是**同一句话说两遍**；
+    而且它**答错了问题**：角标要回答的是「**这条虚线是谁的边界**」，
+    不是「这张图叫什么」（标题已经说了）。
 
-    **标签里不该再写范围名**：框上方那行标题已经说了
-    「<范围> 协作范围的 BeeBox Map」，框角上再来一遍是同一句话说两遍，
-    而且框上那份更弱——少了「协作范围」这个限定，
-    「Learning · BeeBox Map」读起来像产品名的一部分。
+    **也不写范围名**（WMS 仓储）：标题已经说了，框角再说一遍是同一句话两遍，
+    而且框上那份**更弱**（少了「协作范围」这个限定）。
+
+    **不用自造词**（「场」「活儿」）：业务方看不懂，还得再解释一遍。
+    「Scope」是这套系统自己的词（fulfillment scope / 协作边界）。
     """
     import kanban.web as W
 
@@ -462,9 +465,11 @@ def test_the_boundary_is_labelled_with_the_products_own_name():
     label_lines = [ln for ln in page.splitlines() if "const fieldLabel" in ln]
     assert label_lines, "边界标签那一行不见了——框角上的字是怎么来的？"
     label = label_lines[0]
-    assert "BeeBox Map" in label, "边界的标签应该用产品自己的名字"
-    assert "scope" not in label, (
-        "边界的标签不该再写范围名——框上方标题已经写了"
-        "「<范围> 协作范围的 BeeBox Map」，框角再说一遍是同一句话说两遍"
+    assert "'Scope'" in label, (
+        "边界的标签应该写 Scope（它标的是这个范围到哪儿为止）"
+    )
+    assert "BeeBox Map" not in label, (
+        "角标别再写「BeeBox Map」——标题已经写着「<范围> 协作范围的 BeeBox Map」，"
+        "角标再说一遍是同一句话说两遍，而且答错了问题"
     )
     assert "' · 场'" not in page, "别再用自造的词「场」当标签"
