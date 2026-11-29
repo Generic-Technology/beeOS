@@ -1420,11 +1420,13 @@ def _js_let(name: str) -> str:
     raise AssertionError(f"HTML_PAGE 里找不到状态变量 {name}")
 
 
-def _render_rail_html(**data_overrides) -> str:
+def _render_rail_html(task: str = "", **data_overrides) -> str:
     """在 node 里真跑页面上的 renderRailColumn（右栏），把它吐出来的 HTML 拿回来
 
     右栏跟左栏**共用同一套 Tab 机制**——所以它得用同一套判据验，
     而且验的是它自己那份注册表（RAIL_TABS）。
+
+    `task` 用来切「选中了任务」那个视图（那时轨迹是**这件任务里**那次运行）。
     """
     import shutil
     import subprocess
@@ -1449,7 +1451,7 @@ def _render_rail_html(**data_overrides) -> str:
             "function scopeBoxIds(data) { return new Set(['wms_ops_box']); }",
             "function currentScopeLabel() { return 'WMS 仓储'; }",
             "function fmtClock(at) { return '11-25 08:53'; }",
-            "let _task = '';",
+            "let _task = " + json.dumps(task) + ";",
             "const DATA = " + json.dumps(data, ensure_ascii=False) + ";",
             "console.log(renderRailColumn(DATA));",
         ]
@@ -1840,14 +1842,44 @@ class TestHomepageIsQuieterAndTheViewIsATabBar:
         assert "任务列表" not in rail, "任务列表是左栏的功能，别混进右栏"
         assert "操作轨迹" not in side, "操作轨迹是右栏的功能，别混进左栏"
 
+    def test_the_rail_only_explains_itself_when_it_differs(self):
+        """右栏那行提示，**只在它跟默认不一样的时候**才出现
+
+        一般视图：Tab 叫「操作轨迹」，每张卡是「盒子名 + 时间 + op 列表」，
+        而且每只盒子**只列一条**——「每只盒子最近一次履约的 op 执行顺序」
+        是把眼前就有的东西又说一遍 → **不写**。
+
+        选了任务时：给的是**这件任务里那次运行**的轨迹，
+        不是盒子最近一次（盒子后来又跑过别的任务）→ **必须写**，
+        而且不能照抄「最近一次」那个说法（在任务视图里它是另一回事）。
+        """
+        general = _render_rail_html()
+        assert 'class="panel-note"' not in general, (
+            "一般视图不用解释「每只盒子最近一次」——每只盒子只列一条，"
+            "列出来的那条就是它"
+        )
+
+        in_task = _render_rail_html(task="req_set_nl_3f6f10b5")
+        assert 'class="panel-note"' in in_task, (
+            "选了任务时必须说明这是**这件任务里**那次运行的轨迹——"
+            "不是盒子最近一次（它后来又跑过别的任务）"
+        )
+        note = re.search(r'<div class="panel-note">([^<]*)</div>', in_task)
+        assert note and "这件任务里" in note.group(1), (
+            "任务视图的说明要写明是「这件任务里」"
+        )
+        assert "最近一次" not in (note.group(1) if note else ""), (
+            "任务视图里别说「最近一次」——那是盒子最近一次，不是这件任务那次"
+        )
+
     def test_the_rail_title_lives_on_the_tab_not_in_the_panel(self):
         """右栏的「操作轨迹」住在 Tab 条上，面板里不许再写一遍
 
         同一个名字一屏出现两次就是噪音；而且它是**同一份信息两处**
         ——两份事实迟早不一致。
 
-        面板里那个「口径」小字**不写范围**：范围写在中栏的范围 chip 上，
-        右栏再说一遍就是同一份信息的第二遍。
+        面板里那行「口径」小字（什么时候出现、说什么）由另一条守卫管
+        （`test_the_rail_only_explains_itself_when_it_differs`）。
         """
         html = _render_rail_html(op_trails=[{
             "box_id": "wms_ops_box", "display_name": "WMS Ops Box",
@@ -1858,15 +1890,6 @@ class TestHomepageIsQuieterAndTheViewIsATabBar:
         assert html.count("操作轨迹") == 1, (
             "「操作轨迹」出现 "
             f"{html.count('操作轨迹')} 次——它住在 Tab 条上，面板里别再写一遍"
-        )
-        note = re.search(r'<div class="panel-note">([^<]*)</div>', html)
-        assert note, "右栏没有口径说明行"
-        assert "WMS 仓储" not in note.group(1), (
-            f"右栏的口径说明又写了一遍范围（{note.group(1)!r}）——"
-            "范围写在中栏的「范围」chip 上"
-        )
-        assert "最近一次履约" in note.group(1), (
-            "右栏的口径说明要写清这一栏给的是什么"
         )
 
     def test_the_task_list_tab_is_registered_with_its_label(self):
