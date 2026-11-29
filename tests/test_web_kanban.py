@@ -1647,7 +1647,8 @@ SCOPE_LAYOUTS = {
 }
 
 
-def _run_filters(scope_layouts: dict, view: str, scope_id: str, task: str = "") -> str:
+def _run_filters(scope_layouts: dict, view: str, scope_id: str,
+                  task: str = "", opts: dict | None = None) -> str:
     """在 node 里真跑 renderFilters，返回它吐出的 HTML。
 
     用 HTML_PAGE 里的真源码，不抄一份到 Python——抄的那份和页面上的那份
@@ -1680,7 +1681,8 @@ def _run_filters(scope_layouts: dict, view: str, scope_id: str, task: str = "") 
             # 少了这一行，node 里就是 ReferenceError——守卫会因为一个
             # 跟被测行为无关的缺失而红，久了就没人信它了。
             "let _task = " + json.dumps(task) + ";",
-            "console.log(JSON.stringify(renderFilters(" + json.dumps(data) + ")));",
+            "console.log(JSON.stringify(renderFilters(" + json.dumps(data)
+              + ", " + json.dumps(opts or {}) + ")));",
         ]
     )
     proc = subprocess.run(
@@ -1890,6 +1892,63 @@ class TestHomepageIsQuieterAndTheViewIsATabBar:
         assert html.count("操作轨迹") == 1, (
             "「操作轨迹」出现 "
             f"{html.count('操作轨迹')} 次——它住在 Tab 条上，面板里别再写一遍"
+        )
+
+    def test_the_filters_collapse_to_one_line_when_the_map_needs_the_height(self):
+        """拓扑视图里筛选条折叠成一行摘要——那 97px 要让给图
+
+        图是按可视高度卡满的（k = 可视高度 / 画布高度）：
+        筛选条原来横在画面**上面**一整行（97px），固定头因此一直占着高度。
+        挪进地图的左边侧栏并折叠后，固定头空出来 → 图大 21%。
+
+        折叠态仍然要**一眼看得出当前选择**（视图 · 范围），
+        并且能点开展开——折叠不是「藏起来」。
+        """
+        collapsed = _run_filters(
+            SCOPE_LAYOUTS, "topology", "WMS", opts={"collapsed": True}
+        )
+        assert 'class="filter-toggle"' in collapsed, (
+            "折叠态要有一个开关（点开才展开）"
+        )
+        assert "data-filter-toggle" in collapsed, "开关要能被点到"
+        # 当前选择仍然一眼可见
+        assert "拓扑" in collapsed and "WMS" in collapsed, (
+            f"折叠态也要写清当前选择（{collapsed!r}）"
+        )
+        # 芯片收起来了（不然折叠了个什么）
+        assert "seg-item" not in collapsed, (
+            "折叠态不该还带着芯片——那就不是折叠"
+        )
+
+    def test_the_expanded_filters_still_carry_every_chip_and_a_collapse_switch(self):
+        """展开态：芯片全在 + 还能再收起
+
+        收起是为了让位，**不是**把选择藏起来——
+        展开时必须能再收回去。
+        """
+        expanded = _run_filters(
+            SCOPE_LAYOUTS, "topology", "WMS", opts={"collapsible": True}
+        )
+        assert "seg-item" in expanded, "展开态要有芯片"
+        assert 'class="filter-toggle"' in expanded, "展开态也要有收起开关"
+        assert "data-filter-toggle" in expanded, "收起开关要能被点到"
+
+    def test_the_topology_view_leaves_the_fixed_head_empty(self):
+        """拓扑视图：固定头**留空**，筛选条进地图的左边侧栏
+
+        那 97px 是竖向空间，而图是按可视高度卡满的——
+        固定头一直占着它，图就永远小一截。
+        （网格视图里没有地图侧栏可放，筛选条仍在固定头 ✓）
+
+        这里查的是**接线**（谁把什么写进哪里），所以看源码；
+        筛选条本身的形态由上面两条在 node 里真跑验。
+        """
+        render = _extract_js_function("render")
+        assert "topology ? '' : renderFilters(data)" in render, (
+            "拓扑视图的固定头应该留空——那 97px 要让给图"
+        )
+        assert "renderFilters(data, { collapsed:" in render, (
+            "拓扑视图的筛选条应该交给地图的左边侧栏（默认折叠）"
         )
 
     def test_the_task_list_tab_is_registered_with_its_label(self):

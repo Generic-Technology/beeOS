@@ -1112,6 +1112,30 @@ HTML_PAGE = f"""<!DOCTYPE html>
     gap: 14px 26px; margin-bottom: 20px;
     padding-bottom: 16px; border-bottom: 1px solid #e6ecf3;
   }}
+  /* 折叠态：一行摘要 + 开关。
+     拓扑视图里筛选条原来横在画面上面一整行（97px），而图是按可视高度
+     卡满的（k = 可视高度 / 画布高度）——那 97px 拿掉，图就大 21%。
+     折叠成一行摘要：范围和视图仍然一眼可见，点开才展开芯片。 */
+  .filter-summary {{ display: flex; gap: 8px; }}
+  .filter-toggle {{
+    appearance: none; cursor: pointer; font-family: inherit;
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 5px 10px; border-radius: 8px;
+    border: 1px solid #dbe3ec; background: #f8fafc;
+    font-size: 12px; font-weight: 600; color: #475569;
+  }}
+  .filter-toggle:hover {{ background: #eef2f7; color: #0f172a; }}
+  .filter-toggle:focus-visible {{ outline: 2px solid #0f766e; outline-offset: 1px; }}
+  .filter-caret {{ color: #94a3b8; font-size: 10px; }}
+  /* 筛选条搬进**地图的左边侧栏**时：竖着排，芯片窄了就换行。 */
+  .radial-side .filter-bar {{
+    flex-direction: column; gap: 10px; align-items: flex-start;
+    margin: 0; padding: 0; border: 0;
+  }}
+  .radial-side .filter-group {{ gap: 4px; width: 100%; }}
+  .radial-side .seg {{ flex-wrap: wrap; }}
+  .radial-side .seg-item {{ padding: 5px 10px; font-size: 12px; }}
+  .radial-side .filter-toggle {{ width: 100%; justify-content: center; }}
   .filter-group {{ display: flex; flex-direction: column; gap: 6px; }}
   .filter-label {{
     font-size: 10px; color: #94a3b8; letter-spacing: 0.1em;
@@ -2019,6 +2043,41 @@ let _view = _params.get('view') === VIEW_TOPOLOGY
 // 「WMS 协作边界 + 拓扑视图 + 库区那件任务」是一份能分享、能后退的状态。
 let _task = _params.get('task') || '';
 
+// ===== 筛选条的折叠 =====
+//
+// 拓扑视图里，筛选条搬进了**地图的左边侧栏**，默认收起成一行摘要
+// （点一下展开成芯片）——固定头空出来，那 97px 让给图，
+// 图就大 21%（图是按可视高度卡满的：k = 可视高度 / 画布高度）。
+//
+// 网格视图里筛选条仍在固定头、始终展开：那里没有地图要长，
+// 收起它没有好处。
+let _filtersOpen = false;
+
+// 折叠开关（委托在 document 上：开关可能在左栏的侧栏里，也可能在固定头里）
+function initFilterToggle() {{
+  document.addEventListener('click', (ev) => {{
+    if (!ev.target || !ev.target.closest) return;
+    const btn = ev.target.closest('[data-filter-toggle]');
+    if (!btn) return;
+    toggleFilters();
+  }});
+}}
+
+function toggleFilters() {{
+  _filtersOpen = !_filtersOpen;
+  const data = _lastData;
+  if (!data) return;
+  const {{ canRadial }} = currentScopeLayout(data.scope_layouts);
+  const isTopology = (_view === VIEW_TOPOLOGY && canRadial && !_task);
+  const head = document.getElementById('content-head');
+  if (head) head.innerHTML = isTopology ? '' : renderFilters(data);
+  // 左栏要重建（侧栏里的筛选条换了形态）——把签名抹掉，逼它重画
+  const side = document.getElementById('sidebar');
+  if (side) side.dataset.sig = '';
+  // 整页重画：图拿到的高度变了，缩放要按新的可视高度重算
+  render(data);
+}}
+
 // ===== 链接拼装 =====
 //
 // 三个 href 共用同一段查询串逻辑，且**查询串自己带上前导 '?'**。
@@ -2095,9 +2154,26 @@ const FILTER_VIEWS = [
   [VIEW_TOPOLOGY, '拓扑', '按接线画成环：谁交给谁、谁汇进中心'],
 ];
 
-function renderFilters(data) {{
+function renderFilters(data, opts) {{
   const {{ lay, canRadial }} = currentScopeLayout(data.scope_layouts);
   const scopeMembers = data.fulfillment_scopes || {{}};
+  const o = opts || {{}};
+  const scopeName = _scopeFilter === ALL_SCOPES ? '全部范围' : scopeLabel(_scopeFilter);
+  const viewLabel = (FILTER_VIEWS.find(v => v[0] === _view) || [null, _view])[1];
+
+  // **折叠态**：一行摘要 + 一个开关。
+  //
+  // 为什么要有这个形态：拓扑视图里，筛选条原来横在画面**上面**一整行（97px），
+  // 而图是按可视高度卡满的（k = 可视高度 / 画布高度）——
+  // 这 97px 拿掉，图就大 21%。折叠成一行摘要，范围和视图仍然一眼可见，
+  // 点开才展开芯片。
+  if (o.collapsed) {{
+    return '<div class="filter-summary">'
+      + '<button type="button" class="filter-toggle" data-filter-toggle'
+      + ' aria-expanded="false" title="展开视图 / 范围筛选">'
+      + esc(viewLabel) + ' · ' + esc(scopeName)
+      + '<span class="filter-caret">▾</span></button></div>';
+  }}
 
   let html = '<div class="filter-bar">';
 
@@ -2156,6 +2232,14 @@ function renderFilters(data) {{
       + '</a>';
   }}
   html += '</div></div>';
+
+  // 收起开关（只在**拓扑视图**里给：那里才需要把竖向空间让给图；
+  // 网格视图里筛选条在固定头上，展开了也占不着图的地方）。
+  if (o.collapsible) {{
+    html += '<button type="button" class="filter-toggle" data-filter-toggle'
+      + ' aria-expanded="true" title="收起筛选，把高度让给图">'
+      + '收起<span class="filter-caret">▴</span></button>';
+  }}
 
   html += '</div>';
   return html;
@@ -3107,6 +3191,8 @@ function captionHtml(box, opts) {{
 
 // ===== 履约盒子空间状态（跨 2s 刷新保持） =====
 let _boxState = {{ opStates: {{}}, token: null, artifact: null, running: false, tilt: null }};
+// 最近一次拿到的数据：折叠开关要**立刻**重画（不等下一轮 2 秒的刷新），
+// 而重画要数据。
 let _lastData = null;
 
 function layout2D(ops) {{
@@ -3497,7 +3583,7 @@ function splitHandoffs(layout) {{
 // 图上面那一行是竖向空间，而竖向才是这张图的瓶颈——
 // 图例占一整行，图就得缩一截才塞得下（缩小的图看不清接线）。
 // 左栏是地图居中后空出来的那一块，白拿。
-function renderRadial(layout, stats, titleHtml) {{
+function renderRadial(layout, stats, titleHtml, sideExtra) {{
   const n = layout.ring.length;
   const byId = {{}};
   for (const s of stats) byId[s.box_id] = s;
@@ -3778,6 +3864,7 @@ function renderRadial(layout, stats, titleHtml) {{
   return `<div class="radial-wrap"><div class="radial-stage">
     <div class="radial-side">
       ${{sideTitle}}
+      ${{sideExtra || ''}}
       ${{legend}}
     </div>
     <div class="radial-host">
@@ -5377,12 +5464,6 @@ function render(data) {{
   const scrollEl = ensureContentShell();
   const prevScrollTop = scrollEl.scrollTop;
   if (data.box_stats && data.box_stats.length > 0) {{
-    // 顶部筛选条贴在内容正上方——它俩（视图 / 范围）控制的就是下面这块画面。
-    // 单盒详情页不画：那里没有「摆哪些盒子」「怎么摆」的选择，筛选条是纯噪音。
-    // 筛选条住在**固定头**里——它俩（视图 / 范围）控制的就是下面那块画面，
-    // 画面滚下去时选择器也得看得见。
-    const headEl = document.getElementById('content-head');
-    if (headEl) headEl.innerHTML = renderFilters(data);
     // **视图由读者选，范围由接线决定能不能画**——两个轴独立。
     // 以前这里是 `lay.layout === 'radial' ? 环形 : 平铺`：点范围 chip 顺手
     // 换掉整页布局，读者以为在筛选、实际在换页面，URL 里也看不出视图变了。
@@ -5392,6 +5473,17 @@ function render(data) {{
     // 选了任务时同理：拓扑画的是**协作边界的接线**（一个环），这件任务只牵了
     // 其中几只盒子——环上缺段还叫拓扑，那是骗人。所以任务一律平铺。
     const topology = (_view === VIEW_TOPOLOGY && canRadial && !_task);
+    // 顶部筛选条贴在内容正上方——它俩（视图 / 范围）控制的就是下面这块画面。
+    // 单盒详情页不画：那里没有「摆哪些盒子」「怎么摆」的选择，筛选条是纯噪音。
+    // 筛选条住在**固定头**里——它俩（视图 / 范围）控制的就是下面那块画面，
+    // 画面滚下去时选择器也得看得见。
+    //
+    // **拓扑视图例外**：筛选条搬进**地图的左边侧栏**（默认折叠成一行摘要），
+    // 固定头整个空出来——那 97px 是竖向空间，而图是按可视高度卡满的，
+    // 拿掉它图就大 21%。网格视图里没有侧栏可放，筛选条仍在固定头。
+    const headEl = document.getElementById('content-head');
+    _lastData = data;
+    if (headEl) headEl.innerHTML = topology ? '' : renderFilters(data);
     if (topology) {{
       // 标题也跟着**形状**走：放射形状里说「环上 N 只」是错的——
       // 那里根本没有环，源盒是排成一行、各自直投汇点。
@@ -5406,7 +5498,8 @@ function render(data) {{
         <span class="brand-case">BeeBox Map</span>
         <div class="radial-side-note">${{esc(shapeNote)}}</div>`;
       html += `<div class="section section-topology">${{
-        renderRadial(lay, data.box_stats, titleHtml)}}</div>`;
+        renderRadial(lay, data.box_stats, titleHtml,
+          renderFilters(data, {{ collapsed: !_filtersOpen, collapsible: true }}))}}</div>`;
     }} else {{
       if (_view === VIEW_TOPOLOGY && _task) {{
         html += `<div class="skeleton-note">这件任务走的是平铺，不是拓扑：
@@ -5498,6 +5591,7 @@ window.addEventListener('resize', () => {{
 }});
 syncHeadHeight();
 initColumnTabs();
+initFilterToggle();
 </script>
 </body>
 </html>

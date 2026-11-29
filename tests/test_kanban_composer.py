@@ -112,17 +112,26 @@ class TestTheMiddleColumnIsThreeSegments:
         assert ".sidebar" in code and ".rail" in code, "两侧栏规则不见了"
 
     def test_the_middle_column_is_head_scroll_and_composer(self):
-        """中栏 = 固定头（筛选条）+ 可滚画面 + 固定输入框。"""
+        """中栏 = 固定头 + 可滚画面 + 固定输入框。
+
+        **筛选条不进画面**：它控制的正是下面那块画面，
+        画面滚下去时它也得看得见。
+        两种位置：网格视图在**固定头**，拓扑视图在**地图的左边侧栏**
+        （默认折叠——那 97px 要让给图，而图是按可视高度卡满的）。
+        """
         shell = _extract_js_function("ensureContentShell")
-        assert 'id="content-head"' in shell, "中栏缺固定头（筛选条住这儿）"
+        assert 'id="content-head"' in shell, "中栏缺固定头"
         assert 'id="content-scroll"' in shell, "中栏缺可滚段"
         assert 'id="composer"' in shell, "中栏缺固定输入框"
 
-        # 筛选条必须进**固定头**，不能进可滚段——
-        # 它控制的正是下面那块画面，画面滚下去时它也得看得见。
+        # 筛选条必须进**固定头**（网格视图）或**地图的左边侧栏**（拓扑视图），
+        # 不能被拼进画面里——画面会带着它滚走。
         render = HTML_PAGE[HTML_PAGE.index("function render(data)") :]
-        assert 'headEl.innerHTML = renderFilters(data)' in render, (
-            "筛选条没写进固定头"
+        assert "headEl.innerHTML = topology ? '' : renderFilters(data)" in render, (
+            "网格视图的筛选条要写进固定头；拓扑视图则让给地图的侧栏"
+        )
+        assert "renderFilters(data, { collapsed:" in render, (
+            "拓扑视图的筛选条应该交给地图的左边侧栏（默认折叠）"
         )
 
     def test_the_scroll_position_survives_the_two_second_refresh(self):
@@ -140,11 +149,16 @@ class TestTheMiddleColumnIsThreeSegments:
         )
 
     def test_the_filter_bar_stays_out_of_the_scrolling_part(self):
-        """可滚段里不该混进筛选条。"""
+        """筛选条不许被拼进**画面**里。
+
+        它控制的正是下面那块画面，画面带着它滚走 =
+        读者正看图的时候，切换器滚没了。
+        它住在固定头（网格视图）或地图的左边侧栏（拓扑视图）✓。
+        """
         render = HTML_PAGE[HTML_PAGE.index("function render(data)") :]
         assert "scrollEl.innerHTML = html" in render, "画面没写进可滚段"
         assert "html += renderFilters(data)" not in render, (
-            "筛选条又被拼进画面里了——它该在固定头里"
+            "筛选条又被拼进画面里了——它该在固定头（网格）或地图的侧栏（拓扑）"
         )
 
 
