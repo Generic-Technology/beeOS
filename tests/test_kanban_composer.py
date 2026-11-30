@@ -1,9 +1,9 @@
-"""总览页「任务描述输入框」与中栏三段式的守卫
+"""总览页「任务描述输入框」与中栏两段式的守卫
 
 两件事在这里被钉住：
 
-1. **中栏 = 固定头 + 可滚画面 + 固定输入框**，且**整页不滚**
-   （左中右三栏各自内部滚）。
+1. **中栏 = 固定头 + 可滚画面**（输入框在左栏底部的浮窗里），
+   且**整页不滚**（左中右三栏各自内部滚）。
 2. **输入框按能力找投给谁**——读盒子自己声明的 `accepts_free_text`，
    **不按 box_id 硬编码**；当前范围里没有吃自然语言的盒子时，
    框必须是**禁用的**，并写明原因。
@@ -141,36 +141,61 @@ class TestTheMiddleColumnIsThreeSegments:
         )
 
     def test_the_submit_lives_in_the_task_column(self):
-        """提交任务在**左栏**（任务管理那栏），顶上一个按钮，点开才出交互区
+        """提交任务在**左栏底部**：一个浮钮 + 点开是**浮窗**
 
         三件事：
-        ① 入口按钮**常驻**在左栏顶上——「我现在要干一件事」这句话不该被滚走；
-        ② 交互区**默认收起**：不点它，左栏那块留给任务列表；
-        ③ 交互区在**稳定的容器**里（左栏的内容区会被重建——
+        ① 浮钮在左栏**底部**（不是顶上——顶上那个满宽的框看着像
+           「一个空输入框占着栏头」，栏头该回答的是「这一栏是什么」）；
+        ② 交互区是**浮窗**：盖在任务列表上，不推挤任何东西
+           （推挤 = 读者写需求时列表少一屏，自己写的字也被挤没了）；
+        ③ 浮钮和浮窗住在**静态容器**里（左栏的内容区会被重建——
            重建会清掉读者已经写下的那半句话）。
         """
         page = HTML_PAGE
-        assert 'id="sidebar-top"' in page, (
-            "左栏缺顶部区——提交任务的入口 + 交互区得有地方住"
+        assert 'id="sidebar-foot"' in page, (
+            "左栏缺底部区——提交任务的浮钮得有地方住"
         )
-        assert 'id="sidebar-body"' in page, (
-            "左栏的内容区（任务列表）要跟顶部区分开："
-            "内容区会重建，不能把读者写了一半的字一起冲掉"
+        assert 'id="composer-fab"' in page, (
+            "左栏底部缺那个「提交任务」的浮钮"
         )
+        assert 'id="composer-pop"' in page, (
+            "缺浮窗容器——交互区该是盖在任务列表上的浮窗，不该推挤列表"
+        )
+        assert 'id="sidebar-top"' not in page, (
+            "提交任务不该再占着左栏的顶上——那儿该是「这一栏是什么」"
+        )
+        # 浮钮在**底部**：它在 sidebar-body（任务列表）**之后**
+        body_at = page.index('id="sidebar-body"')
+        fab_at = page.index('id="composer-fab"')
+        assert fab_at > body_at, (
+            "浮钮跑到任务列表上面去了——它该在左栏的**下面**"
+        )
+
+        # 浮窗是浮层：定位脱离文档流 + 有定位基准
+        code = _strip_js_comments(HTML_PAGE)
+        assert ".composer-pop {" in code and "position: absolute" in code, (
+            "浮窗得是浮层（absolute），不然它会把任务列表推下去"
+        )
+        assert "body:not(.single-box) .sidebar { position: relative; top: auto; }" in code, (
+            "浮窗要有定位基准——左栏得是 relative；"
+            "而且 **top 必须清掉**：relative 也认 top，"
+            "留着 sticky 那句 top 偏移会把整条栏往下推，底部的浮钮被推出视口"
+        )
+
         composer = _extract_js_function("renderComposer")
-        assert "data-composer-toggle" in composer, (
-            "左栏顶上得有那个「提交任务」的按钮"
-        )
         assert "_composerOpen" in composer, (
-            "交互区要能开合（默认收起）"
+            "浮窗要能开合（默认收起）"
         )
-        # 内容区重建时，顶部区**不重建**
+        assert "pop.classList.toggle('is-open'" in composer, (
+            "开合只该改 class——重建会把读者写了一半的字冲掉"
+        )
+        # 内容区重建时，浮钮/浮窗**不重建**
         sidebar = _extract_js_function("ensureSidebar")
         assert "getElementById('sidebar-body')" in sidebar, (
             "任务列表该写进内容区，不是整条左栏一起换掉"
         )
         assert "renderComposer(data)" in sidebar, (
-            "顶部区（提交任务）要单独渲染"
+            "浮钮/浮窗（提交任务）要单独渲染"
         )
 
     def test_the_scroll_position_survives_the_two_second_refresh(self):

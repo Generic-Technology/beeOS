@@ -738,6 +738,12 @@ HTML_PAGE = f"""<!DOCTYPE html>
   @media (max-width: 760px) {{
     .page-body {{ flex-direction: column; }}
     .sidebar {{ position: static; flex: 1 1 auto; width: 100%; }}
+    /* 窄屏整页滚：浮窗不能挂在栏的底部（那在屏幕外），
+       改成钉在视口底下——像手机上的输入条。 */
+    .composer-pop {{
+      position: fixed; left: 12px; right: 12px; bottom: 12px;
+      width: auto; max-width: none;
+    }}
   }}
 
   /* 顶栏的 filter-bar / domain-bar 已经退役（连同 renderFilters、
@@ -1213,20 +1219,28 @@ HTML_PAGE = f"""<!DOCTYPE html>
        在某些浏览器里把栏拉下来一点。 */
     body:not(.single-box) .sidebar,
     body:not(.single-box) .rail {{
-      position: static;
       max-height: 100%;
       min-height: 0;
     }}
-    /* 左栏：顶部的提交区 + 下面的任务列表（列表自己滚） */
+    /* 左栏要是**定位基准**——浮窗（.composer-pop）挂在它的底部。
+       sticky 在这里没有意义（页面不滚），换成 relative 更干净。
+       但 **top 必须一起清掉**：relative 也认 top，
+       留着 sticky 那句 top: calc(头高 + 14px) 会把整条栏往下推
+       ——底部那枚浮钮就被推出视口了。 */
+    body:not(.single-box) .sidebar {{ position: relative; top: auto; }}
+    body:not(.single-box) .rail {{ position: static; }}
+    /* 左栏：上面的任务列表 + 底部的浮钮；列表自己滚 */
     body:not(.single-box) .sidebar {{
       gap: 10px;
-    }}
-    body:not(.single-box) .sidebar-top {{
-      flex: 0 0 auto;
     }}
     body:not(.single-box) .sidebar-body {{
       display: flex; flex-direction: column;
       flex: 1 1 auto; min-height: 0;
+    }}
+    body:not(.single-box) .sidebar-foot {{
+      flex: 0 0 auto;
+      display: flex; justify-content: flex-end;
+      padding-top: 2px;
     }}
     body:not(.single-box) .side-group {{
       display: flex; flex-direction: column;
@@ -1248,7 +1262,7 @@ HTML_PAGE = f"""<!DOCTYPE html>
     }}
   }}
 
-  /* ===== 提交任务（左栏顶部，默认收起）=====
+  /* ===== 提交任务（左栏底部的浮钮 + 浮窗）=====
      它是总览页的**自然语言投料口**：写一句业务需求，
      投给当前范围里「吃自然语言」的那只盒。
 
@@ -1256,22 +1270,39 @@ HTML_PAGE = f"""<!DOCTYPE html>
      动作，挂在地图那栏底下是名不副实。搬过来还顺带把中栏的 105px 让给图
      （图是按可视高度卡满的，让出去就大一圈）。
 
-     **默认收起**：不点它，左栏那一块留给任务列表；
-     入口按钮常驻在顶上——「我现在要干一件事」这句话不该被滚走 ✓。
+     **为什么在底部、是浮窗**：
+     - 放在**顶上**像「一个空输入框占着栏头」——栏头该回答的是
+       「这一栏是什么」，不是一个按钮；
+     - 放在**底部**才是「随时可以提一件事」的位置（跟聊天窗口一样）；
+     - 交互区是**浮窗**（盖在任务列表上），不是把列表推下去：
+       推下去 = 列表少一屏，而且输入时读者看不到自己写的字。
+     浮窗开着的时候**不挤任何东西**：中栏的 105px 照样让给图。
   */
-  .composer-toggle {{
-    display: flex; align-items: center; justify-content: space-between;
-    width: 100%; appearance: none; cursor: pointer; font-family: inherit;
-    padding: 8px 10px; border-radius: 9px;
-    border: 1px solid #dbe3ec; background: #f8fafc;
-    font-size: 12.5px; font-weight: 600; color: #0f766e;
+  .composer-fab {{
+    display: inline-flex; align-items: center; gap: 6px;
+    appearance: none; cursor: pointer; font-family: inherit;
+    padding: 7px 13px; border-radius: 999px;
+    border: 1px solid #0f766e; background: #0f766e; color: #fff;
+    font-size: 12.5px; font-weight: 600; line-height: 1.2;
+    box-shadow: 0 2px 10px rgba(15,118,110,0.22);
   }}
-  .composer-toggle:hover {{ background: #eef2f7; }}
-  .composer-toggle:focus-visible {{ outline: 2px solid #0f766e; outline-offset: 1px; }}
-  .composer-caret {{ color: #94a3b8; font-size: 10px; }}
-  .composer-box {{
-    margin-top: 8px; padding: 10px;
-    border: 1px solid #e2e8f0; border-radius: 10px; background: #fbfcfe;
+  .composer-fab:hover {{ background: #115e59; }}
+  .composer-fab:focus-visible {{ outline: 2px solid #0f766e; outline-offset: 2px; }}
+  .composer-fab .composer-fab-icon {{ font-size: 14px; line-height: 1; }}
+  /* 浮窗：定位在左栏底部（浮钮的正上方），盖住任务列表的一角。
+     故意让它**探出左栏右边**一点——232px 宽的栏里塞一个对话框太挤。 */
+  .composer-pop {{
+    position: absolute; left: 14px; bottom: 52px;
+    width: 300px; max-width: calc(100vw - 48px);
+    z-index: 30;
+    padding: 12px;
+    background: #fff; border: 1px solid #dbe3ec; border-radius: 12px;
+    box-shadow: 0 14px 34px rgba(15,23,42,0.20);
+    opacity: 0; visibility: hidden; transform: translateY(6px);
+    transition: opacity 0.16s ease, transform 0.16s ease, visibility 0.16s;
+  }}
+  .composer-pop.is-open {{
+    opacity: 1; visibility: visible; transform: none;
   }}
   .composer-head {{
     display: flex; flex-direction: column; gap: 2px;
@@ -2000,11 +2031,18 @@ HTML_PAGE = f"""<!DOCTYPE html>
 
   <div class="page-body">
     <aside class="sidebar" id="sidebar">
-      <!-- 顶部区：**提交任务的入口 + 交互区**。
-           它跟下面的内容区**分开**：内容区每轮会重建（任务列表在动），
-           重建会清掉读者已经写下的那半句话。 -->
-      <div class="sidebar-top" id="sidebar-top"></div>
+      <!-- 内容区（任务列表）：每轮会重建。
+           提交任务的浮钮和浮窗住在**栏的底部**（静态 HTML，不重建）——
+           读者正在写的那半句话不能被列表刷新冲掉。 -->
       <div class="sidebar-body" id="sidebar-body"></div>
+      <div class="sidebar-foot" id="sidebar-foot">
+        <button type="button" class="composer-fab" id="composer-fab"
+                data-composer-toggle aria-expanded="false" title="提交任务">
+          <span class="composer-fab-icon" aria-hidden="true">＋</span>提交任务
+        </button>
+      </div>
+      <!-- 浮窗：盖在任务列表上，不挤布局 -->
+      <div class="composer-pop" id="composer-pop"></div>
     </aside>
     <div id="content">Loading...</div>
     <aside class="rail" id="rail"></aside>
@@ -2107,7 +2145,24 @@ function initComposerToggle() {{
     if (!ev.target || !ev.target.closest) return;
     const btn = ev.target.closest('[data-composer-toggle]');
     if (!btn) return;
+    if (!_lastData) return;   // 数据还没到，先别开（开了也渲染不出投给谁）
     _composerOpen = !_composerOpen;
+    renderComposer(_lastData);
+  }});
+  // 浮窗是**浮层**：点它外面就该收起来（浮窗还开着、
+  // 读者却以为它在别处 = 一块挡路的白板）。
+  // Esc 也收。
+  document.addEventListener('click', (ev) => {{
+    if (!_composerOpen) return;
+    const t = ev.target;
+    if (!t || !t.closest) return;
+    if (t.closest('#composer-pop') || t.closest('[data-composer-toggle]')) return;
+    _composerOpen = false;
+    renderComposer(_lastData);
+  }});
+  document.addEventListener('keydown', (ev) => {{
+    if (ev.key !== 'Escape' || !_composerOpen) return;
+    _composerOpen = false;
     renderComposer(_lastData);
   }});
 }}
@@ -2304,8 +2359,9 @@ function renderFilters(data, opts) {{
   return html;
 }}
 
-// 提交任务的交互区：**默认收起**，点了左栏顶上的按钮才展开。
-// 收起时左栏那一块留给任务列表 ✓（这栏本来就是「任务管理」）。
+// 提交任务的开合：**默认收起**，点了左栏底部的浮钮才弹出浮窗。
+// 浮窗是**盖**在任务列表上的，不推挤任何东西 ——
+// 推挤 = 读者写需求的时候，列表少了一屏，自己写的字也被挤到看不见的地方。
 let _composerOpen = false;
 
 // ===== 侧边栏 =====
@@ -2895,14 +2951,24 @@ function composerNote(text, kind) {{
 }}
 
 function renderComposer(data) {{
-  const el = document.getElementById('sidebar-top');
-  if (!el) return;
+  const fab = document.getElementById('composer-fab');
+  const pop = document.getElementById('composer-pop');
+  if (!fab || !pop) return;
   const targets = composerTargets(data);
-  // **结构没变就不重建**：重建会清掉读者已经写下的那半句话
-  // （页面每 2 秒重画一次）。
-  const sig = JSON.stringify(targets) + '#' + (_composerOpen ? '1' : '0');
-  if (el.dataset.sig === sig) return;
-  el.dataset.sig = sig;
+
+  // **浮钮常驻在左栏底部**：它是「随时可以提一件事」的入口，
+  // 不占任务列表的位置（浮窗才占，而且浮窗是盖着的）。
+  fab.setAttribute('aria-expanded', _composerOpen ? 'true' : 'false');
+  fab.title = _composerOpen ? '收起' : '提交任务';
+
+  // **浮窗的开合只改 class，不重建**——
+  // 重建会清掉读者已经写下的那半句话（页面每 2 秒重画一次）。
+  pop.classList.toggle('is-open', _composerOpen);
+
+  // 内容结构没变就不重建（见上）；变了才重画（换了范围 → 投料目标变了）。
+  const sig = JSON.stringify(targets);
+  if (pop.dataset.sig === sig) return;
+  pop.dataset.sig = sig;
 
   const none = targets.length === 0;
   const many = targets.length > 1;
@@ -2920,34 +2986,21 @@ function renderComposer(data) {{
       + '<span class="composer-target-sub">（' + esc(targets[0].task_type) + '）</span>';
   }}
 
-  // **入口按钮常驻在左栏顶上**：不点它，左栏那一块就留给任务列表 ✓。
-  // 「我现在要干一件事」这句话不该被滚走 —— 按钮一直在 ✓。
-  let html = '<button type="button" class="composer-toggle" data-composer-toggle'
-    + ' aria-expanded="' + (_composerOpen ? 'true' : 'false') + '">'
-    + (_composerOpen ? '收起' : '提交任务')
-    + '<span class="composer-caret">' + (_composerOpen ? '▴' : '▾') + '</span>'
-    + '</button>';
-
-  if (_composerOpen) {{
-    html += '<div class="composer-box">'
-      + '<div class="composer-head">'
-      + '<span class="composer-label">任务描述</span>'
-      + '<span class="composer-target">' + head + '</span>'
-      + '</div>'
-      + '<div class="composer-row">'
-      + '<textarea id="composer-text" class="composer-text" rows="3"'
-      + (none ? ' disabled' : '')
-      + ' placeholder="' + (none
-          ? '当前范围里没有能接自然语言的盒子'
-          : '写一句业务需求……（Enter 投递，Shift+Enter 换行）')
-      + '"></textarea>'
-      + '<button type="button" id="composer-send" class="composer-send"'
-      + (none ? ' disabled' : '') + '>投递</button>'
-      + '</div>'
-      + '<div class="composer-note" id="composer-note"></div>'
-      + '</div>';
-  }}
-  el.innerHTML = html;
+  pop.innerHTML = '<div class="composer-head">'
+    + '<span class="composer-label">任务描述</span>'
+    + '<span class="composer-target">' + head + '</span>'
+    + '</div>'
+    + '<div class="composer-row">'
+    + '<textarea id="composer-text" class="composer-text" rows="3"'
+    + (none ? ' disabled' : '')
+    + ' placeholder="' + (none
+        ? '当前范围里没有能接自然语言的盒子'
+        : '写一句业务需求……（Enter 投递，Shift+Enter 换行）')
+    + '"></textarea>'
+    + '<button type="button" id="composer-send" class="composer-send"'
+    + (none ? ' disabled' : '') + '>投递</button>'
+    + '</div>'
+    + '<div class="composer-note" id="composer-note"></div>';
 
   const ta = document.getElementById('composer-text');
   const btn = document.getElementById('composer-send');
