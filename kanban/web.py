@@ -1217,7 +1217,17 @@ HTML_PAGE = f"""<!DOCTYPE html>
       max-height: 100%;
       min-height: 0;
     }}
-    /* 左栏：段标题留在上面，任务列表自己滚 */
+    /* 左栏：顶部的提交区 + 下面的任务列表（列表自己滚） */
+    body:not(.single-box) .sidebar {{
+      gap: 10px;
+    }}
+    body:not(.single-box) .sidebar-top {{
+      flex: 0 0 auto;
+    }}
+    body:not(.single-box) .sidebar-body {{
+      display: flex; flex-direction: column;
+      flex: 1 1 auto; min-height: 0;
+    }}
     body:not(.single-box) .side-group {{
       display: flex; flex-direction: column;
       flex: 1 1 auto; min-height: 0;
@@ -1226,7 +1236,7 @@ HTML_PAGE = f"""<!DOCTYPE html>
       flex: 1 1 auto; min-height: 0;
       overflow-y: auto; padding-right: 2px;
     }}
-    /* 中栏 = 固定头 + 可滚画面 + 固定输入框 */
+    /* 中栏 = 固定头 + 可滚画面（输入框搬去左栏了，那 105px 让给图） */
     body:not(.single-box) #content {{
       display: flex; flex-direction: column;
       overflow: hidden; min-height: 0;
@@ -1236,25 +1246,36 @@ HTML_PAGE = f"""<!DOCTYPE html>
       flex: 1 1 auto; min-height: 0;
       overflow-y: auto; padding-right: 4px;
     }}
-    body:not(.single-box) .composer {{ flex: 0 0 auto; }}
   }}
 
-  /* ===== 任务描述输入框（总览页中栏底部）=====
+  /* ===== 提交任务（左栏顶部，默认收起）=====
      它是总览页的**自然语言投料口**：写一句业务需求，
      投给当前范围里「吃自然语言」的那只盒。
 
-     为什么放中栏底部：它要对着**画面**用——读者看着地图上的接线，
-     写下这件活儿的话，顺手就投了。
+     **为什么在左栏**：左栏是**任务管理**那栏——「提交任务」是任务管理的一个
+     动作，挂在地图那栏底下是名不副实。搬过来还顺带把中栏的 105px 让给图
+     （图是按可视高度卡满的，让出去就大一圈）。
 
-     固定在底部（不随画面滚）：「我现在要干一件事」这句话不该被滚走。
+     **默认收起**：不点它，左栏那一块留给任务列表；
+     入口按钮常驻在顶上——「我现在要干一件事」这句话不该被滚走 ✓。
   */
-  .composer {{
-    margin-top: 14px; padding-top: 12px;
-    border-top: 1px solid #e6ecf3;
+  .composer-toggle {{
+    display: flex; align-items: center; justify-content: space-between;
+    width: 100%; appearance: none; cursor: pointer; font-family: inherit;
+    padding: 8px 10px; border-radius: 9px;
+    border: 1px solid #dbe3ec; background: #f8fafc;
+    font-size: 12.5px; font-weight: 600; color: #0f766e;
+  }}
+  .composer-toggle:hover {{ background: #eef2f7; }}
+  .composer-toggle:focus-visible {{ outline: 2px solid #0f766e; outline-offset: 1px; }}
+  .composer-caret {{ color: #94a3b8; font-size: 10px; }}
+  .composer-box {{
+    margin-top: 8px; padding: 10px;
+    border: 1px solid #e2e8f0; border-radius: 10px; background: #fbfcfe;
   }}
   .composer-head {{
-    display: flex; align-items: baseline; gap: 10px;
-    margin-bottom: 8px; flex-wrap: wrap;
+    display: flex; flex-direction: column; gap: 2px;
+    margin-bottom: 8px;
   }}
   .composer-label {{
     font-size: 10px; color: #94a3b8; letter-spacing: 0.1em;
@@ -1262,9 +1283,10 @@ HTML_PAGE = f"""<!DOCTYPE html>
   }}
   .composer-target {{ font-size: 12px; color: #475569; }}
   .composer-target-sub {{ color: #94a3b8; font-size: 11px; }}
-  .composer-row {{ display: flex; gap: 8px; align-items: stretch; }}
+  /* 窄栏里上下排：输入框一行、投递按钮一行 */
+  .composer-row {{ display: flex; flex-direction: column; gap: 8px; }}
   .composer-text {{
-    flex: 1 1 auto; min-width: 0;
+    width: 100%; min-width: 0; box-sizing: border-box;
     font-family: inherit; font-size: 13px; line-height: 1.6;
     color: #0f172a;
     padding: 8px 10px; border: 1px solid #dbe3ec; border-radius: 8px;
@@ -1273,9 +1295,9 @@ HTML_PAGE = f"""<!DOCTYPE html>
   .composer-text:focus {{ outline: 2px solid #0f766e; outline-offset: 1px; }}
   .composer-text:disabled {{ background: #f8fafc; color: #94a3b8; }}
   .composer-send {{
-    flex: 0 0 auto; align-self: stretch;
+    align-self: stretch;
     font-family: inherit; font-size: 13px; font-weight: 600;
-    padding: 0 18px; border-radius: 8px; cursor: pointer;
+    padding: 8px 18px; border-radius: 8px; cursor: pointer;
     border: 1px solid #0f766e; background: #0f766e; color: #fff;
   }}
   .composer-send:hover:enabled {{ background: #115e59; }}
@@ -1977,7 +1999,13 @@ HTML_PAGE = f"""<!DOCTYPE html>
   </div>
 
   <div class="page-body">
-    <aside class="sidebar" id="sidebar"></aside>
+    <aside class="sidebar" id="sidebar">
+      <!-- 顶部区：**提交任务的入口 + 交互区**。
+           它跟下面的内容区**分开**：内容区每轮会重建（任务列表在动），
+           重建会清掉读者已经写下的那半句话。 -->
+      <div class="sidebar-top" id="sidebar-top"></div>
+      <div class="sidebar-body" id="sidebar-body"></div>
+    </aside>
     <div id="content">Loading...</div>
     <aside class="rail" id="rail"></aside>
   </div>
@@ -2066,6 +2094,23 @@ let _task = _params.get('task') || '';
 // 网格视图里筛选条仍在固定头、始终展开：那里没有地图要长，
 // 收起它没有好处。
 let _filtersOpen = false;
+
+// 提交任务的开合开关（委托在左栏容器上）。
+//
+// 为什么用委托：左栏的**内容区**会被整体重建（任务列表在动），
+// 绑在按钮上的监听器会跟着节点一起没了——于是「按下去没反应」，
+// 而且**不报错**。绑在容器上，容器不换，监听器就一直在 ✓。
+function initComposerToggle() {{
+  const el = document.getElementById('sidebar');
+  if (!el) return;
+  el.addEventListener('click', (ev) => {{
+    if (!ev.target || !ev.target.closest) return;
+    const btn = ev.target.closest('[data-composer-toggle]');
+    if (!btn) return;
+    _composerOpen = !_composerOpen;
+    renderComposer(_lastData);
+  }});
+}}
 
 // 折叠开关（委托在 document 上：开关可能在左栏的侧栏里，也可能在固定头里）
 function initFilterToggle() {{
@@ -2258,6 +2303,10 @@ function renderFilters(data, opts) {{
   html += '</div>';
   return html;
 }}
+
+// 提交任务的交互区：**默认收起**，点了左栏顶上的按钮才展开。
+// 收起时左栏那一块留给任务列表 ✓（这栏本来就是「任务管理」）。
+let _composerOpen = false;
 
 // ===== 侧边栏 =====
 //
@@ -2525,19 +2574,24 @@ function renderTaskList(data) {{
 // 还没绑上监听」的那一瞬。真人也点不准，而且它不会报错：看着好好的，
 // 就是按下去没反应。所以**结构没变就不重建**，只同步 active 态。
 function ensureSidebar(el, data, current) {{
+  // 内容区（任务列表）会重建；**顶部区（提交任务的入口 + 交互区）不重建**
+  // ——读者正在写的那半句话不能被冲掉。
+  const body = document.getElementById('sidebar-body') || el;
   const sig = [
     (data.tasks || []).map(
       t => t.ref + ':' + (t.at || '') + ':' + t.state + ':' + t.runs).join(','),
     _task,
     _sideTab,   // 换了 Tab = 结构变了 = 该重建
   ].join('#');
-  if (el.dataset.sig !== sig) {{
-    el.innerHTML = renderSidebar(data);
-    el.dataset.sig = sig;
+  if (body.dataset.sig !== sig) {{
+    body.innerHTML = renderSidebar(data);
+    body.dataset.sig = sig;
   }}
+  // 顶部的提交区：只有开合状态或投递目标变了才重画 ✓
+  renderComposer(data);
   // active 态每轮**先清后加**：只 add 不 remove 的话，上一轮选中的那件
   // 任务会一直亮着——两件同时显示为当前选择。
-  for (const a of el.querySelectorAll('.side-item')) {{
+  for (const a of body.querySelectorAll('.side-item')) {{
     a.classList.toggle('active', (a.getAttribute('data-task-ref') || '') === _task);
   }}
 }}
@@ -2797,9 +2851,11 @@ function ensureContentShell() {{
   let scroll = document.getElementById('content-scroll');
   if (!scroll) {{
     const content = document.getElementById('content');
+    // 中栏 = 固定头（筛选条）+ 可滚画面。**没有输入框了**——
+    // 提交任务挪到左栏（任务管理那栏）去了，那 105px 让给图，
+    // 图是按可视高度卡满的，让出去就大一圈。
     content.innerHTML = '<div id="content-head" class="content-head"></div>'
-      + '<div id="content-scroll" class="content-scroll"></div>'
-      + '<div id="composer" class="composer"></div>';
+      + '<div id="content-scroll" class="content-scroll"></div>';
     scroll = document.getElementById('content-scroll');
   }}
   return scroll;
@@ -2839,12 +2895,12 @@ function composerNote(text, kind) {{
 }}
 
 function renderComposer(data) {{
-  const el = document.getElementById('composer');
+  const el = document.getElementById('sidebar-top');
   if (!el) return;
   const targets = composerTargets(data);
   // **结构没变就不重建**：重建会清掉读者已经写下的那半句话
   // （页面每 2 秒重画一次）。
-  const sig = JSON.stringify(targets);
+  const sig = JSON.stringify(targets) + '#' + (_composerOpen ? '1' : '0');
   if (el.dataset.sig === sig) return;
   el.dataset.sig = sig;
 
@@ -2864,21 +2920,34 @@ function renderComposer(data) {{
       + '<span class="composer-target-sub">（' + esc(targets[0].task_type) + '）</span>';
   }}
 
-  el.innerHTML = '<div class="composer-head">'
-    + '<span class="composer-label">任务描述</span>'
-    + '<span class="composer-target">' + head + '</span>'
-    + '</div>'
-    + '<div class="composer-row">'
-    + '<textarea id="composer-text" class="composer-text" rows="2"'
-    + (none ? ' disabled' : '')
-    + ' placeholder="' + (none
-        ? '当前范围里没有能接自然语言的盒子'
-        : '写一句业务需求……（Enter 投递，Shift+Enter 换行）')
-    + '"></textarea>'
-    + '<button type="button" id="composer-send" class="composer-send"'
-    + (none ? ' disabled' : '') + '>投递</button>'
-    + '</div>'
-    + '<div class="composer-note" id="composer-note"></div>';
+  // **入口按钮常驻在左栏顶上**：不点它，左栏那一块就留给任务列表 ✓。
+  // 「我现在要干一件事」这句话不该被滚走 —— 按钮一直在 ✓。
+  let html = '<button type="button" class="composer-toggle" data-composer-toggle'
+    + ' aria-expanded="' + (_composerOpen ? 'true' : 'false') + '">'
+    + (_composerOpen ? '收起' : '提交任务')
+    + '<span class="composer-caret">' + (_composerOpen ? '▴' : '▾') + '</span>'
+    + '</button>';
+
+  if (_composerOpen) {{
+    html += '<div class="composer-box">'
+      + '<div class="composer-head">'
+      + '<span class="composer-label">任务描述</span>'
+      + '<span class="composer-target">' + head + '</span>'
+      + '</div>'
+      + '<div class="composer-row">'
+      + '<textarea id="composer-text" class="composer-text" rows="3"'
+      + (none ? ' disabled' : '')
+      + ' placeholder="' + (none
+          ? '当前范围里没有能接自然语言的盒子'
+          : '写一句业务需求……（Enter 投递，Shift+Enter 换行）')
+      + '"></textarea>'
+      + '<button type="button" id="composer-send" class="composer-send"'
+      + (none ? ' disabled' : '') + '>投递</button>'
+      + '</div>'
+      + '<div class="composer-note" id="composer-note"></div>'
+      + '</div>';
+  }}
+  el.innerHTML = html;
 
   const ta = document.getElementById('composer-text');
   const btn = document.getElementById('composer-send');
@@ -5647,6 +5716,7 @@ window.addEventListener('resize', () => {{
 syncHeadHeight();
 initColumnTabs();
 initFilterToggle();
+initComposerToggle();
 </script>
 </body>
 </html>

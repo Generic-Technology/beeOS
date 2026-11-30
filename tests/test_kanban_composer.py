@@ -111,18 +111,24 @@ class TestTheMiddleColumnIsThreeSegments:
         assert ".content-scroll" in code, "中栏没有可滚段"
         assert ".sidebar" in code and ".rail" in code, "两侧栏规则不见了"
 
-    def test_the_middle_column_is_head_scroll_and_composer(self):
-        """中栏 = 固定头 + 可滚画面 + 固定输入框。
+    def test_the_middle_column_is_head_and_scroll_now(self):
+        """中栏 = 固定头 + 可滚画面（**输入框搬走了**）
 
-        **筛选条不进画面**：它控制的正是下面那块画面，
+        **输入框搬到左栏**（任务管理那栏）去了：
+        「提交任务」是任务管理的一个动作，挂在地图那栏底下名不副实；
+        搬走还顺带把中栏的 105px 让给图（图是按可视高度卡满的 → 图大一圈）。
+
+        **筛选条也不进画面**：它控制的正是下面那块画面，
         画面滚下去时它也得看得见。
         两种位置：网格视图在**固定头**，拓扑视图在**地图的左边侧栏**
-        （默认折叠——那 97px 要让给图，而图是按可视高度卡满的）。
+        （默认折叠——那 97px 要让给图）。
         """
         shell = _extract_js_function("ensureContentShell")
         assert 'id="content-head"' in shell, "中栏缺固定头"
         assert 'id="content-scroll"' in shell, "中栏缺可滚段"
-        assert 'id="composer"' in shell, "中栏缺固定输入框"
+        assert 'id="composer"' not in shell, (
+            "中栏不该再有输入框——它搬到左栏（任务管理那栏）去了"
+        )
 
         # 筛选条必须进**固定头**（网格视图）或**地图的左边侧栏**（拓扑视图），
         # 不能被拼进画面里——画面会带着它滚走。
@@ -132,6 +138,39 @@ class TestTheMiddleColumnIsThreeSegments:
         )
         assert "renderFilters(data, { collapsed:" in render, (
             "拓扑视图的筛选条应该交给地图的左边侧栏（默认折叠）"
+        )
+
+    def test_the_submit_lives_in_the_task_column(self):
+        """提交任务在**左栏**（任务管理那栏），顶上一个按钮，点开才出交互区
+
+        三件事：
+        ① 入口按钮**常驻**在左栏顶上——「我现在要干一件事」这句话不该被滚走；
+        ② 交互区**默认收起**：不点它，左栏那块留给任务列表；
+        ③ 交互区在**稳定的容器**里（左栏的内容区会被重建——
+           重建会清掉读者已经写下的那半句话）。
+        """
+        page = HTML_PAGE
+        assert 'id="sidebar-top"' in page, (
+            "左栏缺顶部区——提交任务的入口 + 交互区得有地方住"
+        )
+        assert 'id="sidebar-body"' in page, (
+            "左栏的内容区（任务列表）要跟顶部区分开："
+            "内容区会重建，不能把读者写了一半的字一起冲掉"
+        )
+        composer = _extract_js_function("renderComposer")
+        assert "data-composer-toggle" in composer, (
+            "左栏顶上得有那个「提交任务」的按钮"
+        )
+        assert "_composerOpen" in composer, (
+            "交互区要能开合（默认收起）"
+        )
+        # 内容区重建时，顶部区**不重建**
+        sidebar = _extract_js_function("ensureSidebar")
+        assert "getElementById('sidebar-body')" in sidebar, (
+            "任务列表该写进内容区，不是整条左栏一起换掉"
+        )
+        assert "renderComposer(data)" in sidebar, (
+            "顶部区（提交任务）要单独渲染"
         )
 
     def test_the_scroll_position_survives_the_two_second_refresh(self):
