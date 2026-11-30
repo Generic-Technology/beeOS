@@ -2,7 +2,7 @@
 
 两件事在这里被钉住：
 
-1. **中栏 = 固定头 + 可滚画面**（输入框在左栏底部的浮窗里），
+1. **中栏 = 一段可滚画面**（筛选条在画面左边那条，输入框在左栏底部的浮窗里），
    且**整页不滚**（左中右三栏各自内部滚）。
 2. **输入框按能力找投给谁**——读盒子自己声明的 `accepts_free_text`，
    **不按 box_id 硬编码**；当前范围里没有吃自然语言的盒子时，
@@ -112,32 +112,34 @@ class TestTheMiddleColumnIsThreeSegments:
         assert ".sidebar" in code and ".rail" in code, "两侧栏规则不见了"
 
     def test_the_middle_column_is_head_and_scroll_now(self):
-        """中栏 = 固定头 + 可滚画面（**输入框搬走了**）
+        """中栏 = **一段可滚画面**（既没有固定头，也没有固定底）
 
-        **输入框搬到左栏**（任务管理那栏）去了：
-        「提交任务」是任务管理的一个动作，挂在地图那栏底下名不副实；
+        **固定底没了**：输入框搬到左栏底部的浮钮了——
+        提交任务是任务管理的一个动作，挂在地图那栏底下名不副实；
         搬走还顺带把中栏的 105px 让给图（图是按可视高度卡满的 → 图大一圈）。
 
+        **固定头也没了**：筛选条搬到**中栏左边那一条**，
+        两个视图同一个位置（网格视图不再在顶上横一排芯片）。
+
         **筛选条也不进画面**：它控制的正是下面那块画面，
-        画面滚下去时它也得看得见。
-        两种位置：网格视图在**固定头**，拓扑视图在**地图的左边侧栏**
-        （默认折叠——那 97px 要让给图）。
+        画面滚下去时它也得看得见——所以它住在画面**左边**，
+        不是被拼进画面里跟着滚走的。
         """
         shell = _extract_js_function("ensureContentShell")
-        assert 'id="content-head"' in shell, "中栏缺固定头"
         assert 'id="content-scroll"' in shell, "中栏缺可滚段"
+        assert 'id="content-head"' not in shell, (
+            "中栏不该再有固定头——筛选条住画面左边那条了，"
+            "顶上那 97px 要让给图"
+        )
         assert 'id="composer"' not in shell, (
             "中栏不该再有输入框——它搬到左栏（任务管理那栏）去了"
         )
 
-        # 筛选条必须进**固定头**（网格视图）或**地图的左边侧栏**（拓扑视图），
+        # 筛选条必须进**中栏左边那条**（网格 + 拓扑都去那儿），
         # 不能被拼进画面里——画面会带着它滚走。
         render = HTML_PAGE[HTML_PAGE.index("function render(data)") :]
-        assert "headEl.innerHTML = topology ? '' : renderFilters(data)" in render, (
-            "网格视图的筛选条要写进固定头；拓扑视图则让给地图的侧栏"
-        )
-        assert "renderFilters(data, { collapsed:" in render, (
-            "拓扑视图的筛选条应该交给地图的左边侧栏（默认折叠）"
+        assert render.count("renderFilters(data, { collapsed:") == 2, (
+            "网格视图和拓扑视图的筛选条都应该交给中栏左边那条"
         )
 
     def test_the_submit_lives_in_the_task_column(self):
@@ -217,12 +219,12 @@ class TestTheMiddleColumnIsThreeSegments:
 
         它控制的正是下面那块画面，画面带着它滚走 =
         读者正看图的时候，切换器滚没了。
-        它住在固定头（网格视图）或地图的左边侧栏（拓扑视图）✓。
+        它住在**中栏左边那一条**（网格 + 拓扑同一个位置）✓。
         """
         render = HTML_PAGE[HTML_PAGE.index("function render(data)") :]
         assert "scrollEl.innerHTML = html" in render, "画面没写进可滚段"
         assert "html += renderFilters(data)" not in render, (
-            "筛选条又被拼进画面里了——它该在固定头（网格）或地图的侧栏（拓扑）"
+            "筛选条又被拼进画面里了——它该住在中栏左边那条"
         )
 
 

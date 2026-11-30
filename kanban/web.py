@@ -878,7 +878,14 @@ HTML_PAGE = f"""<!DOCTYPE html>
      按视口判会以为放得下、实际把图挤成一条。 */
   .radial-wrap {{ container-type: inline-size; }}
   .radial-stage {{ display: flex; flex-direction: column; gap: 12px; }}
-  .radial-side {{ display: flex; flex-direction: column; gap: 10px; }}
+  /* **中栏左边那一条**：两个视图共用一套（拓扑 = 筛选摘要 + 图例，
+     网格 = 筛选摘要）。筛选条住在这儿，就不用横在画面**上面**一整行——
+     上面那一行是竖向空间，而图是按可视高度卡满的。 */
+  .side-strip {{ display: flex; flex-direction: column; gap: 14px; }}
+  /* 网格视图的舞台：左边一条筛选，右边一片卡片 */
+  .grid-wrap {{ container-type: inline-size; }}
+  .grid-stage {{ display: flex; flex-direction: column; gap: 12px; }}
+  .grid-main {{ min-width: 0; }}
   /* 拓扑这一段不留段后距：图的高度是按可视高度算的，
      再加一段外边距，整张图就比可视区高出一截 → 读者得再滚一下。
      （写两个类是为了压过 .section 的权重——两处都在同一张样式表里，
@@ -886,7 +893,10 @@ HTML_PAGE = f"""<!DOCTYPE html>
   .section.section-topology {{ margin-bottom: 0; }}
   @container (min-width: 720px) {{
     .radial-stage {{ flex-direction: row; align-items: flex-start; gap: 20px; }}
-    .radial-side {{ flex: 0 0 210px; width: 210px; gap: 14px; }}
+    .grid-stage {{ flex-direction: row; align-items: flex-start; gap: 20px; }}
+    /* 左边那一条的宽度：两个视图一样（筛选条在同一个位置，
+       读者不用记「网格视图的筛选条在哪」）。 */
+    .side-strip {{ flex: 0 0 210px; width: 210px; }}
     .radial-legend {{ flex-direction: column; align-items: flex-start; gap: 8px; }}
     /* 图**贴着侧栏**（不居中）：图例是读这张图的钥匙，
        钥匙和图之间空一大段，读的人就得来回找。
@@ -953,7 +963,7 @@ HTML_PAGE = f"""<!DOCTYPE html>
      居中会让最后一排孤零零两只浮在正中间，看着像漏排了。
      左对齐下每一排都从同一条竖线起，网格能按列扫。 */
   .boxes-scene {{
-    display: flex; flex-wrap: wrap; gap: 40px;
+    display: flex; flex-wrap: wrap; gap: 24px;
     margin-bottom: 24px; padding: 32px 16px 20px;
     justify-content: flex-start;
   }}
@@ -1147,15 +1157,15 @@ HTML_PAGE = f"""<!DOCTYPE html>
   .filter-toggle:hover {{ background: #eef2f7; color: #0f172a; }}
   .filter-toggle:focus-visible {{ outline: 2px solid #0f766e; outline-offset: 1px; }}
   .filter-caret {{ color: #94a3b8; font-size: 10px; }}
-  /* 筛选条搬进**地图的左边侧栏**时：竖着排，芯片窄了就换行。 */
-  .radial-side .filter-bar {{
+  /* 筛选条搬进**中栏左边那一条**时：竖着排，芯片窄了就换行。 */
+  .side-strip .filter-bar {{
     flex-direction: column; gap: 10px; align-items: flex-start;
     margin: 0; padding: 0; border: 0;
   }}
-  .radial-side .filter-group {{ gap: 4px; width: 100%; }}
-  .radial-side .seg {{ flex-wrap: wrap; }}
-  .radial-side .seg-item {{ padding: 5px 10px; font-size: 12px; }}
-  .radial-side .filter-toggle {{ width: 100%; justify-content: center; }}
+  .side-strip .filter-group {{ gap: 4px; width: 100%; }}
+  .side-strip .seg {{ flex-wrap: wrap; }}
+  .side-strip .seg-item {{ padding: 5px 10px; font-size: 12px; }}
+  .side-strip .filter-toggle {{ width: 100%; justify-content: center; }}
   .filter-group {{ display: flex; flex-direction: column; gap: 6px; }}
   .filter-label {{
     font-size: 10px; color: #94a3b8; letter-spacing: 0.1em;
@@ -1213,7 +1223,23 @@ HTML_PAGE = f"""<!DOCTYPE html>
     body:not(.single-box) .page-body {{
       flex: 1 1 auto; min-height: 0;
       align-items: stretch;
+      /* **两侧栏 = 中栏的 1/3**（1fr : 3fr : 1fr）。
+         为什么是这个比：两侧栏是**读数**（有哪些任务在飞 / 刚才跑了哪几步），
+         中栏是**画面**。以前两侧栏是写死的 232 / 280px，
+         视口一变它们跟中栏的比例就乱跳——宽屏上中栏越拉越宽，
+         两侧栏却纹丝不动，于是「图旁边两堵窄墙」。
+         按比例分，三栏在任何视口下都是同一个关系：
+         画面占 3 份，两侧读数各占 1 份。 */
+      display: grid;
+      grid-template-columns: 1fr 3fr 1fr;
+      gap: 20px;
     }}
+    /* 网格列默认 min-width:auto（不许比内容窄）——
+       任务标题那种长文本会把侧栏顶宽，整页就被撑出横向滚动。
+       三列都放开 min-width，才真的按 1:3:1 分。 */
+    body:not(.single-box) .sidebar,
+    body:not(.single-box) #content,
+    body:not(.single-box) .rail {{ min-width: 0; }}
     /* 两侧栏：跟中栏一样高，三栏才是一屏。
        页面不滚了，吸顶就没有意义——留着 sticky 只会让偏移量
        在某些浏览器里把栏拉下来一点。 */
@@ -1250,12 +1276,11 @@ HTML_PAGE = f"""<!DOCTYPE html>
       flex: 1 1 auto; min-height: 0;
       overflow-y: auto; padding-right: 2px;
     }}
-    /* 中栏 = 固定头 + 可滚画面（输入框搬去左栏了，那 105px 让给图） */
+    /* 中栏 = 一段可滚画面（筛选条在画面左边的条里，输入框在左栏底部的浮钮里） */
     body:not(.single-box) #content {{
       display: flex; flex-direction: column;
       overflow: hidden; min-height: 0;
     }}
-    body:not(.single-box) .content-head {{ flex: 0 0 auto; }}
     body:not(.single-box) .content-scroll {{
       flex: 1 1 auto; min-height: 0;
       overflow-y: auto; padding-right: 4px;
@@ -2125,12 +2150,9 @@ let _task = _params.get('task') || '';
 
 // ===== 筛选条的折叠 =====
 //
-// 拓扑视图里，筛选条搬进了**地图的左边侧栏**，默认收起成一行摘要
-// （点一下展开成芯片）——固定头空出来，那 97px 让给图，
+// 筛选条住在**中栏左边那一条**（两个视图同一个位置），默认收起成一行摘要
+// （点一下展开成芯片）——固定头整个取消，那 97px 让给图，
 // 图就大 21%（图是按可视高度卡满的：k = 可视高度 / 画布高度）。
-//
-// 网格视图里筛选条仍在固定头、始终展开：那里没有地图要长，
-// 收起它没有好处。
 let _filtersOpen = false;
 
 // 提交任务的开合开关（委托在左栏容器上）。
@@ -2167,7 +2189,7 @@ function initComposerToggle() {{
   }});
 }}
 
-// 折叠开关（委托在 document 上：开关可能在左栏的侧栏里，也可能在固定头里）
+// 折叠开关（委托在 document 上：开关在中栏左边那一条里，两个视图都有）
 function initFilterToggle() {{
   document.addEventListener('click', (ev) => {{
     if (!ev.target || !ev.target.closest) return;
@@ -2181,10 +2203,8 @@ function toggleFilters() {{
   _filtersOpen = !_filtersOpen;
   const data = _lastData;
   if (!data) return;
-  const {{ canRadial }} = currentScopeLayout(data.scope_layouts);
-  const isTopology = (_view === VIEW_TOPOLOGY && canRadial && !_task);
-  const head = document.getElementById('content-head');
-  if (head) head.innerHTML = isTopology ? '' : renderFilters(data);
+  // 筛选条住在中栏左边的条里（两个视图同一个位置），
+  // 展开/收起改的就是那一条的内容——整页重画一次就够。
   // 左栏要重建（侧栏里的筛选条换了形态）——把签名抹掉，逼它重画
   const side = document.getElementById('sidebar');
   if (side) side.dataset.sig = '';
@@ -2347,8 +2367,8 @@ function renderFilters(data, opts) {{
   }}
   html += '</div></div>';
 
-  // 收起开关（只在**拓扑视图**里给：那里才需要把竖向空间让给图；
-  // 网格视图里筛选条在固定头上，展开了也占不着图的地方）。
+  // 收起开关：展开态里也留着「收起」——收起是为了让位，
+  // 不是把选择藏起来（展开时必须能再收回去）。
   if (o.collapsible) {{
     html += '<button type="button" class="filter-toggle" data-filter-toggle'
       + ' aria-expanded="true" title="收起筛选，把高度让给图">'
@@ -2889,13 +2909,16 @@ function ensureRail(el, data) {{
   }}
 }}
 
-// ===== 总览页中栏：固定头 + 可滚画面 + 固定输入框 =====
+// ===== 总览页中栏：一段可滚画面 =====
 //
-// 中栏自己滚，不整页滚。三段各有各的理由：
-//   固定头 = 视图 / 范围的选择器——它控制的就是下面那块画面，
-//            画面滚下去时选择器也得看得见；
-//   可滚   =  BeeBox Map（画面可能很高）；
-//   固定底 =  任务描述输入框——「我现在要干一件事」这句话不该被滚走。
+// 中栏自己滚，不整页滚。
+//
+// **曾经是三段**：固定头（视图 / 范围的选择器）+ 可滚画面 + 固定底（输入框）。
+// 现在只剩**一段**：
+//   - 固定底没了 —— 输入框搬去左栏底部的浮钮了（那 105px 让给图）；
+//   - 固定头也没了 —— **筛选条搬去中栏左边那一条**（跟拓扑视图一个位置）。
+//     固定头那一行是竖向空间，而图是按可视高度卡满的：
+//     顶上横着 97px 的芯片，图就永远小一截。
 //
 // **中间那段要自己记住滚动位置**：页面每 2 秒重画一次
 // （setInterval(tick, 2000) → render → innerHTML = html），
@@ -2907,11 +2930,10 @@ function ensureContentShell() {{
   let scroll = document.getElementById('content-scroll');
   if (!scroll) {{
     const content = document.getElementById('content');
-    // 中栏 = 固定头（筛选条）+ 可滚画面。**没有输入框了**——
-    // 提交任务挪到左栏（任务管理那栏）去了，那 105px 让给图，
-    // 图是按可视高度卡满的，让出去就大一圈。
-    content.innerHTML = '<div id="content-head" class="content-head"></div>'
-      + '<div id="content-scroll" class="content-scroll"></div>';
+    // 中栏 = 一段可滚画面。**既没有固定头，也没有固定底**：
+    // 筛选条在画面左边的条里（两个视图同一个位置），
+    // 输入框在左栏底部的浮钮里。
+    content.innerHTML = '<div id="content-scroll" class="content-scroll"></div>';
     scroll = document.getElementById('content-scroll');
   }}
   return scroll;
@@ -4048,7 +4070,7 @@ function renderRadial(layout, stats, sideExtra) {{
   // 而竖向才是这张图的瓶颈（图的宽高接近 1，容器是宽扁的）。
   // 图左、右两边本来就空着一大片（地图居中），左栏是白拿的。
   return `<div class="radial-wrap"><div class="radial-stage">
-    <div class="radial-side">
+    <div class="radial-side side-strip">
       ${{sideExtra || ''}}
       ${{legend}}
     </div>
@@ -5644,7 +5666,7 @@ function render(data) {{
   // 数字又会变成说不清来源的数。
   // 作用域提到 if 外面：下面渲染网格之后还要用它决定要不要做 DOM 过滤。
   const {{ lay, canRadial }} = currentScopeLayout(data.scope_layouts);
-  // 中栏的外壳先搭好：**固定头**（筛选条）+ **可滚画面** + **固定输入框**。
+  // 中栏的外壳先搭好：**一段可滚画面**（筛选条在画面左边那条，输入框在左栏底部的浮钮里）。
   // 单盒详情页不搭——那边是另一套结构（buildShell 自己写 #content）。
   const scrollEl = ensureContentShell();
   const prevScrollTop = scrollEl.scrollTop;
@@ -5658,17 +5680,14 @@ function render(data) {{
     // 选了任务时同理：拓扑画的是**协作边界的接线**（一个环），这件任务只牵了
     // 其中几只盒子——环上缺段还叫拓扑，那是骗人。所以任务一律平铺。
     const topology = (_view === VIEW_TOPOLOGY && canRadial && !_task);
-    // 顶部筛选条贴在内容正上方——它俩（视图 / 范围）控制的就是下面这块画面。
-    // 单盒详情页不画：那里没有「摆哪些盒子」「怎么摆」的选择，筛选条是纯噪音。
-    // 筛选条住在**固定头**里——它俩（视图 / 范围）控制的就是下面那块画面，
-    // 画面滚下去时选择器也得看得见。
+    // **筛选条住在中栏左边那一条**（两个视图同一个位置），不在画面上面。
     //
-    // **拓扑视图例外**：筛选条搬进**地图的左边侧栏**（默认折叠成一行摘要），
-    // 固定头整个空出来——那 97px 是竖向空间，而图是按可视高度卡满的，
-    // 拿掉它图就大 21%。网格视图里没有侧栏可放，筛选条仍在固定头。
-    const headEl = document.getElementById('content-head');
+    // 以前它在**固定头**里（网格视图）或**地图左边**（拓扑视图）——
+    // 两个视图两个家，读者得记「网格视图的筛选条在哪」；
+    // 而且顶上那一行是竖向空间，图是按可视高度卡满的，
+    // 那 97px 拿掉，图就大 21%。
+    // 现在统一住左边：网格视图也给它一条左边栏（跟拓扑那条一样宽）。
     _lastData = data;
-    if (headEl) headEl.innerHTML = topology ? '' : renderFilters(data);
     if (topology) {{
       // **不再有标题**：「<范围> 协作范围的 BeeBox Map」+「环上 N 只 · 汇点由接线推导」
       // 说的都是**画面已经说清楚的事**——范围写在中栏的「范围」chip 和筛选摘要上，
@@ -5709,20 +5728,26 @@ function render(data) {{
           + `<span class="section-sub">（${{esc(_task)}} · 牵了 ${{
             (data.box_stats || []).length}} 只盒子）</span></div>`;
       }}
-      html += `<div class="section">`;
+      // 网格视图也是「左边一条 + 右边一片」：
+      // 左边那条放**筛选条**（跟拓扑视图同一个位置、同样宽），
+      // 右边是卡片。筛选条不再横在画面**上面**一整行。
+      html += `<div class="section"><div class="grid-wrap"><div class="grid-stage">`;
+      html += `<div class="side-strip">${{
+        renderFilters(data, {{ collapsed: !_filtersOpen, collapsible: true }})}}</div>`;
+      html += `<div class="grid-main">`;
       html += `<div class="boxes-scene">`;
       for (const b of data.box_stats) {{
         html += renderCube(b);
       }}
       html += `</div>`;
       html += `<div class="empty" id="scope-empty" style="display:none">(该范围下没有盒子)</div>`;
-      html += `</div>`;
+      html += `</div></div></div></div>`;
     }}
   }} else {{
     html += `<div class="empty">(no BeeBoxes registered)</div>`;
   }}
   // 画面写进**可滚段**（不是整个 #content）：
-  // 固定头和固定输入框不在里面，它们才不会被画面滚走。
+  // 中栏现在只有这一段——没有固定头，也没有固定底。
   scrollEl.innerHTML = html;
   // **必须在 innerHTML 之后**。放前面的话它过滤的是上一轮的旧 DOM，
   // 新插进来的卡片一个都没过滤——于是每 2 秒刷新一次，范围选择就被悄悄清掉，
@@ -5749,8 +5774,7 @@ async function tick() {{
     const data = await fetchData();
     render(data);
   }} catch (e) {{
-    // 报错也写进可滚段——别把固定头和输入框一起抹掉
-    // （抹了的话，读者正写着的那半句话会跟着消失）。
+    // 报错也写进可滚段（抹掉整段画面）。
     const scroll = document.getElementById('content-scroll');
     const target = scroll || document.getElementById('content');
     if (target) {{

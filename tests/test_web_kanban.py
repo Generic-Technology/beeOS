@@ -1896,11 +1896,11 @@ class TestHomepageIsQuieterAndTheViewIsATabBar:
         )
 
     def test_the_filters_collapse_to_one_line_when_the_map_needs_the_height(self):
-        """拓扑视图里筛选条折叠成一行摘要——那 97px 要让给图
+        """筛选条折叠成一行摘要——那 97px 要让给图
 
         图是按可视高度卡满的（k = 可视高度 / 画布高度）：
         筛选条原来横在画面**上面**一整行（97px），固定头因此一直占着高度。
-        挪进地图的左边侧栏并折叠后，固定头空出来 → 图大 21%。
+        挪进中栏左边那条并折叠后，固定头空出来 → 图大 21%。
 
         折叠态仍然要**一眼看得出当前选择**（视图 · 范围），
         并且能点开展开——折叠不是「藏起来」。
@@ -1934,22 +1934,34 @@ class TestHomepageIsQuieterAndTheViewIsATabBar:
         assert 'class="filter-toggle"' in expanded, "展开态也要有收起开关"
         assert "data-filter-toggle" in expanded, "收起开关要能被点到"
 
-    def test_the_topology_view_leaves_the_fixed_head_empty(self):
-        """拓扑视图：固定头**留空**，筛选条进地图的左边侧栏
+    def test_the_filters_live_in_the_side_strip_of_both_views(self):
+        """筛选条住在**中栏左边那一条**——两个视图同一个位置
 
-        那 97px 是竖向空间，而图是按可视高度卡满的——
-        固定头一直占着它，图就永远小一截。
-        （网格视图里没有地图侧栏可放，筛选条仍在固定头 ✓）
+        以前是**两个家**：拓扑视图在地图左边（固定头空出来），
+        网格视图在固定头（顶上横着 97px 的芯片）。
+        两个家 = 读者得记「网格视图的筛选条在哪」，
+        而且顶上那一行是竖向空间——图是按可视高度卡满的。
+
+        现在统一住左边那条（`.side-strip`）：
+        固定头**整个取消**（中栏只剩一段可滚画面）。
 
         这里查的是**接线**（谁把什么写进哪里），所以看源码；
         筛选条本身的形态由上面两条在 node 里真跑验。
         """
         render = _extract_js_function("render")
-        assert "topology ? '' : renderFilters(data)" in render, (
-            "拓扑视图的固定头应该留空——那 97px 要让给图"
+        # 固定头整个没了：中栏不再有 content-head
+        assert "content-head" not in HTML_PAGE, (
+            "中栏不该再有固定头——筛选条住左边那条了，"
+            "顶上那 97px 要让给图"
         )
-        assert "renderFilters(data, { collapsed:" in render, (
-            "拓扑视图的筛选条应该交给地图的左边侧栏（默认折叠）"
+        # 两个视图都把筛选条交给左边那条（默认折叠）
+        assert render.count("renderFilters(data, { collapsed:") == 2, (
+            "拓扑视图和网格视图都要把筛选条交给中栏左边的条"
+            "（两个视图同一个位置，读者不用记）"
+        )
+        # 网格视图的左边那条得真的存在（不是只有拓扑视图有）
+        assert "grid-stage" in render and "side-strip" in render, (
+            "网格视图也要有左边那条——筛选条不能只在拓扑视图有地方住"
         )
 
     def test_the_rail_has_an_op_objects_tab(self):
@@ -2211,6 +2223,31 @@ class TestHomepageIsQuieterAndTheViewIsATabBar:
 
 class TestTheThreeRegionsAreVisuallySeparate:
     """头部 / 左侧导航 / 右侧内容要分得开，页面也不该有假的滚动条"""
+
+    def test_the_side_columns_are_a_third_of_the_middle_one(self):
+        """两侧栏 = 中栏的 **1/3**（1fr : 3fr : 1fr）
+
+        两侧栏是**读数**（有哪些任务在飞 / 刚才跑了哪几步），
+        中栏是**画面**。以前两侧栏是写死的 232 / 280px，
+        视口一变它们跟中栏的比例就乱跳——宽屏上中栏越拉越宽，
+        两侧栏纹丝不动，于是「一张大图旁边两堵窄墙」。
+
+        按比例分，三栏在任何视口下都是同一个关系。
+        """
+        code = _strip_js_comments(HTML_PAGE)
+        assert "grid-template-columns: 1fr 3fr 1fr;" in code, (
+            "三栏要按 1:3:1 分（两侧栏 = 中栏的 1/3）"
+        )
+        # 网格列默认 min-width:auto（不许比内容窄）——
+        # 任务标题那种长文本会把侧栏顶宽，整页就被撑出横向滚动。
+        assert (
+            "body:not(.single-box) .sidebar," in code
+            and "body:not(.single-box) .rail { min-width: 0; }" in code
+        ), "三列都要放开 min-width，才真的按 1:3:1 分"
+        # 单盒详情页是另一套布局（它没有右栏），不能被这条规则套上
+        assert "body:not(.single-box) .page-body" in code, (
+            "1:3:1 只作用在总览页"
+        )
 
     def test_the_body_measures_its_min_height_including_padding(self):
         """body 必须 box-sizing:border-box，否则永远多出 64px 可滚
