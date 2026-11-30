@@ -2103,7 +2103,7 @@ class TestHomepageIsQuieterAndTheViewIsATabBar:
         )
 
     def test_the_header_names_the_platform_and_the_box_names_stay(self):
-        """抬头写**平台**的名字（BeeOS）；盒子的名字（BeeBox Map）一个字不动
+        """抬头写**平台**的名字（BeeOS）；盒子的名字（BeeBox）一个字不动
 
         两个面板是**不同层级**的东西：
         - **BeeOS Workshop**（体检台）——层级在**盒子**：这只盒子声明得对不对
@@ -2114,8 +2114,9 @@ class TestHomepageIsQuieterAndTheViewIsATabBar:
         页头都写**产品名**（BeeOS）：页头写子对象名（BeeBox），
         两个面板都叫「BeeBox X」，读者分不清自己看的是盒子还是平台。
 
-        **反过来也不许改**：图上那张是「BeeBox Map」（盒子和它们的接线）——
-        那是一个**东西**的名字，不是页面名，改成 BeeOS 才是把层级说反。
+        **反过来也不许改**：工作台是「BeeOS Workshop」（做盒子的地方，
+        另一个页面 ✓），盒子族的名字在界面上是 **BeeBox**（大写），
+        改成 beeOS 才是把层级说反。
         """
         code = _strip_js_comments(HTML_PAGE)
 
@@ -2130,12 +2131,9 @@ class TestHomepageIsQuieterAndTheViewIsATabBar:
             "旧抬头「BeeBox Fulfillment Center」还在——那是盒子名占了平台的位置"
         )
 
-        # 盒子层：图上那张图和工作台的名字**不许**跟着改
-        assert "BeeBox Map" in code, (
-            "图上那张还是「BeeBox Map」——它是盒子和它们的接线，层级在盒子"
-        )
+        # 盒子层：盒子的名字不许改成平台名
         assert "BeeOS Map" not in code, (
-            "别把「BeeBox Map」改成「BeeOS Map」——那张图画的是盒子，不是系统"
+            "别把盒子族的名字改成「BeeOS Map」——那不是系统名"
         )
 
     def test_the_ui_writes_both_product_names_the_same_way(self):

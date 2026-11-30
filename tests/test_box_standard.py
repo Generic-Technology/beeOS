@@ -879,7 +879,11 @@ def _wiring(box_id: str) -> dict[str, list[str]]:
 
 
 def _assert_the_legend_sits_beside_the_map(html: str) -> None:
-    """图例和标题必须在图的**边上**，不许横在图上面一整行"""
+    """图例必须在图的**边上**，不许横在图上面一整行
+
+    **标题已经不画了**（「<范围> 协作范围的 BeeBox Map」+「环上 N 只…」那两行
+    说的都是画面已经说清楚的事）——所以这里只查图例 ✓。
+    """
     parents = _ClassParents(html)
     p = parents.parent_of
 
@@ -887,9 +891,8 @@ def _assert_the_legend_sits_beside_the_map(html: str) -> None:
         "图例不在侧栏里（现在挂在 %r 底下）——图例横在图上面会吃掉竖向空间，"
         "图就得缩一截才塞得下" % (p.get("radial-legend"),)
     )
-    assert "radial-side" in p.get("radial-side-title", ()), (
-        "标题不在侧栏里（现在挂在 %r 底下）——标题也是竖向空间" % (
-            p.get("radial-side-title"),)
+    assert "radial-side-title" not in p, (
+        "标题那一块已经去掉了（说的是画面已经说清楚的事）"
     )
     assert "radial-stage" in p.get("radial-side", ()), (
         "侧栏不在舞台上（现在挂在 %r 底下）" % (p.get("radial-side"),)

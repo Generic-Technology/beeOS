@@ -873,13 +873,6 @@ HTML_PAGE = f"""<!DOCTYPE html>
   .radial-wrap {{ container-type: inline-size; }}
   .radial-stage {{ display: flex; flex-direction: column; gap: 12px; }}
   .radial-side {{ display: flex; flex-direction: column; gap: 10px; }}
-  .radial-side-title {{
-    font-size: 12px; font-weight: 600; color: #475569; line-height: 1.6;
-  }}
-  /* 品牌名**不许被大写**（跟 .section-title 一个道理）：
-     排版可以改，产品名不能被改写成 BEEBOX MAP。 */
-  .radial-side-title .brand-case {{ text-transform: none; letter-spacing: 0.02em; }}
-  .radial-side-note {{ font-weight: 400; color: #94a3b8; margin-top: 2px; }}
   /* 拓扑这一段不留段后距：图的高度是按可视高度算的，
      再加一段外边距，整张图就比可视区高出一截 → 读者得再滚一下。
      （写两个类是为了压过 .section 的权重——两处都在同一张样式表里，
@@ -3654,11 +3647,11 @@ function splitHandoffs(layout) {{
 
 // 画这张图。
 //
-// **titleHtml 住在图的左边那一栏里**（跟图例一起），不横在图上面：
+// 左栏（筛选条 + 图例）住在图的左边，不横在图上面：
 // 图上面那一行是竖向空间，而竖向才是这张图的瓶颈——
 // 图例占一整行，图就得缩一截才塞得下（缩小的图看不清接线）。
 // 左栏是地图居中后空出来的那一块，白拿。
-function renderRadial(layout, stats, titleHtml, sideExtra) {{
+function renderRadial(layout, stats, sideExtra) {{
   const n = layout.ring.length;
   const byId = {{}};
   for (const s of stats) byId[s.box_id] = s;
@@ -3932,13 +3925,8 @@ function renderRadial(layout, stats, titleHtml, sideExtra) {{
   // 为什么在边上而不是图上面：图上面那一行占的是竖向空间，
   // 而竖向才是这张图的瓶颈（图的宽高接近 1，容器是宽扁的）。
   // 图左、右两边本来就空着一大片（地图居中），左栏是白拿的。
-  const sideTitle = titleHtml
-    ? '<div class="radial-side-title">' + titleHtml + '</div>'
-    : '';
-
   return `<div class="radial-wrap"><div class="radial-stage">
     <div class="radial-side">
-      ${{sideTitle}}
       ${{sideExtra || ''}}
       ${{legend}}
     </div>
@@ -5560,20 +5548,12 @@ function render(data) {{
     _lastData = data;
     if (headEl) headEl.innerHTML = topology ? '' : renderFilters(data);
     if (topology) {{
-      // 标题也跟着**形状**走：放射形状里说「环上 N 只」是错的——
-      // 那里根本没有环，源盒是排成一行、各自直投汇点。
-      const shapeNote = lay.shape === 'star'
-        ? `${{lay.ring.length}} 只直投汇点 · 它们之间没有交接`
-        : `环上 ${{lay.ring.length}} 只 · 汇点由接线推导`;
-      // 标题进**左栏**（跟图例一起），不横在图上面一行：
-      // 图上面那一行是竖向空间，而竖向是这张图的瓶颈——
-      // 标题 + 图例各占一行，图就得缩一截才塞得下。
-      // 话说一个字都不改，只换摆放的位置。
-      const titleHtml = `${{esc(scopeLabel(lay.scope))}} 协作范围的
-        <span class="brand-case">BeeBox Map</span>
-        <div class="radial-side-note">${{esc(shapeNote)}}</div>`;
+      // **不再有标题**：「<范围> 协作范围的 BeeBox Map」+「环上 N 只 · 汇点由接线推导」
+      // 说的都是**画面已经说清楚的事**——范围写在中栏的「范围」chip 和筛选摘要上，
+      // 环和汇点就画在图里（汇点那只卡片上自己挂着「汇点」标签）。
+      // 把已经看得见的再说一遍，是同一份信息出现两次。
       html += `<div class="section section-topology">${{
-        renderRadial(lay, data.box_stats, titleHtml,
+        renderRadial(lay, data.box_stats,
           renderFilters(data, {{ collapsed: !_filtersOpen, collapsible: true }}))}}</div>`;
     }} else {{
       if (_view === VIEW_TOPOLOGY && _task) {{
