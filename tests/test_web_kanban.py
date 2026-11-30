@@ -1957,12 +1957,23 @@ class TestHomepageIsQuieterAndTheViewIsATabBar:
 
         中间的地图答「谁跟谁有关系」，「操作轨迹」答「它刚才跑了哪几步」，
         这一栏答「**它动的是谁**」——三段合起来才是「谁 → 做了什么 → 对谁做」。
+
+        **顺序：对象在前、轨迹在后**（读序上「对谁做」比「怎么做的」靠前），
+        而且默认落在**第一个**（跟左栏一致 ✓）。
         """
         rail = _js_const_block("RAIL_TABS")
         assert "id: 'objects'" in rail, "右栏该有「操作对象」这个 Tab"
         assert "label: '操作对象'" in rail, "Tab 的名字不对"
         assert "render: renderOpObjects" in rail, "Tab 要有渲染函数"
         assert "id: 'trails'" in rail, "原来的「操作轨迹」Tab 不该被挤掉"
+        # 顺序：对象在前、轨迹在后
+        assert rail.index("id: 'objects'") < rail.index("id: 'trails'"), (
+            "Tab 顺序反了：对象在前、轨迹在后"
+        )
+        # 默认落在第一个（跟左栏一致）
+        assert _js_let("_railTab") == "let _railTab = 'objects';", (
+            "默认 Tab 应该落在第一个（操作对象）"
+        )
 
     def test_the_op_objects_panel_shows_the_kind_and_the_id(self):
         """面板里要写清**类别 + 标识**

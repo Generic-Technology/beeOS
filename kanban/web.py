@@ -2592,12 +2592,17 @@ const LEGACY_OP_IDS = {{
 // 以后加别的操作视图 = **在这张表里加一行**（id + 标签 + 渲染函数），
 // 跟左栏一模一样的加法——两栏共用同一套 Tab 机制。
 const RAIL_TABS = [
-  {{ id: 'trails', label: '操作轨迹', render: renderRail }},
+  // **对象在前、轨迹在后**：读序上「对谁做」比「怎么做的」更靠前——
+  // 中间的地图已经答了「谁」（哪些盒子），右栏接着答「动的是谁」，
+  // 最后才是过程（轨迹）。对象是那件事的落点，轨迹是过程。
   {{ id: 'objects', label: '操作对象', render: renderOpObjects }},
+  {{ id: 'trails', label: '操作轨迹', render: renderRail }},
 ];
 
 // 当前在哪个 Tab（不进 URL，理由同左栏）。
-let _railTab = 'trails';
+// 默认落在**第一个**（操作对象）：跟左栏一致（默认 = 第一个 Tab），
+// 也跟读序一致——落地时先看到「这是在讲哪个业务对象」。
+let _railTab = 'objects';
 
 // 右栏拼装：Tab 条 + 各个面板。
 function renderRailColumn(data) {{
