@@ -1445,6 +1445,7 @@ def _render_rail_html(task: str = "", **data_overrides) -> str:
             _js_let("_railTab"),
             _extract_js_function("esc"),
             _extract_js_function("renderRail"),
+            _extract_js_function("renderOpObjects"),
             _extract_js_function("renderTabColumn"),
             _extract_js_function("renderRailColumn"),
             # 只管「文字怎么写 / 链接长什么样」的替身，跟结构无关
@@ -1949,6 +1950,67 @@ class TestHomepageIsQuieterAndTheViewIsATabBar:
         )
         assert "renderFilters(data, { collapsed:" in render, (
             "拓扑视图的筛选条应该交给地图的左边侧栏（默认折叠）"
+        )
+
+    def test_the_rail_has_an_op_objects_tab(self):
+        """右栏第二个 Tab：操作对象——它动的是哪个业务对象
+
+        中间的地图答「谁跟谁有关系」，「操作轨迹」答「它刚才跑了哪几步」，
+        这一栏答「**它动的是谁**」——三段合起来才是「谁 → 做了什么 → 对谁做」。
+        """
+        rail = _js_const_block("RAIL_TABS")
+        assert "id: 'objects'" in rail, "右栏该有「操作对象」这个 Tab"
+        assert "label: '操作对象'" in rail, "Tab 的名字不对"
+        assert "render: renderOpObjects" in rail, "Tab 要有渲染函数"
+        assert "id: 'trails'" in rail, "原来的「操作轨迹」Tab 不该被挤掉"
+
+    def test_the_op_objects_panel_shows_the_kind_and_the_id(self):
+        """面板里要写清**类别 + 标识**
+
+        只写标识分不出是「这条需求的一次运维」还是一个「运维事件」——
+        类别和标识可能撞字符串（这正是模型里 `subject_kind` 存在的原因）。
+
+        同一份事实，不新算：每条履约记录都带着 subject_ref / subject_kind，
+        那是**盒子自己声明的**（core/models.py 的 subject_ref_* 三个字段），
+        归档和左栏的任务列表用的就是它 ✓。
+        """
+        html = _render_rail_html(op_trails=[{
+            "box_id": "wms_ops_box", "display_name": "WMS Ops Box",
+            "at": "2026-11-06T19:33:04",
+            "ops": [], "declared_ops": [],
+            "subject_kind": "ops_event", "subject_ref": "ops_7e0027d4",
+        }])
+        assert "ops_event" in html, "要写清对象是哪一类"
+        assert "ops_7e0027d4" in html, "要写清对象的标识"
+
+    def test_a_box_without_an_object_says_so_instead_of_making_one_up(self):
+        """没有归属对象的盒子照实说没有——不拿别的数来凑
+
+        小票捕获、档案同步这类盒子本来就不针对某个特定业务对象，
+        硬给它安一个对象就是编造。
+
+        （用范围内的盒子：`wms_ops_box`——范围外的会被**正确地**过滤掉 ✓，
+        那正是另一条守卫在守的事。）
+        """
+        html = _render_rail_html(op_trails=[{
+            "box_id": "wms_ops_box", "display_name": "WMS Ops Box",
+            "at": "2026-10-18T21:33:39",
+            "ops": [], "declared_ops": [],
+            "subject_kind": None, "subject_ref": None,
+        }])
+        assert "没有归属对象" in html, (
+            "这次运行没有归属对象，要照实说"
+        )
+
+    def test_the_op_objects_panel_filters_by_scope_like_the_trails(self):
+        """这一栏也要按**范围**过滤
+
+        范围换了「看哪些盒子」，这一栏就得跟着换——
+        Learning 的地图旁边挂着 WMS 的对象，两件事对不上。
+        """
+        src = _extract_js_function("renderOpObjects")
+        assert "scopeBoxIds(data)" in src and "scope.has(t.box_id)" in src, (
+            "操作对象这一栏没按范围过滤——范围外的盒子会混进来"
         )
 
     def test_the_task_list_tab_is_registered_with_its_label(self):
