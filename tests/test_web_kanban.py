@@ -1464,6 +1464,42 @@ def _render_rail_html(task: str = "", **data_overrides) -> str:
     return proc.stdout
 
 
+def _render_object_layer_html(**data_overrides) -> str:
+    """在 node 里真跑页面上的 renderObjectLayer（中栏右边缘那层），拿它吐出来的 HTML
+
+    右边缘那层答的是「这些盒子动的是哪些业务对象」——
+    数据来自**同一份事实**（落盘记录里的 subject_ref / subject_kind），
+    不新算一遍。
+    """
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("没有 node，跳过目标对象浮层守卫")
+
+    data = {"op_trails": []}
+    data.update(data_overrides)
+
+    src = "\n".join(
+        [
+            _extract_js_function("esc"),
+            _extract_js_function("objectScopeTrails"),
+            _extract_js_function("objectLayerHtml"),
+            # 只管「文字怎么写 / 哪些盒子在范围内」的替身，跟结构无关
+            "function scopeBoxIds(data) { return new Set(['wms_ops_box']); }",
+            "function fmtClock(at) { return '11-25 08:53'; }",
+            "const DATA = " + json.dumps(data, ensure_ascii=False) + ";",
+            "console.log(objectLayerHtml(objectScopeTrails(DATA)));",
+        ]
+    )
+    proc = subprocess.run(
+        [node, "-e", src], capture_output=True, text=True, timeout=30
+    )
+    assert proc.returncode == 0, f"node 跑 renderObjectLayer 失败：\n{proc.stderr}"
+    return proc.stdout
+
+
 def _render_sidebar_html(**data_overrides) -> str:
     """在 node 里真跑页面上的 renderSidebar（左栏），把它吐出来的 HTML 拿回来
 
@@ -2056,6 +2092,61 @@ class TestHomepageIsQuieterAndTheViewIsATabBar:
         assert "没有插件执行记录" in html, html
         # **更不能写成「未调用」**——那是替那次运行编结论
         assert "未调用" not in html, html
+
+    def test_the_right_edge_has_an_object_layer(self):
+        """中栏**右边缘**有一条跟左边对称的浮层：操作目标对象
+
+        左边那条答「我现在看的是哪一批盒子」（视图 · 范围），
+        右边这条答「**这些盒子动的是哪些业务对象**」——
+        看图的时候这两个都在眼前，不必跑到右栏去找。
+
+        同样：默认收起、浮在画面上面（不推挤画面）、点别处收起。
+        """
+        page = HTML_PAGE
+        assert 'id="obj-tab"' in page, "中栏右边缘缺那条把手"
+        assert 'id="obj-drawer"' in page, "中栏右边缘缺那个抽屉"
+        code = _strip_js_comments(page)
+        assert ".object-layer {" in code and "position: absolute" in code, (
+            "右边缘那层得是浮层——占布局就把图挤走了"
+        )
+        assert ".obj-drawer.is-open" in code, "抽屉要有开合态"
+
+    def test_the_object_layer_lists_each_box_and_its_target(self):
+        """抽屉里是**每只盒子 → 它的操作目标对象**（类别 + 标识）
+
+        数据来自**同一份事实**：落盘记录里的 subject_ref / subject_kind
+        （盒子自己声明的，归档和左栏的任务列表用的也是它 ✓）。
+        """
+        html = _render_object_layer_html(op_trails=[{
+            "box_id": "wms_ops_box", "display_name": "WMS Ops Box",
+            "at": "2026-11-25T08:53:12",
+            "subject_kind": "ops_event", "subject_ref": "ops_7e0027d4",
+        }])
+        assert "WMS Ops Box" in html, html
+        assert "ops_event" in html, html
+        assert "ops_7e0027d4" in html, html
+
+    def test_a_box_without_an_object_says_so_instead_of_making_one_up(self):
+        """没有归属对象的盒子**照实说没有**——不拿别的数来凑"""
+        html = _render_object_layer_html(op_trails=[{
+            "box_id": "wms_ops_box", "display_name": "WMS Ops Box",
+            "at": "2026-11-25T08:53:12",
+            "subject_kind": None, "subject_ref": None,
+        }])
+        assert "没有归属对象" in html, html
+
+    def test_the_object_layer_filters_by_scope_like_the_rail(self):
+        """这一层也要按**范围**过滤
+
+        范围换了「看哪些盒子」，这一层就得跟着换——
+        Learning 的地图旁边挂着 WMS 的对象，两件事对不上。
+        """
+        html = _render_object_layer_html(op_trails=[{
+            "box_id": "some_other_box", "display_name": "别的盒子",
+            "at": "2026-11-25T08:53:12",
+            "subject_kind": "requirement", "subject_ref": "req_1",
+        }])
+        assert "req_1" not in html, html
 
     def test_the_rail_is_one_record_card_not_two_tabs(self):
         """右栏 = **一张卡**（主谓宾），不是两个 Tab

@@ -1266,6 +1266,68 @@ HTML_PAGE = f"""<!DOCTYPE html>
   .filter-drawer .seg {{ flex-wrap: wrap; }}
   .filter-drawer .seg-item {{ padding: 5px 10px; font-size: 12px; }}
   .filter-drawer .filter-toggle {{ width: 100%; justify-content: center; }}
+  /* ===== 中栏右边缘：操作目标对象（与左边那条对称）=====
+     左边那条答「我现在看的是哪一批盒子」（视图 · 范围），
+     右边这条答「**这些盒子动的是哪些业务对象**」——
+     看图的时候这两个都在眼前，不必跑到右栏去找。
+     同样默认收起、同样是浮层（浮在画面上面，不推挤画面）。 */
+  .object-layer {{
+    position: absolute; inset: 0;
+    pointer-events: none;
+    z-index: 20;
+  }}
+  .object-layer > * {{ pointer-events: auto; }}
+  .obj-tab {{
+    position: absolute; right: 6px; top: 12px;
+    width: 26px;
+    display: flex; flex-direction: column; align-items: center; gap: 10px;
+    padding: 12px 4px 10px; cursor: pointer; font-family: inherit;
+    background: #fff; border: 1px solid #dbe3ec; border-right: none;
+    border-radius: 10px 0 0 10px;
+    box-shadow: 0 4px 14px rgba(15,23,42,0.10);
+    color: #475569;
+  }}
+  .obj-tab-text {{
+    writing-mode: vertical-rl;
+    font-size: 12px; letter-spacing: 2px; line-height: 1.2;
+    max-height: 420px; overflow: hidden;
+  }}
+  .obj-tab-caret {{ color: #94a3b8; font-size: 11px; }}
+  .obj-tab:hover {{ background: #f8fafc; }}
+  .obj-tab:focus-visible {{ outline: 2px solid #0f766e; outline-offset: 2px; }}
+  .obj-drawer {{
+    position: absolute; right: 36px; top: 12px; width: 210px;
+    padding: 10px; background: #fff;
+    border: 1px solid #dbe3ec; border-radius: 10px;
+    box-shadow: 0 12px 32px rgba(15,23,42,0.18);
+    opacity: 0; visibility: hidden; transform: translateX(12px);
+    transition: opacity 0.16s ease, transform 0.16s ease, visibility 0.16s;
+  }}
+  .obj-drawer.is-open {{
+    opacity: 1; visibility: visible; transform: none;
+  }}
+  .obj-list {{ display: flex; flex-direction: column; gap: 8px; }}
+  .obj-item {{ border-bottom: 1px solid #eef2f7; padding-bottom: 7px; }}
+  .obj-item:last-child {{ border-bottom: none; padding-bottom: 0; }}
+  .obj-item-head {{
+    display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+    font-size: 11.5px; font-weight: 600; color: #0f172a;
+  }}
+  .obj-item-box {{
+    font-weight: 400; color: #64748b; font-size: 11px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }}
+  .obj-item-time {{ flex: 0 0 auto; color: #94a3b8; font-size: 10.5px; font-weight: 400; }}
+  .obj-item-target {{
+    margin-top: 2px; display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap;
+    font-size: 11px; color: #475569;
+  }}
+  .obj-item-kind {{ color: #94a3b8; font-size: 10px; }}
+  .obj-item-ref {{
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    overflow-wrap: anywhere;
+  }}
+  .obj-item-empty {{ margin-top: 2px; font-size: 10.5px; color: #94a3b8; }}
   .filter-group {{ display: flex; flex-direction: column; gap: 6px; }}
   .filter-label {{
     font-size: 10px; color: #94a3b8; letter-spacing: 0.1em;
@@ -2316,6 +2378,38 @@ function initFilterToggle() {{
   }});
 }}
 
+// 右边那条（操作目标对象）的开关——跟左边同一套行为：
+// 委托在 document 上、点别处收起、Esc 收起。
+function initObjectToggle() {{
+  document.addEventListener('click', (ev) => {{
+    if (!ev.target || !ev.target.closest) return;
+    const btn = ev.target.closest('[data-object-toggle]');
+    if (!btn) return;
+    if (!_lastData) return;
+    _objectsOpen = !_objectsOpen;
+    renderObjectLayer(_lastData);
+  }});
+  document.addEventListener('click', (ev) => {{
+    if (!_objectsOpen) return;
+    const t = ev.target;
+    if (!t || !t.closest) return;
+    if (t.closest('.object-layer')) return;
+    _objectsOpen = false;
+    renderObjectLayer(_lastData);
+  }});
+  document.addEventListener('keydown', (ev) => {{
+    if (ev.key !== 'Escape' || !_objectsOpen) return;
+    _objectsOpen = false;
+    renderObjectLayer(_lastData);
+  }});
+}}
+
+// 右边那条（操作目标对象）的开合状态。
+//
+// 左边答「我现在看的是哪一批盒子」，右边答「这些盒子动的是哪些业务对象」——
+// 看图的时候这两个都在眼前，不必跑到右栏去找。
+let _objectsOpen = false;
+
 // 筛选条现在住在**中栏左边缘的抽屉**里（两个视图同一个位置），
 // 所以展开/收起**只改一个 class**——
 // 不重画整页：重画会把读者正看着的图和滚动位置都重置一遍。
@@ -2362,6 +2456,81 @@ function renderFilterLayer(data) {{
   }}
   drawer.classList.toggle('is-open', _filtersOpen);
 }}
+
+// ===== 中栏右边缘：操作目标对象 =====
+//
+// **每只盒子这次动的是哪个业务对象**（类别 + 标识）。
+//
+// 数据来自**同一份事实**：落盘记录里的 `subject_ref` / `subject_kind`
+//（盒子自己声明的，归档和左栏的任务列表用的也是它 ✓）——
+// 这里不新算一遍。
+//
+// **没有归属对象的盒子照实说没有**（小票捕获、档案同步这类盒子
+// 本来就不针对某个特定对象）——不拿别的数来凑。
+function objectScopeTrails(data) {{
+  // **范围过滤**（跟右栏同一口径）：范围换了「看哪些盒子」，
+  // 这一层就得跟着换——Learning 的地图旁边挂着 WMS 的对象，两件事对不上。
+  const scope = scopeBoxIds(data);
+  return (data.op_trails || []).filter(t => !scope || scope.has(t.box_id));
+}}
+
+
+function objectLayerHtml(trails) {{
+  // 抽屉里的内容（**纯函数**：不碰 DOM，好测）
+  if (!trails.length) {{
+    return '<div class="rail-empty">这个范围里还没有运行记录，'
+      + '所以也还没有操作目标对象。</div>';
+  }}
+  let html = '<div class="obj-list">';
+  for (const t of trails) {{
+    html += '<div class="obj-item">'
+      + '<div class="obj-item-head">'
+      + '<span class="obj-item-box">' + esc(t.display_name || t.box_id) + '</span>'
+      + '<span class="obj-item-time">' + esc(fmtClock(t.at)) + '</span>'
+      + '</div>';
+    if (t.subject_ref) {{
+      html += '<div class="obj-item-target">'
+        + '<span class="obj-item-kind">' + esc(t.subject_kind || '业务对象') + '</span>'
+        + '<span class="obj-item-ref">' + esc(t.subject_ref) + '</span>'
+        + '</div>';
+    }} else {{
+      html += '<div class="obj-item-empty">'
+        + '这次运行没有归属对象——这只盒子不针对某个特定业务对象</div>';
+    }}
+    html += '</div>';
+  }}
+  html += '</div>';
+  return html;
+}}
+
+
+function renderObjectLayer(data) {{
+  const tab = document.getElementById('obj-tab');
+  const drawer = document.getElementById('obj-drawer');
+  if (!tab || !drawer) return;
+  const trails = objectScopeTrails(data);
+  // 把手上的数字 = **不同对象的个数**（不是盒子数）：
+  // 「这几只盒子一共在处理几个对象」才是这条边要答的问题。
+  const objCount = new Set(
+    trails.map(t => t.subject_ref).filter(Boolean)).size;
+  const tabHtml = '<span class="obj-tab-text">操作目标对象</span>'
+    + '<span class="obj-tab-caret">' + (_objectsOpen ? '›' : '‹') + '</span>';
+  if (tab.dataset.sig !== tabHtml) {{
+    tab.innerHTML = tabHtml;
+    tab.dataset.sig = tabHtml;
+  }}
+  tab.setAttribute('aria-expanded', _objectsOpen ? 'true' : 'false');
+  tab.setAttribute('title', '这个范围里 ' + trails.length + ' 只盒子、'
+    + objCount + ' 个业务对象（点击展开）');
+  const html = objectLayerHtml(trails);
+  // 内容没变就不重建（重建会闪一下）
+  if (drawer.dataset.sig !== html) {{
+    drawer.innerHTML = html;
+    drawer.dataset.sig = html;
+  }}
+  drawer.classList.toggle('is-open', _objectsOpen);
+}}
+
 
 // ===== 链接拼装 =====
 //
@@ -3162,6 +3331,12 @@ function ensureContentShell() {{
       + '  <button type="button" class="filter-tab" id="filter-tab"'
       + '          data-filter-toggle aria-expanded="false"></button>'
       + '  <div class="filter-drawer" id="filter-drawer"></div>'
+      + '</div>'
+      // 右边缘那层：操作目标对象（与左边对称）
+      + '<div class="object-layer">'
+      + '  <button type="button" class="obj-tab" id="obj-tab"'
+      + '          data-object-toggle aria-expanded="false"></button>'
+      + '  <div class="obj-drawer" id="obj-drawer"></div>'
       + '</div>';
     scroll = document.getElementById('content-scroll');
   }}
@@ -6005,6 +6180,8 @@ function render(data) {{
   // 筛选抽屉（浮在中栏左边缘）：两个视图共用这一层，
   // 内容跟着这次的数据走（范围、计数）。
   renderFilterLayer(data);
+  // 目标对象抽屉（浮在中栏右边缘）：同一份数据（subject_ref / subject_kind）。
+  renderObjectLayer(data);
   // **必须在 innerHTML 之后**。放前面的话它过滤的是上一轮的旧 DOM，
   // 新插进来的卡片一个都没过滤——于是每 2 秒刷新一次，范围选择就被悄悄清掉，
   // 而看板上菜单还亮着「WMS」，看着像选了没反应。
@@ -6049,6 +6226,7 @@ window.addEventListener('resize', () => {{
 syncHeadHeight();
 initColumnTabs();
 initFilterToggle();
+initObjectToggle();
 initComposerToggle();
 </script>
 </body>
