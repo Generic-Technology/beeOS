@@ -1424,3 +1424,226 @@ M7 把第三种形状补上，并给「这一跳最多花多久」一个答案�
 
   **接入面的语义（契约版本化、幂等键口径、适配器、分期）不在本稿**，本稿只登记机制落点——两份稿各管一段，不重叠。
 - **已知缺口**（与插件化无关，另开一批）：`queen` 那几档无消费点的配置、链走完后的现场残留状态机表达不了、跨盒共享业务类型受 import 顺序限制
+
+---
+
+## 13. 操作记录按 component / plugin 描述调用链路（落地方案，2026-12-01）
+
+> 这一节**不是新设计**：component / plugin 的**概念定义**在 §1，**机制**在 §4，
+> **落地情况**在 §12。
+> 这里要定的是另一件事：**运行事实怎么落进记录，落进记录之后长什么样**。
+>
+> **触发它的需求**：看板右栏的「操作记录」要能**以 BeeBox 维度、
+> 按 component/plugin 的调用链路**描述一次履约——
+> 今天它只能说到「盒子 → 跳」，插件那一层是空的。
+
+### 13.0 事实基础（写作时逐条查证过）
+
+| 事实 | 出处 |
+| --- | --- |
+| **组件 = 一跳**：盒子内部是一条线性链，`Component` 编译成 `Operation`，一一对应 → **op_id 就是组件 id** | `core/scaffold.py:98` / `core/beeline_models.py:72` |
+| 组件 id 是**业务步名**（`split_source_sentences`），`Operation.type` 是**实现键**（`source_sentence_splitter_impl`） | `boxes/wms_requirement/beeline.py:70-120` |
+| 组件**没有**中文标签字段（`Component` 只有 op_id / type / input / output / next / bee_type / idempotency / leaves_artifact / timeout / plugins） | `core/scaffold.py:98-160` |
+| 声明面：跳级插件绑定已编译进 `Operation.plugins`（可序列化，随作业路线落盘） | `core/beeline_models.py:104` |
+| 声明面：盒级插件绑定在 `BeeBoxDefinition.plugins` | `core/models.py:508` |
+| 扩展点共五个：`op.before` / `op.after` / `op.around`（跳级）+ `box.escalate` / `box.verify`（盒级） | `runtime/plugins.py:50-85` |
+| 跳级钩子有**两种粒度**（`per_call` / `per_attempt`，插件自己声明），粒度对不上就**不调** | `runtime/executor.py:390-425` |
+| `op.before` 有**两个调用点**：`per_call` 在重试循环**外**（准入），`per_attempt` 在**每次尝试内** | `runtime/executor.py:640-643, 684-687` |
+| `op.around` 包住**整跳**（含它内部的所有尝试）；它拿得到 `observe` 回调（只加事实，不改产出、不改状态） | `runtime/executor.py:427-470` |
+| 插件**崩了 / 契约违反** → `PluginFailure` → `abort_on_plugin_failure`：状态按阶段落（途中 → `partially_completed` / `failed`；走完 → `failed`）+ 事件流记一条 `plugin_failure` | `runtime/plugins.py:592-637` |
+| 准入**拒绝**（verdict 有问题）→ `PluginRejected` → 履约中止，**不进重试**（重试只会再拒一次） | `runtime/executor.py:407-425, 640-660` |
+| **事件流不落盘**：store 只在内存里读它算 `error_kind` / `error_reason` | `runtime/store.py:100-118` |
+| 落盘的 `op_trace` 只有 op_id / status / error / error_kind / started_at / finished_at | `runtime/store.py:132-143` |
+| 落盘的记录里**没有任何插件字段**（声明面、执行面都没有） | `runtime/store.py:145-180` |
+| 看板拿到的 `op_trails` 只有 ops / declared_ops / subject_ref / subject_kind / has_trace | `kanban/web.py:381-405` |
+| `declared_beeline_ops` 给的是**声明的 op 链**（一串 op_id），从盒子自己的 beeline 读，不从落盘轨迹反推 | `kanban/trigger.py:419-433` |
+| 生产代码里登记了 **5 个插件类型**（watchdog、queen、wms_design ×2、receipt ×1） | `runtime/watchdog.py:137`、`runtime/queen.py:262`、`boxes/wms_design/plugins.py:186,265`、`boxes/receipt/plugins.py:153` |
+| **17 只盒子声明了盒级插件**（共 20 条 `PluginSpec`），绝大多数是 `queen_escalation`（`box.escalate`） | `boxes/*/definition.py` |
+| **跳级插件只有 2 处**（receipt 的 watchdog → `op.around`；wms_design 的一个 → `op.after`） | `boxes/receipt/beeline.py:61`、`boxes/wms_design/beeline.py:159` |
+| 落盘纪律的老规矩：op_trace **只存事实，不存 output**（产出本体里已经有了，抄两份就是两份事实） | `runtime/store.py:130` |
+
+### 13.1 目标与这一批的边界
+
+**目标**：右栏那张卡要能回答「**谁，按什么组件链，跑的时候挂了哪些插件**」。
+
+三层：**盒子（主） → 组件（跳） → 插件（扩展点上的横切）**。
+
+**这一批不做**：
+
+- **不做递归组合（M8）**——复合组件还不存在，链路暂时只有两层
+- **不落插件的产出**——插件返回的补丁 / 裁决结果不进记录（老规矩）
+- **不动 op_trace 既有字段的语义**——op_id / status / error / error_kind / 时间，一个字不改
+- **不在 runtime 里加业务词**——插件 id 是**数据**，不是代码里的业务判断
+
+### 13.2 六条决定
+
+#### 决定一：插件事实分「声明」与「执行」两件事，各存各的
+
+| 面 | 答什么 | 在哪 |
+| --- | --- | --- |
+| **声明** | 这一跳 / 这一盒**配了**哪些插件 | 已有：`Operation.plugins` / `BeeBoxDefinition.plugins`（随作业路线落盘、导出 JSON 做差分） |
+| **执行** | 这次**真的跑了**哪些、跑成没跑成 | **全新**：要落盘（这一节要做的事） |
+
+**为什么必须分开**：装配器保证「配了就能挂上」，runtime 保证「挂了就会被调」——
+但**这一次运行调没调、结果如何**，只有 runtime 知道。
+把两者混成一份，记录里就会出现「写着这个插件跑过了，其实它没被调」的谎。
+而谎的方向永远是往好看的那边偏（插件跑了 = 闸守住了 = 履约是干净的）。
+
+#### 决定二：跳级插件事实挂在**它发生的那一跳**下面
+
+`op_trace[i].plugins[]`——**一跳一条**，插件是该跳的事。
+
+**为什么不在顶层另开一个平铺数组**：读者要自己把插件和跳对上号，
+而那正是最容易读错的一步（「这个闸是守哪一跳的？」）。
+
+#### 决定三：盒级插件单独放顶层 `box_plugins[]`
+
+`box.escalate`（升级决策）、`box.verify`（产出核验）**不在任何一跳上发生**——
+它们是**盒子这一层**的事（一个在验收失败之后，一个在产出定案之后）。
+硬塞进某一跳 = 说谎（它不属于那一跳）。
+
+#### 决定四：一跳一个插件一条，带 `calls`；`status` 取**最坏的那次**
+
+**为什么不逐次记**：跳级插件有两种粒度——`per_call` 一次履约调一次，
+`per_attempt` **每次尝试调一次**。逐次记的话，看板上会出现一串同名重复行。
+
+**聚合的两个问题用两个字段答完**：「跑了几次」→ `calls`；
+「有没有失败」→ `status`（**有失败就算失败**，保守取最坏）。
+逐次那条路留给「要看每次尝试的细节」这种需求（那是 `op.after` 的 per_attempt
+形态要解决的另一件事，见 §12.15）。
+
+#### 决定五：组件层显式化 = 给看板一份**组件清单**（声明面），不是在执行记录里再抄一份 op_id
+
+- **组件 id 就是 op_id**——执行记录里已经有一份了，**不抄第二份**
+  （同一份信息两处 = 两份事实）。
+- 组件这一层要**多出来的**是**接口契约**（这一跳吃什么、吐什么）+
+  **它配了哪些插件**（声明）——它们在 `Operation` 上有，但看板拿不到
+  （`declared_beeline_ops` 只给一串 op_id）。
+- 所以：**把 `declared_beeline_ops` 升级成「组件清单」**，声明面从盒子自己的
+  beeline 读（唯一真源），**不从落盘轨迹反推**（轨迹是实际跑过什么，
+  失败时会比声明短一截）。
+
+#### 决定六：记**类型 id**，不记实现键；**不记耗时**
+
+- **类型 id**（`watchdog`、`queen_escalation`）是跨盒子可比的；
+  实现键（`implementation_key`）是盒子内部细节，读者用不上。
+- **不记耗时**：around 插件包住的是**整跳**，它能报出来的时长是**那一跳**的时长，
+  不是「插件自己花了多久」。把它记成插件耗时 = **换个名字说另一件事**。
+  这一跳花了多久，`op_trace` 里的 `started_at` / `finished_at` 已经答了。
+
+### 13.3 记录形状（落盘）
+
+```jsonc
+{
+  "op_trace": [
+    {
+      "op_id": "split_source_sentences",
+      "status": "completed",
+      "error": "",
+      "error_kind": "",
+      "started_at": "2026-12-01T00:23:10.113456+00:00",
+      "finished_at": "2026-12-01T00:23:10.140000+00:00",
+      // ← 新增：这一跳上实际跑了的插件（声明面在组件清单里，不在这儿）
+      "plugins": [
+        {
+          "id": "receipt_watchdog",        // 类型 id
+          "extension_point": "op.around",
+          "granularity": "per_call",
+          "status": "completed",           // completed / failed / skipped
+          "calls": 1,
+          "error": "",
+          "error_kind": ""                  // 跟 op 级同一套分类（runtime 分类，不含业务语义）
+        }
+      ]
+    }
+  ],
+  // ← 新增：盒级钩子（不属于任何一跳）
+  "box_plugins": [
+    {
+      "id": "queen_escalation",
+      "extension_point": "box.escalate",
+      "status": "completed",
+      "calls": 1,
+      "error": "",
+      "error_kind": ""
+    }
+  ]
+}
+```
+
+**字段说明**：
+
+| 字段 | 答什么 | 谁写 |
+| --- | --- | --- |
+| `plugins[].id` | 哪个**插件类型** | 装配好的绑定 |
+| `plugins[].extension_point` | 作用在哪个钩子上 | 装配好的绑定 |
+| `plugins[].granularity` | per_call / per_attempt | 插件类型自己声明的 |
+| `plugins[].status` | 这次跑成没跑成 | runtime |
+| `plugins[].calls` | 调了几次 | runtime |
+| `plugins[].error` / `error_kind` | 怎么坏的（错在哪类设施上） | runtime（`error_kind` 复用 op 级那套分类） |
+| `plugins[].status = skipped` | **配了但这次没调**（粒度对不上 / 这一跳没跑到那儿） | runtime |
+
+**「配了但没跑」必须记一笔**：否则读者会把「没跑」和「跑成了」看成一样——
+而**准入闸没跑**是最危险的一种（链看起来是通的，守着它的那道闸一次都没跑过）。
+
+### 13.4 看板形状（三层）
+
+```
+WMS Requirement Box                              00:23:10
+requirement  req_set_nl_432b9da8
+├ split_source_sentences    source_sentences → requirement_sentences
+│                            ⚙ 1                          ← 插件数徽标（默认收起）
+├ extract_requirements      requirement_sentences → requirement_set
+│                            ⚙ 1
+└ build_requirement_set     requirement_set → requirement_set_final
+                             ✓
+```
+
+- **盒子**（行）：主语 + 时间 + 宾语（业务对象）——今天已有 ✓
+- **组件**（行）：组件名 + **接口契约**（吃什么 → 吐什么）+ 插件数徽标
+- **插件**（缩进行，默认**收起**）：类型 id + 扩展点 + 状态 + 次数 + 错误
+
+**为什么插件层默认收起**：一屏塞不下——
+17 只盒子 × 5 跳 × 每跳 1–2 个插件，全展开是几百行。
+默认要回答的是「谁对什么做了什么」，插件是细节。
+
+**旧记录怎么办**（加这批之前落盘的记录没有插件字段）：
+**显示成「没挂插件」**，不报错、不编造。
+理由同 `has_trace`：没轨迹时画一串灰色「未执行」等于编造那次运行。
+
+### 13.5 分批与守卫
+
+| 批 | 做什么 | 动哪 | 守卫（必须同时补） |
+| --- | --- | --- | --- |
+| **B1** | 插件执行事实落盘 | `runtime/models.py`（`OperationRecord.plugins` / `TaskRun.box_plugins`）+ `runtime/executor.py`（记事实）+ `runtime/store.py`（落盘） | ① 真跑一次带插件的履约，断言 `op_trace` 里有它<br>② 插件失败要留痕，且 `status` 与履约结论对得上<br>③ 「配了但没跑」留痕为 `skipped`<br>④ 旧记录（没这字段）读起来不炸、不编造 |
+| **B2** | 看板三层展示 | `kanban/web.py`（右栏那张卡） | ① node 里真跑渲染函数，断言三层结构<br>② 插件层默认收起<br>③ 旧记录显示成「没挂插件」 |
+| **B3** | 组件层显式化（声明面） | `kanban/trigger.py`（组件清单）+ `kanban/web.py` | ① 声明链与执行链分得开（没跑到的组件显示「未执行」）<br>② 声明只从盒子自己的 beeline 读 |
+| **B4** | M8 之后：复合组件进这条链 | 另开一批 | —— |
+
+**记事实的地方必须只有一处**：跳级的在执行器记，盒级的失败在
+`abort_on_plugin_failure` 记——两处要用**同一个形状**，
+所以放一个共用的小记录器（`runtime/plugins.py` 或独立模块），
+不要各写各的（两份形状迟早漂）。
+
+### 13.6 不做的事
+
+- 不落插件的**产出**（补丁、裁决结果）——只存事实
+- 不把「声明」抄成「执行」
+- 不动 op_trace 既有字段的语义
+- 不记插件耗时（那是那一跳的事实）
+- 不做递归组合（M8 另开一批）
+- 不在 runtime 里写业务判断（插件 id 是数据）
+
+### 13.7 待拍板
+
+1. **盒级插件进不进右栏那张卡？** 17 只盒子都挂着 `queen_escalation`——
+   进了，每张卡多一行；不进，盒级插件的事实落了盘但看不见。
+   （建议：**进**，但默认收起，跟跳级插件一个待遇。）
+2. **组件清单里的「接口契约」要不要显示 schema id？** 它是内部 id
+   （`source_sentences`），读者未必认得；显示出来更完整，
+   不显示就只有「吃什么吐什么」的箭头。
+   （建议：**显示**，它就是组件这一层唯一多出来的信息。）
+3. **跳级插件的事实要不要进右栏？** 今天跳级插件只有 2 处
+   （receipt 的 watchdog、wms_design 的一个）——量很小，
+   但它是「组件 → 插件」这条链真正要用到的地方。
+   （建议：**进**，不然这一层做出来只有盒级那一半。）
