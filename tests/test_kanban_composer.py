@@ -135,11 +135,15 @@ class TestTheMiddleColumnIsThreeSegments:
             "中栏不该再有输入框——它搬到左栏（任务管理那栏）去了"
         )
 
-        # 筛选条必须进**中栏左边那条**（网格 + 拓扑都去那儿），
-        # 不能被拼进画面里——画面会带着它滚走。
+        # 筛选条是**中栏左边缘的浮层**（.filter-layer），两个视图共用一层——
+        # 「筛选条在哪儿」只有一个答案。它不能被拼进画面里——
+        # 画面会带着它滚走。
         render = HTML_PAGE[HTML_PAGE.index("function render(data)") :]
-        assert render.count("renderFilters(data, { collapsed:") == 2, (
-            "网格视图和拓扑视图的筛选条都应该交给中栏左边那条"
+        assert "renderFilterLayer(data)" in render, (
+            "筛选抽屉要在每次渲染时刷新（范围、计数会变）"
+        )
+        assert "id=\"filter-tab\"" in HTML_PAGE and "id=\"filter-drawer\"" in HTML_PAGE, (
+            "中栏缺筛选抽屉（把手 + 面板）"
         )
 
     def test_the_submit_lives_in_the_task_column(self):

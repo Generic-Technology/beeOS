@@ -898,13 +898,10 @@ def _assert_the_legend_sits_under_the_map(html: str) -> None:
         "（像论文的图注），不跟读图入口抢位置" % (p.get("radial-foot"),)
     )
     assert "radial-side" not in p.get("radial-foot", ()), (
-        "图例又回到左边那条里了——那条是筛选条的位置"
+        "图例又回到左边那条里了——那条已经没有了"
     )
     assert "radial-side-title" not in p, (
         "标题那一块已经去掉了（说的是画面已经说清楚的事）"
-    )
-    assert "radial-stage" in p.get("radial-side", ()), (
-        "侧栏不在舞台上（现在挂在 %r 底下）" % (p.get("radial-side"),)
     )
     assert "radial-stage" in p.get("radial-main", ()), (
         "图 + 图注那一列不在舞台上（现在挂在 %r 底下）" % (p.get("radial-main"),)
@@ -1271,11 +1268,12 @@ class TestRadialLayoutIsDerived:
         """
         html = _render_radial_html()
         _assert_the_legend_sits_under_the_map(html)
-        # 样式那边也得跟上：并排要按**容器宽度**判——
-        # 按视口判会以为放得下，实际把图挤扁（三栏布局下中栏远窄于视口）。
-        assert "@container (min-width:" in HTML_PAGE, (
-            "侧栏的并排没按容器宽度判——三栏布局下中栏比视口窄得多，"
-            "按视口判会把图挤成一条"
+        # 「并排」那条规则没有了：筛选条改成浮层，图不再跟谁并排，
+        # 于是**按容器宽度判断并排**这件事也不存在了。
+        # 剩下的是同一件事的另一半：容器窄的时候，图要能**横向滚**，
+        # 而不是被压扁（压扁的图看不清接线）。
+        assert ".radial-host {" in HTML_PAGE and "overflow-x: auto" in HTML_PAGE, (
+            "窄容器时图要能横向滚——被压扁的图看不清接线"
         )
 
     def test_the_layout_guard_is_not_empty(self):
@@ -1287,7 +1285,7 @@ class TestRadialLayoutIsDerived:
         """
         broken = (
             '<div class="radial-wrap"><div class="radial-stage">'
-            '<div class="radial-side side-strip">'
+            '<div class="radial-side">'
             '<div class="radial-foot"><span>交接</span></div>'
             '</div>'
             '<div class="radial-main"><div class="radial-host">'

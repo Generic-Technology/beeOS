@@ -1894,30 +1894,30 @@ class TestHomepageIsQuieterAndTheViewIsATabBar:
             f"{html.count('操作记录')} 次——它住在 Tab 条上，面板里别再写一遍"
         )
 
-    def test_the_filters_collapse_to_one_line_when_the_map_needs_the_height(self):
-        """筛选条折叠成一行摘要——那 97px 要让给图
+    def test_the_filters_collapse_to_a_narrow_tab_when_the_map_needs_the_height(self):
+        """筛选条收成左边缘一条窄标签——那 97px 要让给图
 
         图是按可视高度卡满的（k = 可视高度 / 画布高度）：
         筛选条原来横在画面**上面**一整行（97px），固定头因此一直占着高度。
-        挪进中栏左边那条并折叠后，固定头空出来 → 图大 21%。
+        挪进浮层抽屉、默认收起后，固定头空出来 → 图大 21%。
 
-        折叠态仍然要**一眼看得出当前选择**（视图 · 范围），
-        并且能点开展开——折叠不是「藏起来」。
+        收起态仍然要**一眼看得出当前选择**（视图 · 范围）——
+        范围名只在筛选条和地址栏里出现过，图上只有一只只盒子，
+        藏起来读者就不知道自己看的是哪个范围了。
         """
         collapsed = _run_filters(
             SCOPE_LAYOUTS, "topology", "WMS", opts={"collapsed": True}
         )
-        assert 'class="filter-toggle"' in collapsed, (
-            "折叠态要有一个开关（点开才展开）"
+        assert 'class="filter-tab-text"' in collapsed, (
+            "收起态是一条写着当前选择的窄标签"
         )
-        assert "data-filter-toggle" in collapsed, "开关要能被点到"
         # 当前选择仍然一眼可见
         assert "拓扑" in collapsed and "WMS" in collapsed, (
-            f"折叠态也要写清当前选择（{collapsed!r}）"
+            f"收起态也要写清当前选择（{collapsed!r}）"
         )
         # 芯片收起来了（不然折叠了个什么）
         assert "seg-item" not in collapsed, (
-            "折叠态不该还带着芯片——那就不是折叠"
+            "收起态不该还带着芯片——那就不是收起"
         )
 
     def test_the_expanded_filters_still_carry_every_chip_and_a_collapse_switch(self):
@@ -1933,16 +1933,17 @@ class TestHomepageIsQuieterAndTheViewIsATabBar:
         assert 'class="filter-toggle"' in expanded, "展开态也要有收起开关"
         assert "data-filter-toggle" in expanded, "收起开关要能被点到"
 
-    def test_the_filters_live_in_the_side_strip_of_both_views(self):
-        """筛选条住在**中栏左边那一条**——两个视图同一个位置
+    def test_the_filters_live_in_one_floating_drawer_of_both_views(self):
+        """筛选条是**中栏左边缘的浮层抽屉**——两个视图共用一层
 
         以前是**两个家**：拓扑视图在地图左边（固定头空出来），
         网格视图在固定头（顶上横着 97px 的芯片）。
         两个家 = 读者得记「网格视图的筛选条在哪」，
         而且顶上那一行是竖向空间——图是按可视高度卡满的。
 
-        现在统一住左边那条（`.side-strip`）：
-        固定头**整个取消**（中栏只剩一段可滚画面）。
+        现在是**一层浮层**（`.filter-layer`）：中栏左边缘一条窄标签，
+        点开滑出芯片面板，**浮在画面上面**（不推挤画面），
+        **默认收起**。两个视图共用它——「筛选条在哪儿」只有一个答案。
 
         这里查的是**接线**（谁把什么写进哪里），所以看源码；
         筛选条本身的形态由上面两条在 node 里真跑验。
@@ -1950,17 +1951,26 @@ class TestHomepageIsQuieterAndTheViewIsATabBar:
         render = _extract_js_function("render")
         # 固定头整个没了：中栏不再有 content-head
         assert "content-head" not in HTML_PAGE, (
-            "中栏不该再有固定头——筛选条住左边那条了，"
+            "中栏不该再有固定头——筛选条在浮层抽屉里，"
             "顶上那 97px 要让给图"
         )
-        # 两个视图都把筛选条交给左边那条（默认折叠）
-        assert render.count("renderFilters(data, { collapsed:") == 2, (
-            "拓扑视图和网格视图都要把筛选条交给中栏左边的条"
-            "（两个视图同一个位置，读者不用记）"
+        # 抽屉是**一层**（不是每个视图各写一份）
+        assert 'class="filter-layer"' in HTML_PAGE, (
+            "中栏缺筛选浮层"
         )
-        # 网格视图的左边那条得真的存在（不是只有拓扑视图有）
-        assert "grid-stage" in render and "side-strip" in render, (
-            "网格视图也要有左边那条——筛选条不能只在拓扑视图有地方住"
+        assert 'id="filter-tab"' in HTML_PAGE and 'id="filter-drawer"' in HTML_PAGE, (
+            "浮层缺把手（窄标签）或面板（芯片）"
+        )
+        assert render.count("renderFilterLayer(data)") == 1, (
+            "两个视图共用这一层——只在渲染完之后刷新一次"
+        )
+        # **浮层**：不占布局（图不会被推走）
+        code = _strip_js_comments(HTML_PAGE)
+        assert ".filter-layer {" in code and "position: absolute" in code, (
+            "筛选浮层得是浮层——占布局就把图挤走了"
+        )
+        assert ".filter-drawer.is-open" in code, (
+            "抽屉要有开合态"
         )
 
     def test_the_rail_is_one_record_card_not_two_tabs(self):

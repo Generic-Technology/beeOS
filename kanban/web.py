@@ -886,11 +886,7 @@ HTML_PAGE = f"""<!DOCTYPE html>
      按视口判会以为放得下、实际把图挤成一条。 */
   .radial-wrap {{ container-type: inline-size; }}
   .radial-stage {{ display: flex; flex-direction: column; gap: 12px; }}
-  /* **中栏左边那一条**：两个视图共用一套（拓扑 = 筛选摘要 + 图例，
-     网格 = 筛选摘要）。筛选条住在这儿，就不用横在画面**上面**一整行——
-     上面那一行是竖向空间，而图是按可视高度卡满的。 */
-  .side-strip {{ display: flex; flex-direction: column; gap: 14px; }}
-  /* 网格视图的舞台：左边一条筛选，右边一片卡片 */
+  /* 网格视图的舞台：一片卡片 */
   .grid-wrap {{ container-type: inline-size; }}
   .grid-stage {{ display: flex; flex-direction: column; gap: 12px; }}
   .grid-main {{ min-width: 0; }}
@@ -899,17 +895,9 @@ HTML_PAGE = f"""<!DOCTYPE html>
      （写两个类是为了压过 .section 的权重——两处都在同一张样式表里，
      谁在后面谁说了算。） */
   .section.section-topology {{ margin-bottom: 0; }}
-  @container (min-width: 720px) {{
-    .radial-stage {{ flex-direction: row; align-items: flex-start; gap: 20px; }}
-    .grid-stage {{ flex-direction: row; align-items: flex-start; gap: 20px; }}
-    /* 左边那一条的宽度：两个视图一样（筛选条在同一个位置，
-       读者不用记「网格视图的筛选条在哪」）。 */
-    .side-strip {{ flex: 0 0 210px; width: 210px; }}
-    /* 图**贴着侧栏**（不居中）：图例是读这张图的钥匙，
-       钥匙和图之间空一大段，读的人就得来回找。
-       空出来的地方全堆到图的右边——那是这一栏的边角，不碍事。 */
-    .radial-scale {{ margin: 0; }}
-  }}
+  /* 筛选条不在画面里——它是**中栏左边缘的浮层**（.filter-layer），
+     图因此可以**居中**：图原来紧贴左边那条，是为了图例离图近；
+     图例搬到图下沿之后，这条理由没了，居中反而更稳。 */
   /* 两类边必须一眼分得开：实线粗一点走环，虚线细一点走向心。
      反馈边是第三类：琥珀色点线，跟累积的青色虚线也不同——
      三条线里有两条是虚线，只靠颜色相近就分不出来。 */
@@ -1164,15 +1152,59 @@ HTML_PAGE = f"""<!DOCTYPE html>
   .filter-toggle:hover {{ background: #eef2f7; color: #0f172a; }}
   .filter-toggle:focus-visible {{ outline: 2px solid #0f766e; outline-offset: 1px; }}
   .filter-caret {{ color: #94a3b8; font-size: 10px; }}
-  /* 筛选条搬进**中栏左边那一条**时：竖着排，芯片窄了就换行。 */
-  .side-strip .filter-bar {{
+  /* ===== 筛选条 = 左边缘的抽屉（默认收起）=====
+     它是**浮层**：中栏左边缘一条窄标签（竖着写当前「视图 · 范围」），
+     点开才滑出一整块芯片面板。面板浮在画面**上面**，不推挤画面——
+     推挤 = 读者正看图的时候，图被挤走一截。
+     为什么不做成常驻的一列：那一列会一直占着中栏的宽度，
+     而图是按**可视高度**卡满的（宽度用不上），
+     常驻一列只是让图和筛选条抢地方。 */
+  .filter-layer {{
+    position: absolute; inset: 0;
+    /* 只有把手和面板接得住鼠标，其余让给画面 */
+    pointer-events: none;
+    z-index: 20;
+  }}
+  .filter-layer > * {{ pointer-events: auto; }}
+  .filter-tab {{
+    position: absolute; left: 6px; top: 12px;
+    width: 26px;
+    display: flex; flex-direction: column; align-items: center; gap: 10px;
+    padding: 12px 4px 10px; cursor: pointer; font-family: inherit;
+    background: #fff; border: 1px solid #dbe3ec; border-left: none;
+    border-radius: 0 10px 10px 0;
+    box-shadow: 0 4px 14px rgba(15,23,42,0.10);
+    color: #475569;
+  }}
+  .filter-tab-text {{
+    /* **竖着写**：窄标签只有一条车道，横排写不下范围名 */
+    writing-mode: vertical-rl;
+    font-size: 12px; letter-spacing: 2px; line-height: 1.2;
+    max-height: 420px; overflow: hidden;
+  }}
+  .filter-tab-caret {{ color: #94a3b8; font-size: 11px; }}
+  .filter-tab:hover {{ background: #f8fafc; }}
+  .filter-tab:focus-visible {{ outline: 2px solid #0f766e; outline-offset: 2px; }}
+  .filter-drawer {{
+    position: absolute; left: 36px; top: 12px; width: 196px;
+    padding: 10px; background: #fff;
+    border: 1px solid #dbe3ec; border-radius: 10px;
+    box-shadow: 0 12px 32px rgba(15,23,42,0.18);
+    opacity: 0; visibility: hidden; transform: translateX(-12px);
+    transition: opacity 0.16s ease, transform 0.16s ease, visibility 0.16s;
+  }}
+  .filter-drawer.is-open {{
+    opacity: 1; visibility: visible; transform: none;
+  }}
+  /* 抽屉里的筛选条：竖着排（面板窄），芯片窄了就换行。 */
+  .filter-drawer .filter-bar {{
     flex-direction: column; gap: 10px; align-items: flex-start;
     margin: 0; padding: 0; border: 0;
   }}
-  .side-strip .filter-group {{ gap: 4px; width: 100%; }}
-  .side-strip .seg {{ flex-wrap: wrap; }}
-  .side-strip .seg-item {{ padding: 5px 10px; font-size: 12px; }}
-  .side-strip .filter-toggle {{ width: 100%; justify-content: center; }}
+  .filter-drawer .filter-group {{ gap: 4px; width: 100%; }}
+  .filter-drawer .seg {{ flex-wrap: wrap; }}
+  .filter-drawer .seg-item {{ padding: 5px 10px; font-size: 12px; }}
+  .filter-drawer .filter-toggle {{ width: 100%; justify-content: center; }}
   .filter-group {{ display: flex; flex-direction: column; gap: 6px; }}
   .filter-label {{
     font-size: 10px; color: #94a3b8; letter-spacing: 0.1em;
@@ -1287,6 +1319,8 @@ HTML_PAGE = f"""<!DOCTYPE html>
     body:not(.single-box) #content {{
       display: flex; flex-direction: column;
       overflow: hidden; min-height: 0;
+      /* 筛选抽屉的定位基准：它浮在中栏左边缘，不跟着画面走 */
+      position: relative;
     }}
     body:not(.single-box) .content-scroll {{
       flex: 1 1 auto; min-height: 0;
@@ -2196,7 +2230,7 @@ function initComposerToggle() {{
   }});
 }}
 
-// 折叠开关（委托在 document 上：开关在中栏左边那一条里，两个视图都有）
+// 抽屉开关（委托在 document 上：把手和抽屉里的「收起」都在这一层）
 function initFilterToggle() {{
   document.addEventListener('click', (ev) => {{
     if (!ev.target || !ev.target.closest) return;
@@ -2204,19 +2238,68 @@ function initFilterToggle() {{
     if (!btn) return;
     toggleFilters();
   }});
+  // 浮层的常规行为：**点它外面就收起来**（Esc 也收）。
+  // 抽屉开着、读者却以为它在别处 = 一块挡路的白板。
+  document.addEventListener('click', (ev) => {{
+    if (!_filtersOpen) return;
+    const t = ev.target;
+    if (!t || !t.closest) return;
+    if (t.closest('.filter-layer')) return;
+    _filtersOpen = false;
+    renderFilterLayer(_lastData);
+  }});
+  document.addEventListener('keydown', (ev) => {{
+    if (ev.key !== 'Escape' || !_filtersOpen) return;
+    _filtersOpen = false;
+    renderFilterLayer(_lastData);
+  }});
 }}
 
+// 筛选条现在住在**中栏左边缘的抽屉**里（两个视图同一个位置），
+// 所以展开/收起**只改一个 class**——
+// 不重画整页：重画会把读者正看着的图和滚动位置都重置一遍。
 function toggleFilters() {{
   _filtersOpen = !_filtersOpen;
   const data = _lastData;
   if (!data) return;
-  // 筛选条住在中栏左边的条里（两个视图同一个位置），
-  // 展开/收起改的就是那一条的内容——整页重画一次就够。
-  // 左栏要重建（侧栏里的筛选条换了形态）——把签名抹掉，逼它重画
-  const side = document.getElementById('sidebar');
-  if (side) side.dataset.sig = '';
-  // 整页重画：图拿到的高度变了，缩放要按新的可视高度重算
-  render(data);
+  renderFilterLayer(data);
+}}
+
+// ===== 筛选条：左边缘的抽屉（默认收起）=====
+//
+// 中栏左边缘一条窄标签（竖着写当前「视图 · 范围」），
+// 点开才滑出一整块芯片面板。面板**浮在画面上面**，不推挤画面。
+//
+// **默认收起**：一眼要看的是图，不是筛选器。
+// 但**当前选择必须看得见**——否则读者不知道自己看的是哪个范围
+// （范围名只在筛选条和地址栏里出现过，图上只有一只只盒子）。
+// 所以收起态不是「什么都没有」，而是那条写着当前选择的窄标签。
+//
+// 两个视图**共用这一层**（它在 #content 里，不在某个视图的 HTML 里）——
+// 「筛选条在哪儿」只有一个答案。
+function renderFilterLayer(data) {{
+  const tab = document.getElementById('filter-tab');
+  const drawer = document.getElementById('filter-drawer');
+  if (!tab || !drawer) return;
+  const scopeName = _scopeFilter === ALL_SCOPES ? '全部范围' : scopeLabel(_scopeFilter);
+  const viewLabel = (FILTER_VIEWS.find(v => v[0] === _view) || [null, _view])[1];
+  // 把手：当前选择（视图 · 范围），竖着写在这条窄标签上
+  // （文字跟展开态用的是**同一份真源**：renderFilters 的折叠态）。
+  const tabHtml = renderFilters(data, {{ collapsed: true, open: _filtersOpen }});
+  if (tab.dataset.sig !== tabHtml) {{
+    tab.innerHTML = tabHtml;
+    tab.dataset.sig = tabHtml;
+  }}
+  tab.setAttribute('aria-expanded', _filtersOpen ? 'true' : 'false');
+  tab.setAttribute('title', '视图：' + viewLabel + ' · 范围：' + scopeName
+    + (_filtersOpen ? '（点击收起）' : '（点击展开筛选）'));
+  // 抽屉：芯片。**内容没变就不重建**（重建会闪一下）。
+  const panel = renderFilters(data, {{ collapsible: true }});
+  if (drawer.dataset.sig !== panel) {{
+    drawer.innerHTML = panel;
+    drawer.dataset.sig = panel;
+  }}
+  drawer.classList.toggle('is-open', _filtersOpen);
 }}
 
 // ===== 链接拼装 =====
@@ -2302,18 +2385,17 @@ function renderFilters(data, opts) {{
   const scopeName = _scopeFilter === ALL_SCOPES ? '全部范围' : scopeLabel(_scopeFilter);
   const viewLabel = (FILTER_VIEWS.find(v => v[0] === _view) || [null, _view])[1];
 
-  // **折叠态**：一行摘要 + 一个开关。
+  // **折叠态**：中栏左边缘那条窄标签上的内容（竖着写）。
   //
-  // 为什么要有这个形态：拓扑视图里，筛选条原来横在画面**上面**一整行（97px），
+  // 为什么要有这个形态：筛选条原来横在画面**上面**一整行（97px），
   // 而图是按可视高度卡满的（k = 可视高度 / 画布高度）——
-  // 这 97px 拿掉，图就大 21%。折叠成一行摘要，范围和视图仍然一眼可见，
-  // 点开才展开芯片。
+  // 这 97px 拿掉，图就大 21%。而且**当前选择必须看得见**
+  // （范围名只在筛选条和地址栏里出现过，图上只有一只只盒子）——
+  // 所以收起态不是「什么都没有」，而是一条写着当前「视图 · 范围」的窄标签。
   if (o.collapsed) {{
-    return '<div class="filter-summary">'
-      + '<button type="button" class="filter-toggle" data-filter-toggle'
-      + ' aria-expanded="false" title="展开视图 / 范围筛选">'
-      + esc(viewLabel) + ' · ' + esc(scopeName)
-      + '<span class="filter-caret">▾</span></button></div>';
+    return '<span class="filter-tab-text">'
+      + esc(viewLabel) + ' · ' + esc(scopeName) + '</span>'
+      + '<span class="filter-tab-caret">' + (o.open ? '‹' : '›') + '</span>';
   }}
 
   let html = '<div class="filter-bar">';
@@ -2918,10 +3000,16 @@ function ensureContentShell() {{
   let scroll = document.getElementById('content-scroll');
   if (!scroll) {{
     const content = document.getElementById('content');
-    // 中栏 = 一段可滚画面。**既没有固定头，也没有固定底**：
-    // 筛选条在画面左边的条里（两个视图同一个位置），
+    // 中栏 = 一段可滚画面 + 一层**浮在左边缘的筛选抽屉**。
+    // **既没有固定头，也没有固定底**：
+    // 筛选条在抽屉里（两个视图同一个位置，默认收起），
     // 输入框在左栏底部的浮钮里。
-    content.innerHTML = '<div id="content-scroll" class="content-scroll"></div>';
+    content.innerHTML = '<div id="content-scroll" class="content-scroll"></div>'
+      + '<div class="filter-layer">'
+      + '  <button type="button" class="filter-tab" id="filter-tab"'
+      + '          data-filter-toggle aria-expanded="false"></button>'
+      + '  <div class="filter-drawer" id="filter-drawer"></div>'
+      + '</div>';
     scroll = document.getElementById('content-scroll');
   }}
   return scroll;
@@ -3793,7 +3881,7 @@ function splitHandoffs(layout) {{
 // 图上面那一行是竖向空间，而竖向才是这张图的瓶颈——
 // 图例占一整行，图就得缩一截才塞得下（缩小的图看不清接线）。
 // 左栏是地图居中后空出来的那一块，白拿。
-function renderRadial(layout, stats, sideExtra) {{
+function renderRadial(layout, stats) {{
   const n = layout.ring.length;
   const byId = {{}};
   for (const s of stats) byId[s.box_id] = s;
@@ -4077,9 +4165,6 @@ function renderRadial(layout, stats, sideExtra) {{
   // 放在图的下沿 = 论文的图注位置：不跟读图入口抢地方，
   // 又紧挨着它解释的那张图。
   return `<div class="radial-wrap"><div class="radial-stage">
-    <div class="radial-side side-strip">
-      ${{sideExtra || ''}}
-    </div>
     <div class="radial-main">
     <div class="radial-host">
       <div class="radial-scale">
@@ -5703,8 +5788,7 @@ function render(data) {{
       // 环和汇点就画在图里（汇点那只卡片上自己挂着「汇点」标签）。
       // 把已经看得见的再说一遍，是同一份信息出现两次。
       html += `<div class="section section-topology">${{
-        renderRadial(lay, data.box_stats,
-          renderFilters(data, {{ collapsed: !_filtersOpen, collapsible: true }}))}}</div>`;
+        renderRadial(lay, data.box_stats)}}</div>`;
     }} else {{
       if (_view === VIEW_TOPOLOGY && _task) {{
         html += `<div class="skeleton-note">这件任务走的是平铺，不是拓扑：
@@ -5741,8 +5825,6 @@ function render(data) {{
       // 左边那条放**筛选条**（跟拓扑视图同一个位置、同样宽），
       // 右边是卡片。筛选条不再横在画面**上面**一整行。
       html += `<div class="section"><div class="grid-wrap"><div class="grid-stage">`;
-      html += `<div class="side-strip">${{
-        renderFilters(data, {{ collapsed: !_filtersOpen, collapsible: true }})}}</div>`;
       html += `<div class="grid-main">`;
       html += `<div class="boxes-scene">`;
       for (const b of data.box_stats) {{
@@ -5758,6 +5840,9 @@ function render(data) {{
   // 画面写进**可滚段**（不是整个 #content）：
   // 中栏现在只有这一段——没有固定头，也没有固定底。
   scrollEl.innerHTML = html;
+  // 筛选抽屉（浮在中栏左边缘）：两个视图共用这一层，
+  // 内容跟着这次的数据走（范围、计数）。
+  renderFilterLayer(data);
   // **必须在 innerHTML 之后**。放前面的话它过滤的是上一轮的旧 DOM，
   // 新插进来的卡片一个都没过滤——于是每 2 秒刷新一次，范围选择就被悄悄清掉，
   // 而看板上菜单还亮着「WMS」，看着像选了没反应。
