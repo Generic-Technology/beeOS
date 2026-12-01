@@ -1276,6 +1276,29 @@ class TestRadialLayoutIsDerived:
             "窄容器时图要能横向滚——被压扁的图看不清接线"
         )
 
+    def test_the_legend_hangs_under_the_scope_frame_without_eating_height(self):
+        """图注贴在 Scope 虚线框**正下方**，而且**不占高度**
+
+        两条：
+        ① 位置**量出来**（框底 + 6px），不写死像素——
+           框的形状随协作范围变（环 / 星），写死就会错位；
+        ② **绝对定位**：图注在流里的话，它就吃掉画面的高度，
+           图得缩一截（图 0.753 → 0.730）。
+           浮在框下面正好——框底下本来就是空带。
+        """
+        from tests.test_web_kanban import _extract_js_function, _strip_js_comments
+        code = _strip_js_comments(HTML_PAGE)
+        assert ".radial-foot {" in code and "position: absolute" in code, (
+            "图注要绝对定位——在流里它就吃掉画面的高度"
+        )
+        fit = _extract_js_function("fitRadial")
+        assert ".edge-field" in fit, (
+            "图注的位置得按 Scope 虚线框来量（框底 + 6px）"
+        )
+        assert "foot.style.top" in fit, (
+            "图注的 top 得由 JS 按框底实测算，不能写死"
+        )
+
     def test_the_layout_guard_is_not_empty(self):
         """把图例挪回左边那条里，这一栏必须报红
 

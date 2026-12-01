@@ -804,6 +804,8 @@ HTML_PAGE = f"""<!DOCTYPE html>
   .radial-main {{
     flex: 1 1 auto; min-width: 0;
     display: flex; flex-direction: column; gap: 4px;
+    /* 图注的定位基准（它按框底实测摆位置） */
+    position: relative;
   }}
   .radial-host {{ flex: 1 1 auto; min-width: 0; overflow-x: auto; overflow-y: hidden; }}
   /* 缩放层：**布局盒跟视觉尺寸一致**。
@@ -860,9 +862,12 @@ HTML_PAGE = f"""<!DOCTYPE html>
     display: table;
   }}
   .radial .radial-center .cube-caption {{ margin-top: 2px; }}
-  /* 图例 = **图下沿的一行小字**（像论文的图注）。
-     它不跟读图入口（筛选条）抢位置，也不横在图上面占竖向空间。 */
+  /* 图例 = **Scope 虚线框正下方的一行小字**（像论文的图注）。
+     它不跟读图入口（筛选条）抢位置，也不横在图上面占竖向空间。
+     **位置是量出来的**：框底在哪，图注就在哪下面 6px——
+     框的形状随协作范围变（环 / 星），写死像素会错位。 */
   .radial-foot {{
+    position: absolute; left: 0; top: 0;
     display: flex; flex-direction: row; flex-wrap: wrap;
     gap: 2px 16px; align-items: center;
     padding: 0 2px;
@@ -3205,16 +3210,8 @@ function fitRadial() {{
     const cs = getComputedStyle(scaler);
     availH -= (parseFloat(cs.marginTop) || 0) + (parseFloat(cs.marginBottom) || 0);
   }}
-  // **图下沿那行图注也占高度**（小字，但它在流里）。
-  // 不扣掉它，图就会比可视区高出那一截 → 读者得再滚一下才看得全整个环。
-  // 扣掉之后：图 + 图注 = 正好一屏。
-  const foot = radial.closest('.radial-main')
-    ? radial.closest('.radial-main').querySelector('.radial-foot')
-    : null;
-  if (foot && availH > 0) {{
-    const gap = parseFloat(getComputedStyle(radial.closest('.radial-main')).rowGap) || 0;
-    availH -= foot.offsetHeight + gap;
-  }}
+  // 图注（三种线型）**不在流里**（绝对定位，贴在 Scope 虚线框正下方），
+  // 所以它不占高度——图能吃满整屏高度。
   let k = Math.max(0.6, Math.min(1, avail / W));
   // 高度那条的下限 0.45：**再小就读不清了**。
   // 低于这个比例时，宁可让读者滚一下（图的上面那段还在画面里），
@@ -3239,6 +3236,24 @@ function fitRadial() {{
     scaler.style.height = '';
     radial.style.transform = '';
     radial.style.transformOrigin = '';
+  }}
+  // **图注摆在 Scope 虚线框的正下方**。
+  //
+  // 位置**量出来**，不写死像素：框的形状随协作范围变（环 / 星），
+  // 框底在哪儿，图注就在它下面 6px——
+  // 它解释的是这张图，而虚线框就是这张图的边界，紧挨着才说得清。
+  //
+  // **必须量缩放之后的位置**（框是画布里的 SVG，跟着一起缩），
+  // 所以这段放在设置 transform 之后。
+  const main = radial.closest('.radial-main');
+  const foot = main ? main.querySelector('.radial-foot') : null;
+  const field = radial.querySelector('.edge-field');
+  if (foot && field && main) {{
+    const fb = field.getBoundingClientRect();
+    const mb = main.getBoundingClientRect();
+    foot.style.left = Math.round(fb.left - mb.left) + 'px';
+    foot.style.top = Math.round(fb.bottom - mb.top + 6) + 'px';
+    foot.style.width = Math.round(fb.width) + 'px';
   }}
 }}
 
@@ -4150,7 +4165,6 @@ function renderRadial(layout, stats) {{
   const legend = isStar
     ? `<div class="radial-foot">
       <span><svg width="26" height="10"><line x1="1" y1="5" x2="25" y2="5" class="edge edge-feed"/></svg>累积：产出直投汇点</span>
-      <span class="muted">放射：这些盒子之间没有交接，各自直投汇点</span>
     </div>`
     : `<div class="radial-foot">
       <span><svg width="26" height="10"><line x1="1" y1="5" x2="25" y2="5" class="edge edge-handoff"/></svg>交接：交出去让下一只验</span>
