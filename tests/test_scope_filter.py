@@ -99,7 +99,7 @@ def _run(search: str, payload: dict) -> dict:
     # 把要验的两个函数导出到全局——`eval` 里的 const 出了 eval 就找不着了。
     source += (
         "\nglobalThis.__renderTaskList = renderTaskList;"
-        "\nglobalThis.__renderRail = renderRail;\n"
+        "\nglobalThis.__renderRail = renderRailRecords;\n"
     )
     script = (
         # SEARCH / DATA 先声明：假 DOM 里要用到 SEARCH

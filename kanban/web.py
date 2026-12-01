@@ -347,7 +347,7 @@ def dashboard_data(
         # 不在这里另写一遍——复制聚合逻辑等于埋一个「两处口径迟早漂」的雷
         metrics_store = store.view(set(live_box_ids))
 
-    # ---- 每只盒子最近一次的 op 轨迹（右侧「操作轨迹」面板用）----
+    # ---- 每只盒子最近一次的 op 轨迹（右侧「操作记录」面板用）----
     #
     # 口径在**服务端**算，不在前端从 recent 里刨：
     # recent 只有 10 条，翻不到每只盒子的最新一次；
@@ -400,7 +400,7 @@ def dashboard_data(
             # **本次履约处理的业务对象**（同一份事实，不另算一遍）：
             # 归档按 (subject_kind, subject_ref) 把履约归到工作单元 ✓
             # （「某只盒子跑过什么」不算——它没有归属对象）。
-            # 右侧「操作对象」那个 Tab 读的就是这两个字段。
+            # 右侧那张卡（主谓宾）里的**宾语**读的就是这两个字段。
             "subject_ref": latest.get("subject_ref"),
             "subject_kind": latest.get("subject_kind"),
         })
@@ -601,7 +601,7 @@ HTML_PAGE = f"""<!DOCTYPE html>
   .rail-empty {{
     font-size: 12px; color: #94a3b8; line-height: 1.6;
   }}
-  /* 「操作对象」那一栏：对象类别 + 对象标识（归档按它分组） */
+  /* 那张卡里的宾语：对象类别 + 对象标识（归档按它分组） */
   .rail-object {{
     display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap;
     margin-top: 3px;
@@ -2400,7 +2400,7 @@ function currentScopeLayout(scopeLayouts) {{
 //
 // 「范围」这个轴控制的是「**看哪些盒子**」。以前它只管中间的地图：
 // 选 Learning 协作边界，地图只剩 Learning 的盒子，左栏的任务列表和右栏的
-// 操作轨迹照旧列全平台——
+// 右栏的操作记录照旧列全平台——
 // 于是读者在「Learning 的地图」旁边读「WMS 的任务」「WMS 的轨迹」，
 // 两件事对不上，而且**没有任何东西提示他口径变了**。
 //
@@ -2684,7 +2684,7 @@ function syncHeadHeight() {{
   document.documentElement.style.setProperty('--head-h', head.offsetHeight + 'px');
 }}
 
-// ===== 右侧「操作轨迹」面板 =====
+// ===== 右侧「操作记录」面板 =====
 //
 // 数据来自服务端给的 op_trails：**每只盒子最近一次履约的 op 执行顺序**。
 //
@@ -2711,47 +2711,64 @@ const LEGACY_OP_IDS = {{
 
 // ===== 右栏 = 操作管理 =====
 //
-// 整条右栏都是**操作管理**的事。现在只有「操作轨迹」一个 Tab；
-// 以后加别的操作视图 = **在这张表里加一行**（id + 标签 + 渲染函数），
+// 整条右栏都是**操作管理**的事。以前是两个 Tab（操作对象 / 操作轨迹），
+// 现在合成**一张卡**——理由见 renderRailRecords 的注释。
+// 以后要加别的操作视图 = **在这张表里加一行**（id + 标签 + 渲染函数），
 // 跟左栏一模一样的加法——两栏共用同一套 Tab 机制。
 const RAIL_TABS = [
-  // **对象在前、轨迹在后**：读序上「对谁做」比「怎么做的」更靠前——
-  // 中间的地图已经答了「谁」（哪些盒子），右栏接着答「动的是谁」，
-  // 最后才是过程（轨迹）。对象是那件事的落点，轨迹是过程。
-  {{ id: 'objects', label: '操作对象', render: renderOpObjects }},
-  {{ id: 'trails', label: '操作轨迹', render: renderRail }},
+  {{ id: 'records', label: '操作记录', render: renderRailRecords }},
 ];
 
 // 当前在哪个 Tab（不进 URL，理由同左栏）。
-// 默认落在**第一个**（操作对象）：跟左栏一致（默认 = 第一个 Tab），
-// 也跟读序一致——落地时先看到「这是在讲哪个业务对象」。
-let _railTab = 'objects';
+// 默认落在**第一个**（跟左栏一致 ✓）。
+let _railTab = 'records';
 
 // 右栏拼装：Tab 条 + 各个面板。
 function renderRailColumn(data) {{
   return renderTabColumn(RAIL_TABS, _railTab, data);
 }}
 
-function renderRail(data) {{
+// ===== 右栏：操作记录（一张卡 = 主谓宾）=====
+//
+// **主语** = 哪只盒子、**谓语** = 它跑了哪几步、**宾语** = 它动的是哪个业务对象。
+//
+// 以前这是**两个 Tab**：「操作轨迹」（盒子 + op 序列）和「操作对象」
+// （盒子 + 业务对象）。但它们打的是**同一份列表**
+// （`data.op_trails`：每只盒子最近一次履约），只是各显示其中一部分：
+// 轨迹有主语 + 谓语、没有宾语；对象有主语 + 宾语、没有谓语。
+// 于是**主语出现两次**，而读者为了读完整一句
+// （「谁，对什么，做了什么」）得来回切 Tab。
+//
+// 合成一张卡：**一份事实**（同一次履约的记录），主谓宾一次读完。
+// 地图答「谁跟谁有关系」，右栏接着答「谁对什么做了什么」——合起来是一句完整的话。
+//
+// **对象不新算**：每条履约记录都带着 `subject_ref`（对象标识）
+// 和 `subject_kind`（对象是哪一类），那是**盒子自己声明的**
+// （core/models.py 的 subject_ref_* 三个字段）。
+// 归档按 (subject_kind, subject_ref) 把履约归到工作单元，
+// 左栏的任务列表也是按它分组的 ✓——这里读的是**同一份事实**。
+//
+// **没有归属对象的盒子照实说没有**（小票捕获、档案同步这类盒子
+// 本来就不针对某个特定对象）——不拿别的数来凑。
+function renderRailRecords(data) {{
   const allTrails = data.op_trails || [];
-  // **范围也过滤**：右栏给的是「这些盒子最近一次履约的 op 顺序」，
-  // 范围既然换了「看哪些盒子」，这一栏就该跟着换。
-  // 以前它照旧列全平台——Learning 的地图旁边挂着 WMS 的轨迹。
+  // **范围也过滤**（跟以前同一口径）：范围换了「看哪些盒子」，
+  // 这一栏就该跟着换——范围换了挂着别的范围的盒子，两件事对不上。
   const scope = scopeBoxIds(data);
   const trails = scope
     ? allTrails.filter(t => scope.has(t.box_id))
     : allTrails;
   let html = '';
-  // **一般视图不写这行**：Tab 叫「操作轨迹」，每张卡又是「盒子名 + 时间 + op 列表」，
+  // **一般视图不写这行**：每张卡又是「盒子名 + 时间 + 对象 + op 列表」，
   // 而每只盒子**只列一条**——列出来的那条就是它最近一次。
   // 「每只盒子最近一次履约的 op 执行顺序」是把眼前就有的东西又说一遍。
   //
-  // **但选了任务时必须写**：那时给的是**这件任务里那次运行**的轨迹，
+  // **但选了任务时必须写**：那时给的是**这件任务里那次运行**的记录，
   // 不是盒子最近一次（盒子后来又跑过别的任务）。
   // 这一句改的是**事实**，不是补充说明——所以它不能省，
   // 但也不能照抄一般视图那句（「最近一次」在任务视图里是另一回事）。
   if (_task) {{
-    html += '<div class="panel-note">这件任务里每只盒子的 op 执行顺序</div>';
+    html += '<div class="panel-note">这件任务里每只盒子对谁做了什么</div>';
   }}
   if (!trails.length) {{
     html += '<div class="rail-empty">'
@@ -2768,6 +2785,18 @@ function renderRail(data) {{
       + '<span class="rail-box-name">' + esc(name) + '</span>'
       + '<span class="rail-box-time">' + esc(fmtClock(t.at)) + '</span>'
       + '</div>';
+    // **宾语**：这次运行动的是哪个业务对象。
+    // 跟 op 列表同属**这一条记录**（同一次履约），
+    // 不是另找的一份事实——所以它就在这张卡里，不另开一个 Tab。
+    if (t.subject_ref) {{
+      html += '<div class="rail-object">'
+        + '<span class="rail-object-kind">' + esc(t.subject_kind || '业务对象') + '</span>'
+        + '<span class="rail-object-id">' + esc(t.subject_ref) + '</span>'
+        + '</div>';
+    }} else {{
+      html += '<div class="rail-object-empty">'
+        + '这次运行没有归属对象——这只盒子不针对某个特定业务对象</div>';
+    }}
     if (!t.ops || !t.ops.length) {{
       // **旧记录没有轨迹就说没有**——不拿别的数来凑。
       // 「加落盘之前跑的」+ 上面的日期：读者一眼能看出这是**哪一次**运行
@@ -2823,54 +2852,6 @@ function renderRail(data) {{
         html += '<div class="rail-note">这次有 ' + missing.length + ' 跳未执行：'
           + esc(missing.join(' · ')) + '</div>';
       }}
-    }}
-    html += '</div>';
-  }}
-  html += '</div>';
-  return html;
-}}
-
-// ===== 右栏第二个 Tab：操作对象 =====
-//
-// **这只盒子这次操作的是哪个业务对象**——同一份事实，**不新算**：
-// 每条履约记录都带着 `subject_ref`（对象标识）和 `subject_kind`（对象是哪一类），
-// 那是**盒子自己声明的**（core/models.py 的 subject_ref_* 三个字段）。
-// 归档按 (subject_kind, subject_ref) 把履约归到工作单元，左栏的任务列表
-// 也是按它分组的 ✓——这里读的是**同一份事实**，不是第二份口径。
-//
-// 为什么值得单开一个 Tab：中间的地图答「谁跟谁有关系」，
-// 「操作轨迹」答「它刚才跑了哪几步」，这一栏答「**它动的是谁**」——
-// 三段合起来才是「谁 → 做了什么 → 对谁做」。
-//
-// **没有归属对象的盒子照实说没有**（小票捕获、档案同步这类盒子
-// 本来就不针对某个特定对象）——不拿别的数来凑。
-function renderOpObjects(data) {{
-  // **范围也过滤**（和「操作轨迹」同一口径）：范围换了「看哪些盒子」，
-  // 这一栏就该跟着换——Learning 的地图旁边挂着 WMS 的对象，两件事对不上。
-  const scope = scopeBoxIds(data);
-  const all = data.op_trails || [];
-  const trails = scope
-    ? all.filter(t => scope.has(t.box_id))
-    : all;
-  if (!trails.length) {{
-    return '<div class="rail-empty">这个范围里还没有运行记录，'
-      + '所以也还没有操作对象。</div>';
-  }}
-  let html = '<div class="rail-list">';
-  for (const t of trails) {{
-    html += '<div class="rail-box">';
-    html += '<div class="rail-box-head">'
-      + '<span class="rail-box-name">' + esc(t.display_name || t.box_id) + '</span>'
-      + '<span class="rail-box-time">' + esc(fmtClock(t.at)) + '</span>'
-      + '</div>';
-    if (t.subject_ref) {{
-      html += '<div class="rail-object">'
-        + '<span class="rail-object-kind">' + esc(t.subject_kind || '业务对象') + '</span>'
-        + '<span class="rail-object-id">' + esc(t.subject_ref) + '</span>'
-        + '</div>';
-    }} else {{
-      html += '<div class="rail-object-empty">'
-        + '这次运行没有归属对象——这只盒子不针对某个特定业务对象</div>';
     }}
     html += '</div>';
   }}

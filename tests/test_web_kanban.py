@@ -1444,8 +1444,7 @@ def _render_rail_html(task: str = "", **data_overrides) -> str:
             _js_const_block("LEGACY_OP_IDS"),
             _js_let("_railTab"),
             _extract_js_function("esc"),
-            _extract_js_function("renderRail"),
-            _extract_js_function("renderOpObjects"),
+            _extract_js_function("renderRailRecords"),
             _extract_js_function("renderTabColumn"),
             _extract_js_function("renderRailColumn"),
             # 只管「文字怎么写 / 链接长什么样」的替身，跟结构无关
@@ -1839,11 +1838,11 @@ class TestHomepageIsQuieterAndTheViewIsATabBar:
         assert "id: 'tasks'" in side and "label: '任务列表'" in side, (
             "左栏的「任务列表」没在左栏注册表里"
         )
-        assert "id: 'trails'" in rail and "label: '操作轨迹'" in rail, (
-            "右栏的「操作轨迹」没在右栏注册表里"
+        assert "id: 'records'" in rail and "label: '操作记录'" in rail, (
+            "右栏的「操作记录」没在右栏注册表里"
         )
         assert "任务列表" not in rail, "任务列表是左栏的功能，别混进右栏"
-        assert "操作轨迹" not in side, "操作轨迹是右栏的功能，别混进左栏"
+        assert "操作记录" not in side, "操作记录是右栏的功能，别混进左栏"
 
     def test_the_rail_only_explains_itself_when_it_differs(self):
         """右栏那行提示，**只在它跟默认不一样的时候**才出现
@@ -1876,7 +1875,7 @@ class TestHomepageIsQuieterAndTheViewIsATabBar:
         )
 
     def test_the_rail_title_lives_on_the_tab_not_in_the_panel(self):
-        """右栏的「操作轨迹」住在 Tab 条上，面板里不许再写一遍
+        """右栏的「操作记录」住在 Tab 条上，面板里不许再写一遍
 
         同一个名字一屏出现两次就是噪音；而且它是**同一份信息两处**
         ——两份事实迟早不一致。
@@ -1890,9 +1889,9 @@ class TestHomepageIsQuieterAndTheViewIsATabBar:
             "ops": [{"op_id": "ops_intake", "status": "completed"}],
             "declared_ops": ["ops_intake"],
         }])
-        assert html.count("操作轨迹") == 1, (
-            "「操作轨迹」出现 "
-            f"{html.count('操作轨迹')} 次——它住在 Tab 条上，面板里别再写一遍"
+        assert html.count("操作记录") == 1, (
+            "「操作记录」出现 "
+            f"{html.count('操作记录')} 次——它住在 Tab 条上，面板里别再写一遍"
         )
 
     def test_the_filters_collapse_to_one_line_when_the_map_needs_the_height(self):
@@ -1964,31 +1963,33 @@ class TestHomepageIsQuieterAndTheViewIsATabBar:
             "网格视图也要有左边那条——筛选条不能只在拓扑视图有地方住"
         )
 
-    def test_the_rail_has_an_op_objects_tab(self):
-        """右栏第二个 Tab：操作对象——它动的是哪个业务对象
+    def test_the_rail_is_one_record_card_not_two_tabs(self):
+        """右栏 = **一张卡**（主谓宾），不是两个 Tab
 
-        中间的地图答「谁跟谁有关系」，「操作轨迹」答「它刚才跑了哪几步」，
-        这一栏答「**它动的是谁**」——三段合起来才是「谁 → 做了什么 → 对谁做」。
+        以前是「操作对象」+「操作轨迹」两个 Tab，但它们打的是**同一份列表**
+        （每只盒子最近一次履约），只是各显示其中一部分：
+        轨迹有主语（盒子）+ 谓语（op），没有宾语（业务对象）；
+        对象有主语 + 宾语，没有谓语。
+        于是**主语出现两次**，读者为了读完整一句
+        （「谁，对什么，做了什么」）得来回切 Tab。
 
-        **顺序：对象在前、轨迹在后**（读序上「对谁做」比「怎么做的」靠前），
-        而且默认落在**第一个**（跟左栏一致 ✓）。
+        现在合成一张卡：同一次履约的记录，主谓宾一次读完。
         """
         rail = _js_const_block("RAIL_TABS")
-        assert "id: 'objects'" in rail, "右栏该有「操作对象」这个 Tab"
-        assert "label: '操作对象'" in rail, "Tab 的名字不对"
-        assert "render: renderOpObjects" in rail, "Tab 要有渲染函数"
-        assert "id: 'trails'" in rail, "原来的「操作轨迹」Tab 不该被挤掉"
-        # 顺序：对象在前、轨迹在后
-        assert rail.index("id: 'objects'") < rail.index("id: 'trails'"), (
-            "Tab 顺序反了：对象在前、轨迹在后"
+        assert "id: 'records'" in rail, "右栏该有「操作记录」这个 Tab"
+        assert "label: '操作记录'" in rail, "Tab 的名字不对"
+        assert "render: renderRailRecords" in rail, "Tab 要有渲染函数"
+        assert "id: 'objects'" not in rail and "id: 'trails'" not in rail, (
+            "两个 Tab 应该合成一张卡——它们打的是同一份列表，"
+            "主语会因此出现两次"
         )
         # 默认落在第一个（跟左栏一致）
-        assert _js_let("_railTab") == "let _railTab = 'objects';", (
-            "默认 Tab 应该落在第一个（操作对象）"
+        assert _js_let("_railTab") == "let _railTab = 'records';", (
+            "默认 Tab 应该落在第一个（操作记录）"
         )
 
-    def test_the_op_objects_panel_shows_the_kind_and_the_id(self):
-        """面板里要写清**类别 + 标识**
+    def test_the_card_shows_the_kind_and_the_id(self):
+        """那张卡里要写清**类别 + 标识**
 
         只写标识分不出是「这条需求的一次运维」还是一个「运维事件」——
         类别和标识可能撞字符串（这正是模型里 `subject_kind` 存在的原因）。
@@ -2025,15 +2026,15 @@ class TestHomepageIsQuieterAndTheViewIsATabBar:
             "这次运行没有归属对象，要照实说"
         )
 
-    def test_the_op_objects_panel_filters_by_scope_like_the_trails(self):
+    def test_the_card_filters_by_scope(self):
         """这一栏也要按**范围**过滤
 
         范围换了「看哪些盒子」，这一栏就得跟着换——
-        Learning 的地图旁边挂着 WMS 的对象，两件事对不上。
+        Learning 的地图旁边挂着 WMS 的记录，两件事对不上。
         """
-        src = _extract_js_function("renderOpObjects")
+        src = _extract_js_function("renderRailRecords")
         assert "scopeBoxIds(data)" in src and "scope.has(t.box_id)" in src, (
-            "操作对象这一栏没按范围过滤——范围外的盒子会混进来"
+            "右栏这一栏没按范围过滤——范围外的盒子会混进来"
         )
 
     def test_the_task_list_tab_is_registered_with_its_label(self):
@@ -2841,7 +2842,7 @@ class TestTheHeaderStaysAndTheTrailPanelSitsOnTheRight:
         前端再算一遍「每只盒子最近一次」= 第二份口径，迟早跟看板对不上。
         """
         html = HTML_PAGE
-        assert "function renderRail(data)" in html
+        assert "function renderRailRecords(data)" in html
         assert "data.op_trails" in html
         assert "ensureRail" in html, "轨迹面板每 2 秒跟着数据走"
 
