@@ -2093,6 +2093,61 @@ class TestHomepageIsQuieterAndTheViewIsATabBar:
         # **更不能写成「未调用」**——那是替那次运行编结论
         assert "未调用" not in html, html
 
+    def test_a_click_on_the_handle_is_judged_by_the_event_path(self):
+        """点击「发生在哪」要按**事件路径**判，不能按 `ev.target.closest()`
+
+        **这个 bug 真实发生过**（2026-12-02 实测撞出来）：
+        点把手里的**文字**时，toggle 会把把手的内容重建 →
+        被点的那个节点**脱离 DOM** → 紧接着跑的「点外面就收起」处理器
+        再算 `target.closest('.filter-layer')` 时**找不到祖先**
+        （它已经不在文档里了）→ 认定「点在浮层外面」→ 立刻收回去。
+
+        于是**点文字没反应、点按钮空白处才有反应**——
+        「点击不灵敏」的根因不是命中区域小，是**自己把自己关掉了**。
+
+        `composedPath()` 是事件**分发时**的路径快照：哪怕那个节点
+        后来被替换掉，路径里它还在 ✓。
+        """
+        # node 里真跑 clickWasInside：给一个「target 已脱离 DOM、
+        # 但事件路径里仍有浮层」的事件，它必须说「在里面」。
+        import shutil
+        import subprocess
+
+        node = shutil.which("node")
+        if not node:
+            pytest.skip("没有 node，跳过点击判定守卫")
+        src = "\n".join([
+            _extract_js_function("clickWasInside"),
+            # 一个**脱离 DOM** 的节点：closest() 在它身上找不到祖先
+            "const detached = { closest: () => null, matches: () => false };",
+            # 事件路径里仍然有浮层（分发时的快照）
+            "const layer = { matches: (sel) => sel === '.filter-layer' };",
+            "const ev = { target: detached, composedPath: () => [detached, layer] };",
+            "console.log(clickWasInside(ev, '.filter-layer'));",
+        ])
+        proc = subprocess.run([node, "-e", src], capture_output=True, text=True, timeout=30)
+        assert proc.returncode == 0, f"node 跑 clickWasInside 失败：\n{proc.stderr}"
+        assert proc.stdout.strip() == "true", (
+            "脱离 DOM 的 target 也要按事件路径判——"
+            "用 target.closest() 的话，点文字会被误判成「点在浮层外面」，"
+            "刚打开就被自己关掉（这就是「点击不灵敏」的根因）"
+        )
+
+        # 左右两层的「点外面就收起」都走这一个判断
+        # （这两个才是会被自己点开的那个坑咬到的）
+        for fn in ("initFilterToggle", "initObjectToggle"):
+            src = _extract_js_function(fn)
+            assert "clickWasInside(ev, '.filter-layer')" in src \
+                or "clickWasInside(ev, '.object-layer')" in src, (
+                f"{fn} 的「点外面就收起」必须按事件路径判——"
+                "用 target.closest() 的话，点文字会被误判成「点在浮层外面」，"
+                "刚打开就被自己关掉"
+            )
+            assert ".closest('.filter-layer')" not in src \
+                and ".closest('.object-layer')" not in src, (
+                f"{fn} 里还有用 target.closest() 判点击的地方"
+            )
+
     def test_the_right_edge_has_an_object_layer(self):
         """中栏**右边缘**有一条跟左边对称的浮层：操作目标对象
 

@@ -2328,9 +2328,7 @@ function initComposerToggle() {{
   const el = document.getElementById('sidebar');
   if (!el) return;
   el.addEventListener('click', (ev) => {{
-    if (!ev.target || !ev.target.closest) return;
-    const btn = ev.target.closest('[data-composer-toggle]');
-    if (!btn) return;
+    if (!clickWasInside(ev, '[data-composer-toggle]')) return;
     if (!_lastData) return;   // 数据还没到，先别开（开了也渲染不出投给谁）
     _composerOpen = !_composerOpen;
     renderComposer(_lastData);
@@ -2340,9 +2338,8 @@ function initComposerToggle() {{
   // Esc 也收。
   document.addEventListener('click', (ev) => {{
     if (!_composerOpen) return;
-    const t = ev.target;
-    if (!t || !t.closest) return;
-    if (t.closest('#composer-pop') || t.closest('[data-composer-toggle]')) return;
+    if (clickWasInside(ev, '#composer-pop')
+        || clickWasInside(ev, '[data-composer-toggle]')) return;
     _composerOpen = false;
     renderComposer(_lastData);
   }});
@@ -2356,18 +2353,14 @@ function initComposerToggle() {{
 // 抽屉开关（委托在 document 上：把手和抽屉里的「收起」都在这一层）
 function initFilterToggle() {{
   document.addEventListener('click', (ev) => {{
-    if (!ev.target || !ev.target.closest) return;
-    const btn = ev.target.closest('[data-filter-toggle]');
-    if (!btn) return;
+    if (!clickWasInside(ev, '[data-filter-toggle]')) return;
     toggleFilters();
   }});
   // 浮层的常规行为：**点它外面就收起来**（Esc 也收）。
   // 抽屉开着、读者却以为它在别处 = 一块挡路的白板。
   document.addEventListener('click', (ev) => {{
     if (!_filtersOpen) return;
-    const t = ev.target;
-    if (!t || !t.closest) return;
-    if (t.closest('.filter-layer')) return;
+    if (clickWasInside(ev, '.filter-layer')) return;
     _filtersOpen = false;
     renderFilterLayer(_lastData);
   }});
@@ -2382,18 +2375,14 @@ function initFilterToggle() {{
 // 委托在 document 上、点别处收起、Esc 收起。
 function initObjectToggle() {{
   document.addEventListener('click', (ev) => {{
-    if (!ev.target || !ev.target.closest) return;
-    const btn = ev.target.closest('[data-object-toggle]');
-    if (!btn) return;
+    if (!clickWasInside(ev, '[data-object-toggle]')) return;
     if (!_lastData) return;
     _objectsOpen = !_objectsOpen;
     renderObjectLayer(_lastData);
   }});
   document.addEventListener('click', (ev) => {{
     if (!_objectsOpen) return;
-    const t = ev.target;
-    if (!t || !t.closest) return;
-    if (t.closest('.object-layer')) return;
+    if (clickWasInside(ev, '.object-layer')) return;
     _objectsOpen = false;
     renderObjectLayer(_lastData);
   }});
@@ -2409,6 +2398,43 @@ function initObjectToggle() {{
 // 左边答「我现在看的是哪一批盒子」，右边答「这些盒子动的是哪些业务对象」——
 // 看图的时候这两个都在眼前，不必跑到右栏去找。
 let _objectsOpen = false;
+
+// 点击**发生在哪**：用 `composedPath()` 判，**不用 `ev.target.closest()`**。
+//
+// **为什么**（一个真实的 bug，2026-12-02 实测撞出来的）：
+// 事件分发时**路径就固定了**，哪怕那个节点后来被**替换掉**，路径里它还在。
+//
+// 用 `ev.target.closest()` 的话会这样：点的是把手里的**文字** →
+// toggle 把把手的内容重建（换掉那个文字节点）→ 被点的节点**脱离 DOM** →
+// 紧接着跑的「点外面就收起」那个处理器再算 `target.closest('.filter-layer')`
+// —— **找不到祖先**（它已经不在文档里了）→ 认定「点在浮层外面」→ 立刻收回去。
+//
+// 于是：**点文字没反应、点按钮空白处才有反应**——
+// 「点击不灵敏」的根因不是命中区域小，是**自己把自己关掉了**。
+//
+// 四个处理器（左右两层的开关 + 收起）都用这一个判断 ✓
+function clickWasInside(ev, selector) {{
+  const path = (typeof ev.composedPath === 'function') ? ev.composedPath() : [];
+  for (const el of path) {{
+    if (el && el.matches && el.matches(selector)) return true;
+  }}
+  // 退化路径（没有 composedPath 的环境）：退回 target 的祖先链
+  const t = ev.target;
+  return !!(t && t.closest && t.closest(selector));
+}}
+
+
+// 从**事件路径**里找出带某个属性的那个元素（`ev.target` 可能在事件之后
+// 就被换掉了——它的祖先链断了，`closest` 找不到东西）。
+function clickTargetWith(ev, attr) {{
+  const path = (typeof ev.composedPath === 'function') ? ev.composedPath() : [];
+  for (const el of path) {{
+    if (el && el.getAttribute && el.getAttribute(attr) !== null) return el;
+  }}
+  const t = ev.target;
+  return (t && t.closest) ? t.closest('[' + attr + ']') : null;
+}}
+
 
 // 筛选条现在住在**中栏左边缘的抽屉**里（两个视图同一个位置），
 // 所以展开/收起**只改一个 class**——
@@ -2800,10 +2826,10 @@ function applyPanelTab(el, id) {{
 function bindPanelTabs(el, getActive, setActive) {{
   if (!el) return;
   el.addEventListener('click', (ev) => {{
-    // ev.target 未必是元素（点在文字节点上时可能是它）：
-    // 没有 closest 就不是点 Tab，交给别的逻辑
-    if (!ev.target || !ev.target.closest) return;
-    const btn = ev.target.closest('[data-panel-tab]');
+    // **按事件路径判**（不是 ev.target.closest）：切 Tab 会重建整栏，
+    // 被点的那个按钮随即脱离文档——用 target 判的话，
+    // 它的祖先链已经断了（`closest` 找不到东西）。
+    const btn = clickTargetWith(ev, 'data-panel-tab');
     if (!btn) return;
     const id = btn.getAttribute('data-panel-tab');
     if (!id || id === getActive()) return;
