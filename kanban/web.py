@@ -401,6 +401,10 @@ def dashboard_data(
             # **插件的执行事实**（这次真的跑了哪些、跑成没跑成）。
             # 平铺在顶层，每条带 `op_id`（null = 盒级）。
             "plugins": latest.get("plugin_trace") or [],
+            # **这次运行有没有插件执行记录**——跟 `has_trace` 同一族纪律：
+            # 加落盘之前跑的记录压根没有这个字段。
+            # **缺它 ≠ 没跑**：那是「不知道」，不能写成「未调用」。
+            "has_plugin_trace": "plugin_trace" in latest,
             # 「这次有没有轨迹」跟「这次跑了几跳」是两件事：
             # 加落盘之前跑的记录压根没有轨迹字段；跑完的记录有轨迹。
             # 前端据此决定**画不画**声明链——没轨迹时画一串灰色
@@ -3018,8 +3022,10 @@ function renderRailRecords(data) {{
         const op = ranOp(opId);
         const comp = comps[opId];
         const executed = execByOp[opId] || [];
-        const declaredPlugins = (comp && comp.plugins) || [];
-        // **配了但没调用的**：声明里有、这次没跑。
+        // **「配了但没调用」只在有执行记录时才算**：
+        // 加落盘之前跑的记录压根没有插件事实——
+        // 那不是「没调用」，是**不知道**（写成「未调用」就是编造）。
+        const declaredPlugins = (t.has_plugin_trace && comp && comp.plugins) || [];
         // 「闸没跑」是最危险的一种（链看起来是通的，
         // 而守着它的那道闸一次都没跑过）——所以它得看得见。
         const notRun = declaredPlugins.filter(d =>
@@ -3066,6 +3072,12 @@ function renderRailRecords(data) {{
         }}
       }}
       html += '</div>';
+      if (!t.has_plugin_trace) {{
+        // **旧记录没有插件执行记录**——照实说没有，不写成「未调用」
+        // （跟「这次运行没有 op 轨迹」同一族纪律）。
+        html += '<div class="rail-object-empty">'
+          + '这次运行没有插件执行记录（加落盘之前跑的）。</div>';
+      }}
       // **盒级插件**（box.escalate / box.verify）：它不属于任何一跳，
       // 所以挂在**盒子**这一层（跟宾语那一行同层）。
       if (boxPlugins.length) {{

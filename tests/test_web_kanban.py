@@ -2010,6 +2010,8 @@ class TestHomepageIsQuieterAndTheViewIsATabBar:
                  "granularity": "per_call", "status": "rejected",
                  "calls": 1, "error": "输入不合法", "error_kind": "", "op_id": "op1"},
             ],
+            # **这次运行有插件执行记录**（不是加落盘之前跑的）
+            "has_plugin_trace": True,
         }])
         # **组件行 + 接口契约**
         assert "split" not in html  # 组件名来自声明，这里是 op1
@@ -2026,18 +2028,34 @@ class TestHomepageIsQuieterAndTheViewIsATabBar:
         """旧记录没有插件字段 → 显示成「没挂插件」，不报错也不编造
 
         跟 `has_trace` 同一族纪律：没轨迹时画一串「未执行」等于编造那次运行。
+
+        **更狠的一种编造是「未调用」**：旧记录压根没有插件执行记录，
+        那不是「没调用」，是**不知道**——
+        写成「未调用」就是替那次运行编了一个结论。
+        所以旧记录只说「没有插件执行记录」，不列徽标、不说「未调用」。
         """
         html = _render_rail_html(op_trails=[{
             "box_id": "wms_ops_box", "display_name": "WMS Ops Box",
             "at": "2026-11-25T08:53:12",
             "ops": [{"op_id": "op1", "status": "completed"}],
             "declared_ops": ["op1"],
+            # **旧记录**：没有 plugin_trace 这个字段
+            "has_plugin_trace": False,
+            "components": [
+                {"op_id": "op1", "input": "s_in", "output": "s_out",
+                 "leaves_artifact": False,
+                 "plugins": [{"id": "gate", "extension_point": "op.before"}]},
+            ],
         }])
         assert "op1" in html, html
         # **没有插件徽标**（不编造）
         assert "rail-op-plugins" not in html, html
         # 也不套 details（不能展开的行不该假装能展开）
         assert "<details" not in html, html
+        # **明说没有记录**（照实说没有）
+        assert "没有插件执行记录" in html, html
+        # **更不能写成「未调用」**——那是替那次运行编结论
+        assert "未调用" not in html, html
 
     def test_the_rail_is_one_record_card_not_two_tabs(self):
         """右栏 = **一张卡**（主谓宾），不是两个 Tab
