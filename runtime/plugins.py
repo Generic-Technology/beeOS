@@ -123,7 +123,7 @@ def register_runtime_extension_points() -> None:
     register_extension_point(
         ExtensionPoint(
             id=EXTENSION_OP_BEFORE,
-            host_kinds=("op",),
+            host_kinds=("op", "composite"),
             kind="action",
             max_bindings_per_host=1,
             view_keys=("input",),
@@ -135,7 +135,7 @@ def register_runtime_extension_points() -> None:
     register_extension_point(
         ExtensionPoint(
             id=EXTENSION_OP_AFTER,
-            host_kinds=("op",),
+            host_kinds=("op", "composite"),
             kind="action",
             max_bindings_per_host=1,
             view_keys=("input", "output"),
@@ -147,7 +147,7 @@ def register_runtime_extension_points() -> None:
     register_extension_point(
         ExtensionPoint(
             id=EXTENSION_OP_AROUND,
-            host_kinds=("op",),
+            host_kinds=("op", "composite"),
             kind="action",
             # **可以叠多层**（中间件语义：先声明的包住后声明的）——
             # 叠层之间不冲突（它们是**套着**的，不是**并排**的）。

@@ -79,6 +79,42 @@ def _succeeded_handlers(task_run: TaskRun) -> list[OperationRecord]:
     return [r for r in task_run.operations.values() if r.handler_succeeded]
 
 
+class _StepBudget:
+    """步数预算（**整棵树**的节点数 × 每次尝试的次数）
+
+    **为什么按整棵树算**：用外层的节点数算，内层的重试会被外层的上限判死
+    ——**机制自己把机制掐了**（那条教训）。
+    """
+
+    def __init__(self, max_steps: int) -> None:
+        self.max_steps = max_steps
+        self.count = 0
+
+
+def _child_deadline(
+    parent_deadline: Optional[float],
+    own_timeout: Optional[float],
+    started_at: float,
+) -> Optional[float]:
+    """子作用域的截止时刻 = **同一个 deadline 往下传**
+
+    | 规则 | 说明 |
+    | --- | --- |
+    | 一个截止时刻，一路往下传 | 父传子同一个 deadline（不是「子链自己的预算」） |
+    | 子链自己声明的预算只能**更紧** | `child = min(父传下来的, 子链开始时刻 + 子链预算) |
+
+    判据是「距截止时刻还剩多久」，不是「这一段自己花了多久」——
+    这样父的预算才是**真约束**，而不是一个跟子链各自计时的数字
+    （docs/recursive-composition.md §4.5.1）。
+    """
+    own_deadline = started_at + own_timeout if own_timeout is not None else None
+    if parent_deadline is None:
+        return own_deadline
+    if own_deadline is None:
+        return parent_deadline
+    return min(parent_deadline, own_deadline)
+
+
 def _end_unfinished(
     task_run: TaskRun, beeline: Beeline, reason: str,
 ) -> None:
@@ -637,6 +673,14 @@ class BeelineExecutor:
     ) -> TaskRun:
         """执行 beeline（同步，进程内）
 
+        **递归**：beeline 的根节点是**盒这个作用域**的节点；
+        复合节点（`children` 非空）自己是一个**子作用域**，
+        执行器递归跑它（docs/recursive-composition.md §5.1）。
+
+        **状态只由最外层落**（§5.5.1）：子作用域失败 → 一路往上抛 →
+        履约层落一次状态。子作用域自己落状态会跟外层打架
+        （内层落完、外层再落一次 → 非法转移）。
+
         Args:
             task_run: 已创建的 task run（status=triggered）
             beeline: 要执行的 beeline
@@ -654,7 +698,7 @@ class BeelineExecutor:
         task_run.identity.started_at = datetime.now(timezone.utc)
         task_run.current_op = None
 
-        # 找起点 op
+        # 找起点 op（**最外层作用域**的入口）
         starts = beeline.get_start_operations()
         if not starts:
             task_run.transition_to(TaskRunStatus.FAILED, reason="no start operation")
@@ -663,289 +707,43 @@ class BeelineExecutor:
             task_run.transition_to(TaskRunStatus.FAILED, reason=f"multiple start ops: {[o.op_id for o in starts]}")
             return task_run
 
-        current_op: Operation = starts[0]
-        # task input 作为起点 input
-        op_input: dict[str, Any] = dict(input_data)
-
-        # 沿 beeline 推进
-        # 安全网（防意外的环）——**要给重试留出步数**：
-        # 每一跳最多试 MAX_OP_ATTEMPTS 次，所以上限按「跳数 × 尝试次数」算。
-        # 少了这个 ×，一个 4 跳的链在第 3 跳重试时就会撞上限
-        # → 「重试」被「步数上限」判死，机制自己把机制掐了。
-        max_steps = len(beeline.operations) * (MAX_OP_ATTEMPTS + 1)
-        step_count = 0
+        # 步数上限按**整棵树的节点数**算：
+        # 用外层的节点数算，内层的重试会被外层的上限判死
+        # （**机制自己把机制掐了**，那条教训）。
+        steps = _StepBudget(
+            max_steps=len(beeline.all_operations()) * (MAX_OP_ATTEMPTS + 1)
+        )
 
         try:
-            while current_op is not None:
-                # ================= 一次「组件调用」（call）=================
-                #
-                # **调用** = 这一跳的一次执行 + 它的所有重试；
-                # **尝试** = 真正调了一次 handler。
-                #
-                # 「执行前 / 执行后」这类钩子默认 **per_call**（在调用这一层，
-                # 重试几次都只跑一遍）；声明 `per_attempt` 的则每试一次都跑。
-                #
-                # **为什么要有这一层**：重试发生在**组件内部**，
-                # 「准入校验」不该每试一次都查（查三遍 = 三倍的错），
-                # 而「每次尝试都记一笔」又必须每试一次都记。
-                # ---- 外层：around 链（包住这一整次调用）----
-                #
-                # **around 拿得到 `call()`**：`call()` 落到 `execute_call`，
-                # 它执行这一跳（含它内部的所有尝试）。
-                call_started = time.monotonic()
-                deadline = (
-                    call_started + current_op.timeout_seconds
-                    if current_op.timeout_seconds is not None
-                    else None
-                )
-
-                def execute_call() -> dict[str, Any]:
-                    """这一跳的真正执行（around 链包住的就是它）"""
-                    nonlocal step_count
-
-                    # ---- 声明了插件却没有上下文 → fail closed ----
-                    #
-                    # **不许悄悄跳过那道闸**：声明了准入闸却因为「没给上下文」
-                    # 而不跑，链看起来是通的，而守着它的那道闸一次都没执行过。
-                    if self._missing_plugin_context(current_op):
-                        raise _OpCallFailed(
-                            f"op '{current_op.op_id}' 声明了插件，但执行器没有插件上下文"
-                            "（装配快照）——声明的闸不会跑，不静默跳过"
-                        )
-
-                    # ---- 执行前（准入）：不通过就别跑 ----
-                    try:
-                        self._run_op_hooks(
-                            task_run,
-                            current_op,
-                            EXTENSION_OP_BEFORE,
-                            {"input": dict(op_input)},
-                            granularity="per_call",
-                        )
-                    except PluginFailure:
-                        # **插件坏了**（崩了 / 契约违反）→ 走插件失败那条路，
-                        # 不许跟「准入拒绝」混成一条
-                        raise
-                    except Exception as e:
-                        # **准入没过 → 履约中止**（不进重试：
-                        # 准入拒绝不是「传输失败」，重试它只会再拒一次）
-                        raise _OpCallFailed(
-                            f"op '{current_op.op_id}' 准入没过：{e}"
-                        ) from e
-
-                    while True:
-                        # **预算耗尽 → 不再开新尝试**（§4.6.9）
-                        if _budget_exhausted(deadline):
-                            raise _OpCallFailed(
-                                f"op '{current_op.op_id}' 的时间预算 "
-                                f"{current_op.timeout_seconds}s 已耗尽，不再开新尝试"
-                            )
-                        step_count += 1
-                        if step_count > max_steps:
-                            raise _OpCallFailed("step limit exceeded")
-
-                        task_run.current_op = current_op.op_id
-                        task_run.event_log.append(event="op_start", op_id=current_op.op_id)
-
-                        # 记录 op 启动（**重试时沿用上一条记录**，只加 attempts）
-                        previous = task_run.operations.get(current_op.op_id)
-                        record = OperationRecord(
-                            op_id=current_op.op_id,
-                            status="running",
-                            started_at=datetime.now(timezone.utc),
-                            input=op_input,
-                            attempts=(previous.attempts + 1) if previous is not None else 1,
-                        )
-                        task_run.operations[current_op.op_id] = record
-
-                        try:
-                            self._run_op_hooks(
-                                task_run,
-                                current_op,
-                                EXTENSION_OP_BEFORE,
-                                {"input": dict(op_input)},
-                                granularity="per_attempt",
-                            )
-                            op_output = self.runner.run(current_op.type, op_input)
-                        except PluginFailure:
-                            # **插件坏了**（崩了 / 契约违反）→ 走插件失败那条路。
-                            # 与 per_call 同一条口径：**不许混进普通 op 失败**
-                            # （读者要能分开「闸说不行」与「闸自己坏了」）✓
-                            raise
-                        except Exception as e:
-                            record.status = "failed"
-                            record.finished_at = datetime.now(timezone.utc)
-                            record.error = str(e)
-                            # 中止归因：LLM 是基础设施设施，runtime 认得它；盒子据此统计
-                            # 自己的调用失败率。判据不是业务知识，所以这层归类不算越界。
-                            # **三态归因，别把两件事混成一个**：
-                            # - llm_parse：模型答了但格式不对（提示词/约束的问题）
-                            # - llm_call：网络/凭证/服务端挂了（基础设施的问题）
-                            # - op_error：跟 LLM 无关，盒子的逻辑错了
-                            # 混成一个的后果：盒子的 llm_call_failure_rate 指标
-                            # 既反映不了网络稳定性，也反映不了模型服从度——
-                            # 一个数同时坏在两个方向上。
-                            error_kind = _classify_error(e)
-                            record.error_kind = error_kind
-                            task_run.event_log.append(
-                                event="op_finish",
-                                op_id=current_op.op_id,
-                                detail={"status": "failed", "error": str(e), "error_kind": error_kind},
-                            )
-
-                            # ---- 重试（RETRYING）----
-                            #
-                            # **重试的是同一条腿、同一个模型、同一份 prompt**——
-                            # 不是降级（不换模型、不换数据、不跳过这一跳）。
-                            #
-                            # 走 RETRYING 再回 RUNNING，是为了让「这次在重试」
-                            # 在履约层**看得见**：光在 op 里闷头重试，
-                            # 看板上看它一直停在 running，人不知道它是在动还是死了。
-                            if _retryable(current_op, error_kind, record.attempts):
-                                # **预算耗尽 → 不再开新尝试**
-                                # （预算的意义就在这儿：它止的是「再花一遍时间」）
-                                if _budget_exhausted(deadline):
-                                    raise _OpCallFailed(
-                                        f"op '{current_op.op_id}' 传输失败"
-                                        f"（{error_kind}），且时间预算 "
-                                        f"{current_op.timeout_seconds}s 已耗尽，"
-                                        f"不再重试：{e}"
-                                    ) from e
-                                task_run.transition_to(
-                                    TaskRunStatus.RETRYING,
-                                    reason=(
-                                        f"op '{current_op.op_id}' 第 {record.attempts} 次"
-                                        f"传输失败（{error_kind}），准备重试"
-                                    ),
-                                )
-                                task_run.event_log.append(
-                                    event="op_retry",
-                                    op_id=current_op.op_id,
-                                    detail={
-                                        "attempt": record.attempts + 1,
-                                        "error_kind": error_kind,
-                                        "error": str(e),
-                                        "max_attempts": MAX_OP_ATTEMPTS,
-                                    },
-                                )
-                                task_run.transition_to(
-                                    TaskRunStatus.RUNNING,
-                                    reason=f"retry op '{current_op.op_id}'",
-                                )
-                                # **重跑同一个 op，input 不变**
-                                continue
-
-                            # ---- 走不下去：失败 / 部分完成 ----
-                            raise _OpCallFailed(
-                                f"op '{current_op.op_id}' failed: {e}"
-                            ) from e
-                        break  # 这一跳成功了 → 退出「尝试」循环
-
-                    # op 成功
-                    # **handler 跑成了 —— 这个事实单独记着**
-                    # （后面这一跳可能被外层拒掉：看门狗说太慢、补丁校验没过。
-                    #  可 handler 已经动了真实世界 → 现场有残留 ✓）
-                    record.handler_succeeded = True
-                    record.status = "completed"
-                    record.finished_at = datetime.now(timezone.utc)
-                    record.output = op_output
-                    task_run.event_log.append(
-                        event="op_finish",
-                        op_id=current_op.op_id,
-                        detail={"status": "completed"},
-                    )
-
-                    # **调用层的「执行后」钩子**（收尾：可以往产出里追加）
-                    call_patches = self._run_op_hooks(
-                        task_run,
-                        current_op,
-                        EXTENSION_OP_AFTER,
-                        # **产出原样给插件**（不转 dict）——同上
-                        {"input": dict(op_input), "output": op_output},
-                        granularity="per_call",
-                    )
-                    op_output = self._apply_patches(current_op, op_output, call_patches)
-                    record.output = op_output
-                    return op_output
-
-                try:
-                    op_output = self._run_around(
-                        task_run,
-                        current_op,
-                        {"input": dict(op_input)},
-                        execute_call,
-                    )
-                except PluginFailure as failure:
-                    # **插件坏了**（契约违反：改了产出 / 没调 call / 调了两次 /
-                    # 把失败变成成功）→ 按 §4.6.7 中止履约（不降级）。
-                    _mark_op_failed(
-                        task_run, current_op, str(failure), error_kind="op_error"
-                    )
-                    abort_on_plugin_failure(
-                        task_run,
-                        failure,
-                        leaves_artifact=_any_leaves_artifact(task_run, beeline),
-                    )
-                    return task_run
-                except _OpCallFailed as e:
-                    _end_unfinished(task_run, beeline, reason=e.reason)
-                    return task_run
-                except Exception as e:
-                    # **包裹层自己抛了异常** → 这一跳不行。
-                    # （不是「插件坏了」：包裹层抛异常是在说「这一跳不行」，
-                    #  那是**对执行的判断**，不是机制故障。）
-                    #
-                    # **但这一跳的记录必须跟着改成失败**——
-                    # handler 明明成功了、记录却写着 completed，
-                    # 读者看到的轨迹会跟履约的结论对不上
-                    # （「哪一跳没成、为什么」必须能从记录里看出来）。
-                    _mark_op_failed(
-                        task_run, current_op, str(e), error_kind=_classify_error(e)
-                    )
-                    _end_unfinished(
-                        task_run, beeline,
-                        reason=f"op '{current_op.op_id}' 的执行外层插件失败：{e}",
-                    )
-                    return task_run
-
-                # **超预算但成功**：接受产出，但要**看得见**
-                #
-                # **在 around 链之后判**——包裹层自己花的时间也算这一跳的
-                # （它在 `call()` 返回之后还要做事，那段时间是这一跳花的）。
-                _note_budget_exceeded(task_run, current_op, call_started, deadline)
-
-                # 选 next
-                next_ref = _pick_next(current_op, op_output)
-                if next_ref is None:
-                    # 终态
-                    task_run.result = op_output  # 最终结果作为 task run result
-                    task_run.current_op = None
-                    break
-
-                next_op = beeline.get_operation(next_ref.op_id)
-                if next_op is None:
-                    _end_unfinished(
-                        task_run, beeline,
-                        reason=f"next op '{next_ref.op_id}' not found",
-                    )
-                    return task_run
-
-                # 下个 op 的 input = 当前 op 的 output（按 input_from 链）
-                op_input = dict(op_output)
-                current_op = next_op
+            # 盒作用域：跑根节点们
+            op_output = self._run_scope(
+                task_run, beeline, list(beeline.operations), dict(input_data),
+                deadline=None, steps=steps,
+            )
+            # 终态：产出作为 task run result
+            task_run.result = op_output
+            task_run.current_op = None
 
             # running -> completed
             if task_run.status == TaskRunStatus.RUNNING:
                 task_run.transition_to(TaskRunStatus.COMPLETED, reason="beeline finished")
 
-
+        except PluginFailure as failure:
+            # **插件坏了**（契约违反：改了产出 / 没调 call / 调了两次 /
+            # 把失败变成成功）→ 按 §4.6.7 中止履约（不降级）。
+            abort_on_plugin_failure(
+                task_run, failure,
+                leaves_artifact=_any_leaves_artifact(task_run, beeline),
+            )
+        except _OpCallFailed as e:
+            _end_unfinished(task_run, beeline, reason=e.reason)
         except Exception as e:
             # ============================================================
             # **兜底：任何异常路径都必须落成一条 failed 记录**
             # ============================================================
             #
             # **为什么需要这段**（2026-10-30 调研实测）：
-            # 上面的 try 只包着 `runner.run(op)`。但整条链上还有几处会抛：
+            # 整条链上还有几处会抛：
             # - `_pick_next` 对不支持的 when 子句 raise ValueError
             # - `op_input = dict(op_output)` —— op 输出不是 dict 就 TypeError
             # - `transition_to` 非法转移
@@ -959,8 +757,9 @@ class BeelineExecutor:
             # 变的只是「它现在能被查到了」。
             reason = f"履约异常中断（{type(e).__name__}）：{e}"
             rec = None
+            current_op = task_run.current_op
             if current_op is not None:
-                rec = task_run.operations.get(current_op.op_id)
+                rec = task_run.operations.get(current_op)
             if rec is not None and rec.status == "running":
                 # 挂在还在跑的那个 op 头上 —— 归因要落到具体环节
                 rec.status = "failed"
@@ -984,3 +783,366 @@ class BeelineExecutor:
                 )
 
         return task_run
+
+    # ============================================================
+    # 递归执行：一个作用域 = 一条链
+    # ============================================================
+
+    def _run_scope(
+        self,
+        task_run: TaskRun,
+        beeline: Beeline,
+        nodes: list[Operation],
+        scope_input: dict[str, Any],
+        *,
+        deadline: Optional[float],
+        steps: "_StepBudget",
+    ) -> dict[str, Any]:
+        """跑**一个作用域**（盒 or 复合组件）——返回末跳的产出
+
+        失败 → **往上抛**（状态只由最外层落）✓
+        """
+        if not nodes:
+            raise _OpCallFailed("作用域里一个节点都没有")
+        current = nodes[0]
+        node_input = dict(scope_input)
+        while current is not None:
+            if current.children:
+                output = self._run_composite(
+                    task_run, beeline, current, node_input,
+                    deadline=deadline, steps=steps,
+                )
+            else:
+                output = self._run_leaf(
+                    task_run, beeline, current, node_input,
+                    deadline=deadline, steps=steps,
+                )
+            # 选 next
+            next_ref = _pick_next(current, output)
+            if next_ref is None:
+                return output
+            next_op = beeline.get_operation(next_ref.op_id)
+            if next_op is None:
+                raise _OpCallFailed(f"next op '{next_ref.op_id}' not found")
+            # 下个节点的 input = 当前节点的 output
+            node_input = dict(output)
+            current = next_op
+        return scope_input
+
+    def _run_leaf(
+        self,
+        task_run: TaskRun,
+        beeline: Beeline,
+        op: Operation,
+        op_input: dict[str, Any],
+        *,
+        deadline: Optional[float],
+        steps: "_StepBudget",
+    ) -> dict[str, Any]:
+        """跑一个**作业组件**（一跳）
+
+        这一段是原来 `execute()` 里那个大闭包的**原样搬家**：
+        外面套的 around 链、准入闸、重试循环、收尾钩子，都在。
+        """
+        # ---- 外层：around 链（包住这一整次调用）----
+        call_started = time.monotonic()
+        node_deadline = _child_deadline(deadline, op.timeout_seconds, call_started)
+
+        def execute_call() -> dict[str, Any]:
+            """这一跳的真正执行（around 链包住的就是它）"""
+            # ---- 声明了插件却没有上下文 → fail closed ----
+            #
+            # **不许悄悄跳过那道闸**：声明了准入闸却因为「没给上下文」
+            # 而不跑，链看起来是通的，而守着它的那道闸一次都没执行过。
+            if self._missing_plugin_context(op):
+                raise _OpCallFailed(
+                    f"op '{op.op_id}' 声明了插件，但执行器没有插件上下文"
+                    "（装配快照）——声明的闸不会跑，不静默跳过"
+                )
+
+            # ---- 执行前（准入）：不通过就别跑 ----
+            try:
+                self._run_op_hooks(
+                    task_run,
+                    op,
+                    EXTENSION_OP_BEFORE,
+                    {"input": dict(op_input)},
+                    granularity="per_call",
+                )
+            except PluginFailure:
+                # **插件坏了**（崩了 / 契约违反）→ 走插件失败那条路，
+                # 不许跟「准入拒绝」混成一条
+                raise
+            except Exception as e:
+                # **准入没过 → 履约中止**（不进重试：
+                # 准入拒绝不是「传输失败」，重试它只会再拒一次）
+                raise _OpCallFailed(
+                    f"op '{op.op_id}' 准入没过：{e}"
+                ) from e
+
+            while True:
+                # **预算耗尽 → 不再开新尝试**（§4.6.9）
+                if _budget_exhausted(node_deadline):
+                    raise _OpCallFailed(
+                        f"op '{op.op_id}' 的时间预算 "
+                        f"{op.timeout_seconds}s 已耗尽，不再开新尝试"
+                    )
+                steps.count += 1
+                if steps.count > steps.max_steps:
+                    raise _OpCallFailed("step limit exceeded")
+
+                task_run.current_op = op.op_id
+                task_run.event_log.append(event="op_start", op_id=op.op_id)
+
+                # 记录 op 启动（**重试时沿用上一条记录**，只加 attempts）
+                previous = task_run.operations.get(op.op_id)
+                record = OperationRecord(
+                    op_id=op.op_id,
+                    status="running",
+                    started_at=datetime.now(timezone.utc),
+                    input=op_input,
+                    attempts=(previous.attempts + 1) if previous is not None else 1,
+                )
+                task_run.operations[op.op_id] = record
+
+                try:
+                    self._run_op_hooks(
+                        task_run,
+                        op,
+                        EXTENSION_OP_BEFORE,
+                        {"input": dict(op_input)},
+                        granularity="per_attempt",
+                    )
+                    op_output = self.runner.run(op.type, op_input)
+                except PluginFailure:
+                    # **插件坏了**（崩了 / 契约违反）→ 走插件失败那条路。
+                    # 与 per_call 同一条口径：**不许混进普通 op 失败**
+                    # （读者要能分开「闸说不行」与「闸自己坏了」）✓
+                    raise
+                except Exception as e:
+                    record.status = "failed"
+                    record.finished_at = datetime.now(timezone.utc)
+                    record.error = str(e)
+                    # 中止归因：LLM 是基础设施设施，runtime 认得它；盒子据此统计
+                    # 自己的调用失败率。判据不是业务知识，所以这层归类不算越界。
+                    # **三态归因，别把两件事混成一个**：
+                    # - llm_parse：模型答了但格式不对（提示词/约束的问题）
+                    # - llm_call：网络/凭证/服务端挂了（基础设施的问题）
+                    # - op_error：跟 LLM 无关，盒子的逻辑错了
+                    # 混成一个的后果：盒子的 llm_call_failure_rate 指标
+                    # 既反映不了网络稳定性，也反映不了模型服从度——
+                    # 一个数同时坏在两个方向上。
+                    error_kind = _classify_error(e)
+                    record.error_kind = error_kind
+                    task_run.event_log.append(
+                        event="op_finish",
+                        op_id=op.op_id,
+                        detail={"status": "failed", "error": str(e), "error_kind": error_kind},
+                    )
+
+                    # ---- 重试（RETRYING）----
+                    #
+                    # **重试的是同一条腿、同一个模型、同一份 prompt**——
+                    # 不是降级（不换模型/不换数据/不跳过这一跳）。
+                    #
+                    # 走 RETRYING 再回 RUNNING，是为了让「这次在重试」
+                    # 在履约层**看得见**：光在 op 里闷头重试，
+                    # 看板上看它一直停在 running，人不知道它是在动还是死了。
+                    if _retryable(op, error_kind, record.attempts):
+                        # **预算耗尽 → 不再开新尝试**
+                        # （预算的意义就在这儿：它止的是「再花一遍时间」）
+                        if _budget_exhausted(node_deadline):
+                            raise _OpCallFailed(
+                                f"op '{op.op_id}' 传输失败"
+                                f"（{error_kind}），且时间预算 "
+                                f"{op.timeout_seconds}s 已耗尽，"
+                                f"不再重试：{e}"
+                            ) from e
+                        task_run.transition_to(
+                            TaskRunStatus.RETRYING,
+                            reason=(
+                                f"op '{op.op_id}' 第 {record.attempts} 次"
+                                f"传输失败（{error_kind}），准备重试"
+                            ),
+                        )
+                        task_run.event_log.append(
+                            event="op_retry",
+                            op_id=op.op_id,
+                            detail={
+                                "attempt": record.attempts + 1,
+                                "error_kind": error_kind,
+                                "error": str(e),
+                                "max_attempts": MAX_OP_ATTEMPTS,
+                            },
+                        )
+                        task_run.transition_to(
+                            TaskRunStatus.RUNNING,
+                            reason=f"retry op '{op.op_id}'",
+                        )
+                        # **重跑同一个 op，input 不变**
+                        continue
+
+                    # ---- 走不下去：失败 / 部分完成 ----
+                    raise _OpCallFailed(
+                        f"op '{op.op_id}' failed: {e}"
+                    ) from e
+                break  # 这一跳成功了 → 退出「尝试」循环
+
+            # op 成功
+            # **handler 跑成了 —— 这个事实单独记着**
+            # （后面这一跳可能被外层拒掉：看门狗说太慢、补丁校验没过。
+            #  可 handler 已经动了真实世界 → 现场有残留 ✓）
+            record.handler_succeeded = True
+            record.status = "completed"
+            record.finished_at = datetime.now(timezone.utc)
+            record.output = op_output
+            task_run.event_log.append(
+                event="op_finish",
+                op_id=op.op_id,
+                detail={"status": "completed"},
+            )
+
+            # **调用层的「执行后」钩子**（收尾：可以往产出里追加）
+            call_patches = self._run_op_hooks(
+                task_run,
+                op,
+                EXTENSION_OP_AFTER,
+                # **产出原样给插件**（不转 dict）——同上
+                {"input": dict(op_input), "output": op_output},
+                granularity="per_call",
+            )
+            op_output = self._apply_patches(op, op_output, call_patches)
+            record.output = op_output
+            return op_output
+
+        try:
+            op_output = self._run_around(
+                task_run,
+                op,
+                {"input": dict(op_input)},
+                execute_call,
+            )
+        except PluginFailure:
+            # **插件坏了** → 往上抛（状态由最外层落）✓
+            raise
+        except _OpCallFailed:
+            raise
+        except Exception as e:
+            # **包裹层自己抛了异常** → 这一跳不行。
+            # （不是「插件坏了」：包裹层抛异常是在说「这一跳不行」，
+            #  那是**对执行的判断**，不是机制故障。）
+            #
+            # **但这一跳的记录必须跟着改成失败**——
+            # handler 明明成功了、记录却写着 completed，
+            # 读者看到的轨迹会跟履约的结论对不上
+            # （「哪一跳没成、为什么」必须能从记录里看出来）。
+            _mark_op_failed(
+                task_run, op, str(e), error_kind=_classify_error(e)
+            )
+            raise _OpCallFailed(
+                f"op '{op.op_id}' 的执行外层插件失败：{e}"
+            ) from e
+
+        # **超预算但成功**：接受产出，但要**看得见**
+        #
+        # **在 around 链之后判**——包裹层自己花的时间也算这一跳的
+        # （它在 `call()` 返回之后还要做事，那段时间是这一跳花的）。
+        _note_budget_exceeded(task_run, op, call_started, node_deadline)
+        return op_output
+
+    def _run_composite(
+        self,
+        task_run: TaskRun,
+        beeline: Beeline,
+        node: Operation,
+        node_input: dict[str, Any],
+        *,
+        deadline: Optional[float],
+        steps: "_StepBudget",
+    ) -> dict[str, Any]:
+        """跑一个**复合组件**（盒内的一段）
+
+        **它自己也有记录**（status / output = 子作用域的产出）✓
+        事件流里能看到嵌套：
+        `op_start(A) → op_start(B) → op_finish(B) → op_finish(A)` ✓
+
+        **预算是一个截止时刻往下传**（§4.5.1）：
+        父传子**同一个 deadline**，子链自己声明的预算只能**更紧**。
+        判据是「距截止时刻还剩多久」，不是「这一段自己花了多久」——
+        否则父的预算形同虚设（父 10s、两段各 8s → 总耗时能到 16s）。
+        """
+        call_started = time.monotonic()
+        node_deadline = _child_deadline(deadline, node.timeout_seconds, call_started)
+
+        # 复合节点自己的一条记录（与叶子同构）
+        record = OperationRecord(
+            op_id=node.op_id,
+            status="running",
+            started_at=datetime.now(timezone.utc),
+            input=node_input,
+        )
+        task_run.operations[node.op_id] = record
+        task_run.event_log.append(event="op_start", op_id=node.op_id)
+
+        def execute_call() -> dict[str, Any]:
+            """跑子作用域（around 链包住的就是它）"""
+            if self._missing_plugin_context(node):
+                raise _OpCallFailed(
+                    f"复合组件 '{node.op_id}' 声明了插件，但执行器没有插件上下文"
+                    "（装配快照）——声明的闸不会跑，不静默跳过"
+                )
+            try:
+                self._run_op_hooks(
+                    task_run, node, EXTENSION_OP_BEFORE,
+                    {"input": dict(node_input)}, granularity="per_call",
+                )
+            except PluginFailure:
+                raise
+            except Exception as e:
+                raise _OpCallFailed(
+                    f"复合组件 '{node.op_id}' 准入没过：{e}"
+                ) from e
+            # **子作用域**：它的输入 = 父喂给它的东西
+            output = self._run_scope(
+                task_run, beeline, list(node.children), dict(node_input),
+                deadline=node_deadline, steps=steps,
+            )
+            # 收尾钩子（可以往产出里追加）
+            call_patches = self._run_op_hooks(
+                task_run, node, EXTENSION_OP_AFTER,
+                {"input": dict(node_input), "output": output},
+                granularity="per_call",
+            )
+            return self._apply_patches(node, output, call_patches)
+
+        try:
+            output = self._run_around(
+                task_run, node, {"input": dict(node_input)}, execute_call,
+            )
+        except PluginFailure:
+            raise
+        except _OpCallFailed:
+            # 这一段失败 → 它的记录改成 failed，**再往上抛**
+            # （状态只由最外层落：子作用域自己落状态会跟外层打架）
+            _mark_op_failed(
+                task_run, node, "复合组件执行失败", error_kind="op_error"
+            )
+            raise
+        except Exception as e:
+            _mark_op_failed(
+                task_run, node, str(e), error_kind=_classify_error(e)
+            )
+            raise _OpCallFailed(
+                f"复合组件 '{node.op_id}' 的执行外层插件失败：{e}"
+            ) from e
+
+        # 这一段跑完了
+        record.handler_succeeded = True
+        record.status = "completed"
+        record.finished_at = datetime.now(timezone.utc)
+        record.output = output
+        task_run.event_log.append(
+            event="op_finish", op_id=node.op_id, detail={"status": "completed"},
+        )
+        _note_budget_exceeded(task_run, node, call_started, node_deadline)
+        return output

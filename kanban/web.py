@@ -3201,9 +3201,24 @@ function renderRailRecords(data) {{
         || (LEGACY_OP_IDS[id] ? ran[LEGACY_OP_IDS[id]] : null);
       const missing = declared.filter(id => !ranOp(id));
       // **组件清单**（声明面）：这一盒子应该跑哪几块、每块的接口契约、
-      // 每块**配了**哪些插件。旧记录没有它 → 退回到只有 op id。
+      // 每块**配了**哪些插件。
+      //
+      // **递归**（M8）：盒子 → 复合组件 → 作业组件。
+      // 复合组件的子组件**缩进**显示——它是一层，不是一跳。
+      // 旧记录没有它 → 退回到只有 op id 的平铺列表。
       const comps = {{}};
-      for (const c of (t.components || [])) comps[c.op_id] = c;
+      const compFlat = [];
+      const walkComps = (nodes, depth) => {{
+        for (const c of nodes || []) {{
+          comps[c.op_id] = c;
+          compFlat.push({{ c: c, depth: depth }});
+          if (c.children && c.children.length) walkComps(c.children, depth + 1);
+        }}
+      }};
+      walkComps(t.components || [], 0);
+      const rows = compFlat.length
+        ? compFlat.map(x => x.c.op_id)
+        : declared;
       // **插件的执行事实**（这次真的跑了哪些、跑成没跑成）。
       // `op_id` 为空的那些是**盒级**插件（不属于任何一跳）。
       const execByOp = {{}};
@@ -3213,8 +3228,11 @@ function renderRailRecords(data) {{
         (execByOp[f.op_id] = execByOp[f.op_id] || []).push(f);
       }}
       html += '<div class="rail-ops">';
-      for (const opId of declared) {{
+      for (const opId of rows) {{
         const op = ranOp(opId);
+        const depth = compFlat.length
+          ? (compFlat.find(x => x.c.op_id === opId) || {{ depth: 0 }}).depth
+          : 0;
         const comp = comps[opId];
         const executed = execByOp[opId] || [];
         // **「配了但没调用」只在有执行记录时才算**：
@@ -3232,7 +3250,8 @@ function renderRailRecords(data) {{
               + (executed.length + notRun.length) + '</span>')
           : '';
         const io = (comp && comp.input && comp.output)
-          ? ('<span class="rail-op-io">' + esc(comp.input) + ' → ' + esc(comp.output) + '</span>')
+          ? ('<span class="rail-op-io"' + (depth ? ' style="padding-left:' + (depth * 14 + 16) + 'px"' : '')
+             + '>' + esc(comp.input) + ' → ' + esc(comp.output) + '</span>')
           : '';
         // 认旧名跑的那一跳：正文用**当前**的 op 名，鼠标悬停能看到
         // 那次运行里记的旧名。名字换了，但那次运行的事实一个字没改。
@@ -3247,9 +3266,13 @@ function renderRailRecords(data) {{
           : '<span class="rail-op-status">○</span>');
         const tag = (op ? '' : '<span class="rail-op-tag">未执行</span>');
         const cls = (!op ? 'skip' : (op.status === 'completed' ? 'ok' : (op.status === 'failed' ? 'bad' : 'wait')));
-        const row = '<span class="rail-op ' + cls + '"' + legacy + '>'
+        const indent = depth ? ' style="padding-left:' + (depth * 14) + 'px"' : '';
+        const compMark = (comp && comp.composite)
+          ? '<span class="rail-op-tag">段</span>' : '';
+        const row = '<span class="rail-op ' + cls + '"' + legacy + indent + '>'
           + head
           + '<span class="rail-op-id">' + esc(opId) + '</span>'
+          + compMark
           + tag
           + badge
           + '</span>'

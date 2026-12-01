@@ -1412,7 +1412,10 @@ M7 把第三种形状补上，并给「这一跳最多花多久」一个答案�
 
 ### 12.15 还没做的（下一阶段的入口）
 
-- **M8 递归组合**：一般复合组件（复合里装复合）+ 插件挂在任意节点 —— **设计已定稿**（[recursive-composition.md](recursive-composition.md)），待实现
+- ~~**M8 递归组合**~~ —— **2026-12-02 已落地**（M8-A core 侧 + M8-B runtime 侧）：
+  盒内可以声明嵌套的复合组件、插件可以挂在任意节点、装配期按「作用域」递归校验。
+  详见 [recursive-composition.md](recursive-composition.md) §12。
+  **M8-C**（把某只真盒子真的拆成两层）是**业务判断**，还没做
 - **还没落地的插件能力**：`op.after` 的 **per_attempt 形态**（要「一次尝试也能看到错误」的视图设计——`op.after` 的视图键现在只有 `input` / `output`，失败那次尝试没有产出可看）；around 的**第一个业务用户**（机制已落地，暂无盒子挂它）
 - **M9 对外接入面**：把 BeeOS 开放给通用外部 agent（Codex / Claude Code / 豆包 / 千问办公 …）——**设计稿见 [agent-integration.md](agent-integration.md)**。机制侧要动的**只有三处**：
   1. **身份与授权挂 `op.before` 准入钩子**（§1.3.2）——落点唯一；

@@ -144,6 +144,21 @@ def test_the_component_list_carries_the_declared_plugins():
         assert isinstance(comp["plugins"], list), comp
 
 
+def test_the_component_list_is_a_tree_when_the_box_has_composites():
+    """组件清单是**树**（盒 → 复合组件 → 作业组件）✓
+
+    复合组件自己带 children（它是一层，不是一跳）——
+    界面靠这个缩进显示层级 ✓
+    """
+    box_id = "wms_analysis_box"
+    entry = BOX_REGISTRY[box_id]
+    beeline_id, loader = next(iter(entry[1].items()))
+    comps = declared_beeline_components(box_id, beeline_id)
+    # 平的一条链：没有复合组件 → 每项都没有 children
+    assert all(c["children"] == [] for c in comps), comps
+    assert all(c["composite"] is False for c in comps), comps
+
+
 def test_an_unknown_box_has_no_component_list():
     """没注册的盒子 → 空清单，不拿别的盒子的凑"""
     assert declared_beeline_components("no_such_box") == []

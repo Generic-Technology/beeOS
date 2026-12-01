@@ -110,7 +110,9 @@ def _watchdog(view: Mapping[str, Any], params: Mapping[str, Any]) -> Any:
 
 WATCHDOG_PLUGIN_TYPE = PluginType(
     id=WATCHDOG_TYPE_ID,
-    allowed_hosts=("op",),
+    # **复合组件也是合法宿主**（M8）：看门狗盯的是「这一段花了多久」，
+    # 一段（复合组件）同样能超时——它包住的是**整段**。
+    allowed_hosts=("op", "composite"),
     extension_points=(EXTENSION_OP_AROUND,),
     implementation_key=WATCHDOG_IMPLEMENTATION_KEY,
     params_model=WatchdogParams,

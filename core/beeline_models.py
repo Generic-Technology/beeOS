@@ -103,6 +103,19 @@ class Operation(BaseModel):
     #: （`Operation` 要落盘、要导出 JSON 做差分比对）。
     plugins: list[PluginBinding] = Field(default_factory=list)
 
+    #: **子组件**（递归组合，M8）。
+    #:
+    #: 非空 = 这一节点是**复合组件**（盒内的一段，里面还有节点）。
+    #: 空 = 作业组件（一跳，自己有实现）。
+    #:
+    #: **两个角色结构性地互斥**（模型层就写不出矛盾）：
+    #: 有实现（bee / external_system）**且**有子组件 = 不存在 ✓
+    #: ——「既是叶子又是容器」在模型层就构造不出来。
+    children: list["Operation"] = Field(
+        default_factory=list,
+        description="子组件（递归）。非空 = 这一节点是复合组件。",
+    )
+
     #: 这一跳**成功之后会不会留下东西**（产物 / 副作用）。
     #:
     #: **为什么要有这个声明**（2026-11-01 实测撞出来的）：
@@ -129,9 +142,22 @@ class Operation(BaseModel):
 
     @model_validator(mode="after")
     def validate_resource(self) -> "Operation":
-        if self.bee is None and self.external_system is None:
+        # **「有实现」与「有子组件」互斥**（M8）：
+        # 有实现 = 这一跳自己跑；���子组件 = 这一跳是一段，里面跑的是子节点。
+        # 两者同时有 = 自相矛盾（「既是叶子又是容器」）——
+        # **在模型层就写不出来**，而不是等装配期去发现。
+        has_impl = self.bee is not None or self.external_system is not None
+        has_children = bool(self.children)
+        if has_impl and has_children:
             raise ValueError(
-                f"operation '{self.op_id}' must have at least one of bee / external_system"
+                f"operation '{self.op_id}' 既有实现（bee / external_system）"
+                "又有子组件——这两种角色互斥："
+                "要么它自己跑，要么它是一段（里面跑子节点）"
+            )
+        if not has_impl and not has_children:
+            raise ValueError(
+                f"operation '{self.op_id}' must have at least one of "
+                "bee / external_system / children"
             )
         if self.idempotency and self.idempotency.mode == "required" and not self.idempotency.key:
             raise ValueError(
@@ -158,20 +184,30 @@ class Beeline(BaseModel):
     version: int = Field(description="beeline 版本（递增序列号）")
     description: str
 
+    #: **根节点**（盒这个作用域的节点们）。
+    #:
+    #: 平的一条链（今天所有盒子）= 根节点就是全部的跳 ✓（形状不变）；
+    #: 有复合组件时，复合节点在 `children` 里**递归**放着 ✓
+    #: （递归组合 M8：盒子 → 复合组件 → 作业组件）。
+    #:
+    #: **一份事实**：链的结构只有这一处，
+    #: 不另开一个「扁平索引」——那会让同一个结构有两份表示，迟早漂。
     operations: list[Operation] = Field(min_length=1)
 
     @model_validator(mode="after")
     def validate_graph(self) -> "Beeline":
-        # op_id 唯一
-        ids = [op.op_id for op in self.operations]
+        # op_id **全树唯一**（M8）：递归之后子链里的 op_id 可能与外层撞，
+        # 而 task_run.operations 是个平铺的 dict（按 op_id 索引）——
+        # 撞了就有一份记录被覆盖。
+        ids = [op.op_id for op in self.all_operations()]
         if len(ids) != len(set(ids)):
-            dupes = [i for i in ids if ids.count(i) > 1]
+            dupes = sorted({i for i in ids if ids.count(i) > 1})
             raise ValueError(f"beeline '{self.id}' has duplicate op_id: {set(dupes)}")
 
         op_id_set = set(ids)
 
         # next.op_id 必须指向真实存在的 op
-        for op in self.operations:
+        for op in self.all_operations():
             for nxt in op.next:
                 if nxt.op_id not in op_id_set:
                     raise ValueError(
@@ -185,15 +221,48 @@ class Beeline(BaseModel):
                     f"must be 'external' or a real op_id"
                 )
 
-        # 无环（DAG 校验：拓扑排序）
-        self._check_acyclic()
+        # 无环（DAG 校验：拓扑排序）——**每个作用域各判一次**
+        for scope in self.scopes():
+            self._check_acyclic(scope)
 
         return self
 
-    def _check_acyclic(self) -> None:
-        """检测有向图是否有环（DFS 三色标记）"""
+    def scopes(self) -> list[list["Operation"]]:
+        """**每个作用域**的节点列表（盒是最外层那个作用域）
+
+        复合组件的 children 是**另一个作用域**（它有自己的一跳链）✓
+        """
+        out = [list(self.operations)]
+        for op in self.all_operations():
+            if op.children:
+                out.append(list(op.children))
+        return out
+
+    def all_operations(self) -> list["Operation"]:
+        """整棵树的节点（**按深度优先、先序**）
+
+        平的一条链 = 今天所有盒子的形状 ✓（顺序不变）
+        """
+        out: list[Operation] = []
+
+        def walk(nodes: list[Operation]) -> None:
+            for op in nodes:
+                out.append(op)
+                if op.children:
+                    walk(list(op.children))
+
+        walk(list(self.operations))
+        return out
+
+    def _check_acyclic(self, scope: list["Operation"]) -> None:
+        """检测**一个作用域内**的有向图是否有环（DFS 三色标记）
+
+        **每个作用域各判一次**：子链里的环跟外层的环是两回事，
+        而子链的环同样会让运行时撞上「步数上限」。
+        """
         WHITE, GRAY, BLACK = 0, 1, 2
-        color: dict[str, int] = {op.op_id: WHITE for op in self.operations}
+        scope_ids = {op.op_id for op in scope}
+        color: dict[str, int] = {op.op_id: WHITE for op in scope}
 
         def dfs(node: str, stack: list[str]) -> None:
             color[node] = GRAY
@@ -201,6 +270,10 @@ class Beeline(BaseModel):
             op = self.get_operation(node)
             assert op is not None
             for nxt in op.next:
+                if nxt.op_id not in scope_ids:
+                    # 跨作用域的 next 是**装配期**的错（作用域内判），
+                    # 这里不重复判（同一份判定只放一处）。
+                    continue
                 if color[nxt.op_id] == GRAY:
                     cycle = " -> ".join(stack + [nxt.op_id])
                     raise ValueError(
@@ -211,18 +284,28 @@ class Beeline(BaseModel):
             color[node] = BLACK
             stack.pop()
 
-        for op in self.operations:
+        for op in scope:
             if color[op.op_id] == WHITE:
                 dfs(op.op_id, [])
 
     def get_operation(self, op_id: str) -> Optional[Operation]:
-        """按 op_id 查找 operation"""
-        for op in self.operations:
+        """按 op_id 查找 operation（**整棵树**找）
+
+        op_id 全树唯一 ✓（上面查过了），所以一次递归就够。
+        """
+        for op in self.all_operations():
             if op.op_id == op_id:
                 return op
         return None
 
     def get_start_operations(self) -> list[Operation]:
-        """返回所有入口 operation（没有任何 op 的 next 指向自己）"""
+        """返回入口 operation（盒这个作用域里，没有任何 op 指向它的）
+
+        **只看最外层作用域**：子链有自己的入口 ✓
+        """
         targeted = {nxt.op_id for op in self.operations for nxt in op.next}
         return [op for op in self.operations if op.op_id not in targeted]
+
+
+# 自引用（Operation.children: list[Operation]）需要 rebuild 一次
+Operation.model_rebuild()

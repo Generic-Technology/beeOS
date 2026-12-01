@@ -2203,6 +2203,41 @@ class TestHomepageIsQuieterAndTheViewIsATabBar:
         }])
         assert "req_1" not in html, html
 
+    def test_the_card_shows_the_composite_hierarchy(self):
+        """复合组件（盒内的一段）在卡片里**缩进**显示（递归组合 M8）
+
+        盒子 → 复合组件 → 作业组件：
+        复合组件是**一层**，不是一跳——它跟它的子组件缩进一级 ✓
+        """
+        html = _render_rail_html(op_trails=[{
+            "box_id": "wms_ops_box", "display_name": "WMS Ops Box",
+            "at": "2026-11-25T08:53:12",
+            "ops": [
+                {"op_id": "stage", "status": "completed"},
+                {"op_id": "work", "status": "completed"},
+            ],
+            "declared_ops": ["stage", "work"],
+            "components": [
+                {
+                    "op_id": "stage", "input": "s_in", "output": "s_out",
+                    "leaves_artifact": False, "plugins": [], "composite": True,
+                    "children": [
+                        {
+                            "op_id": "work", "input": "s_in", "output": "s_mid",
+                            "leaves_artifact": False, "plugins": [],
+                            "composite": False, "children": [],
+                        },
+                    ],
+                },
+            ],
+            "has_plugin_trace": True,
+        }])
+        assert "stage" in html and "work" in html, html
+        # 复合组件标成「段」（它是一层，不是一跳）
+        assert ">段<" in html, html
+        # **子组件缩进**（递归的层级要在界面上看得见）
+        assert "padding-left:14px" in html, html
+
     def test_the_rail_is_one_record_card_not_two_tabs(self):
         """右栏 = **一张卡**（主谓宾），不是两个 Tab
 

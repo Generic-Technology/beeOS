@@ -490,9 +490,10 @@ def declared_beeline_components(
     beeline = _load_beeline(box_id, beeline_id)
     if beeline is None:
         return []
-    out: list[dict[str, Any]] = []
-    for op in beeline.operations:
-        out.append({
+
+    def node(op) -> dict[str, Any]:
+        """一个组件节点（**递归**：复合组件带 children）"""
+        item = {
             "op_id": op.op_id,
             "input": op.input,
             "output": op.output,
@@ -501,8 +502,15 @@ def declared_beeline_components(
                 {"id": b.id, "extension_point": b.extension_point}
                 for b in op.plugins
             ],
-        })
-    return out
+            # **复合组件**（盒内的一段）：它自己是一层，
+            # 里面的组件是它的 children（递归组合 M8）。
+            "children": [node(c) for c in op.children],
+            # 这一层是不是复合组件（界面要缩进它）
+            "composite": bool(op.children),
+        }
+        return item
+
+    return [node(op) for op in beeline.operations]
 
 
 def declared_beeline_ops(box_id: str, beeline_id: str | None = None) -> list[str]:
@@ -522,7 +530,9 @@ def declared_beeline_ops(box_id: str, beeline_id: str | None = None) -> list[str
     beeline = _load_beeline(box_id, beeline_id)
     if beeline is None:
         return []
-    return [op.op_id for op in beeline.operations]
+    # **整棵树**（递归组合 M8）：复合组件的子节点也要算进来——
+    # 「应该跑哪几跳」包括复合组件里的那些跳。
+    return [op.op_id for op in beeline.all_operations()]
 
 
 def box_fulfillment_scopes(box_ids: Iterable[str]) -> dict[str, list[str]]:

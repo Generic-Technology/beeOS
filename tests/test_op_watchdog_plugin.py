@@ -259,7 +259,9 @@ class TestWatchdogDeclaration:
 
         ptype = PLUGIN_TYPES.get(WATCHDOG_TYPE_ID)
         assert ptype is not None, "看门狗没登记——挂上去也不会被调用"
-        assert ptype.allowed_hosts == ("op",)
+        # **复合组件也是合法宿主**（M8）：看门狗盯的是「这一段花了多久」，
+        # 一段（复合组件）同样能超时。
+        assert ptype.allowed_hosts == ("op", "composite")
         assert EXTENSION_OP_AROUND in ptype.extension_points
         assert ptype.implementation_key == "op_watchdog"
 

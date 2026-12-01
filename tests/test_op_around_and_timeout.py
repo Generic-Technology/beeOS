@@ -613,11 +613,16 @@ class TestAssembly:
         assert any("永远不会" in p for p in problems), problems
 
     def test_the_around_extension_point_is_registered_for_ops(self):
-        """**around 这个钩子确实留了，且只在 op 上触发**"""
+        """**around 这个钩子确实留了，且在 op 与复合组件上触发**
+
+        复合组件（盒内的一段）也能挂 around：
+        它包住的是**这一整段**（递归组合 M8）——
+        「超时了就算这段没成」对一段同样成立 ✓
+        """
         from core.plugins import EXTENSION_POINTS
 
         point = EXTENSION_POINTS.get(EXTENSION_OP_AROUND)
         assert point is not None, "runtime 没留 around 这个钩子"
-        assert point.host_kinds == ("op",)
+        assert point.host_kinds == ("op", "composite")
         assert point.granularity == "per_call"
         assert point.view_keys == ("input", "call", "op", "observe")
