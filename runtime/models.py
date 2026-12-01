@@ -24,7 +24,7 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 # ============================================================
@@ -332,6 +332,45 @@ class Evidence(BaseModel):
     total_latency_ms: int = 0
 
 
+class PluginExecution(BaseModel):
+    """一次履约里，某个插件的**执行事实**
+
+    **只记事实，不记产出**：插件返回的补丁 / 裁决结果不进这里——
+    那是产出本体的事，在这里再存一份就是两份事实。
+
+    **记的是「类型 id」**（`watchdog`、`queen_escalation`），不是实现键——
+    类型 id 跨盒子可比，实现键是盒子内部的细节。
+
+    **`status` 是三态**（不是两态）：
+
+    | status | 什么时候 | 读者要知道的 |
+    | --- | --- | --- |
+    | `completed` | 插件跑成了 | 它守住了（或只是路过） |
+    | `rejected` | 插件/闸**说不行** | 链停在这里是**它**的决定 |
+    | `failed` | 插件**自己坏了**（崩了 / 契约违反） | 链停在这里是机制故障 |
+
+    合成一个 `failed` 的话，读的人就得靠猜「是它不让跑，还是它自己坏了」。
+
+    **一跳一个插件一条**：`calls` 记调了几次（`per_attempt` 的插件会调多次），
+    同一跳同一插件的多次调用合并成一条，`status` 取**最坏的那次**。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(description="插件类型 id（跨盒子可比）")
+    extension_point: str = Field(description="作用在哪个钩子上")
+    granularity: str = Field(default="per_call", description="per_call / per_attempt")
+    status: Literal["completed", "rejected", "failed"] = "completed"
+    calls: int = 1
+    error: Optional[str] = None
+    #: 插件坏在哪一类设施上（`plugin_error`）。
+    #: 与 op 级的 `llm_call` / `llm_parse` / `op_error` **不是一类东西**——
+    #: 插件是独立的设施类别。
+    error_kind: Optional[str] = None
+    #: 这一跳的 op_id；**None = 盒级插件**（它不属于任何一跳）。
+    op_id: Optional[str] = None
+
+
 # ============================================================
 # TaskRun 顶层（durable object）
 # ============================================================
@@ -384,6 +423,13 @@ class TaskRun(BaseModel):
         event_log=EventLog(),
         operations={},
     ))
+    # **插件的执行事实**（这一趟履约里哪些插件真的跑了、跑成没跑成）。
+    #
+    # 为什么单独一份、而不是塞进 operations：
+    # 跳级插件在**跳的记录生成之前**就可能被调（准入闸在重试循环外），
+    # 那时这一跳的 OperationRecord 还不存在。
+    # 落盘时按 op_id 分组回 op_trace（见 runtime/store.py）✓
+    plugin_trace: list[PluginExecution] = Field(default_factory=list)
 
     def transition_to(self, new_status: TaskRunStatus, reason: Optional[str] = None) -> None:
         """状态机转移（白名单校验）"""

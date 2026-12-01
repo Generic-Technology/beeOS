@@ -40,6 +40,7 @@ from core.plugins import PluginContext
 from runtime.contract import validate_payload
 from runtime.models import TaskRun, TaskRunStatus
 from runtime.plugins import (
+    record_plugin_execution,
     EXTENSION_VERIFY,
     PluginFailure,
     abort_on_plugin_failure,
@@ -139,8 +140,24 @@ def run_box_verifications(
     except PluginFailure as failure:
         # **插件自己坏了**（不是「核验没通过」）：
         # 履约中止，原因是机制问题——两件事读者要能分开看见。
+        for b in bindings:
+            record_plugin_execution(
+                task_run,
+                plugin_id=b.id,
+                extension_point=EXTENSION_VERIFY,
+                status="failed",
+                error=str(failure.cause),
+                error_kind="plugin_error",
+            )
         abort_on_plugin_failure(task_run, failure)
         return [str(failure)]
+    for b in bindings:
+        record_plugin_execution(
+            task_run,
+            plugin_id=b.id,
+            extension_point=EXTENSION_VERIFY,
+            status="completed",
+        )
 
     if problems:
         task_run.event_log.append(

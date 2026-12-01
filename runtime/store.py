@@ -42,6 +42,33 @@ from runtime.models import TaskRun, TaskRunStatus, AcceptanceStatus
 ARTIFACT_MAX_BYTES = 256 * 1024
 
 
+def _plugin_trace(task_run) -> list[dict[str, Any]]:
+    """插件的执行事实（**平铺**，每条带 op_id）
+
+    **为什么平铺、不内嵌在 op_trace 的每一项下面**：
+    **准入闸拦下的那一跳压根没有 op 记录**——
+    op 记录是在重试循环里创建的，而 per_call 的准入闸跑在循环**外面**。
+    内嵌的形状会把最要紧的那条事实（「闸说不行」）
+    连同那一跳一起丢掉——**恰恰是闸干活的证据没了**。
+
+    平铺不丢事实，而「哪一跳上跑的」由 `op_id` 说清 ✓
+    （`op_id` 为 null = 盒级插件，它不属于任何一跳）。
+    """
+    return [
+        {
+            "id": fact.id,
+            "extension_point": fact.extension_point,
+            "granularity": fact.granularity,
+            "status": fact.status,
+            "calls": fact.calls,
+            "error": fact.error or "",
+            "error_kind": fact.error_kind or "",
+            "op_id": fact.op_id,
+        }
+        for fact in getattr(task_run, "plugin_trace", []) or []
+    ]
+
+
 def task_run_to_record(
     task_run: TaskRun,
     box_id: str,
@@ -140,6 +167,11 @@ def task_run_to_record(
             }
             for rec in task_run.operations.values()
         ],
+        # **插件的执行事实**（平铺，每条带 op_id；op_id 为 null = 盒级）。
+        #
+        # 为什么不平铺在 op_trace 的每一项里：见 _plugin_trace 的说明——
+        # **准入闸拦下的那一跳没有 op 记录**，内嵌会把它一起丢掉。
+        "plugin_trace": _plugin_trace(task_run),
         # 业务对象标识：归档按它把履约归到工作单元（需求 / 运维任务）。
         # 索引字段——它在 payload 里刨不出来，所以必须是记录的一等公民。
         "subject_ref": task_run.identity.subject_ref,

@@ -23,7 +23,11 @@ from typing import Any
 
 import pytest
 
-from kanban.trigger import BOX_REGISTRY, declared_beeline_ops
+from kanban.trigger import (
+    BOX_REGISTRY,
+    declared_beeline_components,
+    declared_beeline_ops,
+)
 from kanban.web import dashboard_data
 from runtime import BeelineExecutor, create_task_run
 from runtime.runner import HandlerRunner
@@ -106,6 +110,43 @@ def test_the_declared_chain_follows_the_version_the_run_used():
     ]
     # 没注册的盒子 → 空链，不拿别的盒子的链凑
     assert declared_beeline_ops("no_such_box") == []
+
+
+# ---------- 组件清单（声明面，界面上「组件」那一层的数据源） ----------
+
+
+def test_the_component_list_comes_from_the_box_own_beeline():
+    """组件清单 = 盒子自己 beeline 声明的（**唯一真源**）
+
+    界面上的「组件」这一层读它——不是看板自己的一张表。
+    看板读它，不拥有它：换掉看板这只盒子照样知道自己该跑哪几块。
+    """
+    box_id = "wms_analysis_box"
+    entry = BOX_REGISTRY[box_id]
+    beeline_id, loader = next(iter(entry[1].items()))
+    ops = loader().operations
+    comps = declared_beeline_components(box_id, beeline_id)
+    assert [c["op_id"] for c in comps] == [op.op_id for op in ops]
+    for comp, op in zip(comps, ops):
+        assert comp["input"] == op.input, comp
+        assert comp["output"] == op.output, comp
+        assert comp["leaves_artifact"] == bool(op.leaves_artifact), comp
+
+
+def test_the_component_list_carries_the_declared_plugins():
+    """组件清单带着**声明的**插件（配了哪些）
+
+    这是**声明面**；跟落盘的 `plugin_trace`（执行面：这次跑了哪些）
+    是两件事——两份事实都在，才能对出「配了但没跑」。
+    """
+    comps = declared_beeline_components("wms_analysis_box")
+    for comp in comps:
+        assert isinstance(comp["plugins"], list), comp
+
+
+def test_an_unknown_box_has_no_component_list():
+    """没注册的盒子 → 空清单，不拿别的盒子的凑"""
+    assert declared_beeline_components("no_such_box") == []
 
 
 # ---------- 轨迹 vs 声明 ----------

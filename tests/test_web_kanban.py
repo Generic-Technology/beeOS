@@ -1445,6 +1445,7 @@ def _render_rail_html(task: str = "", **data_overrides) -> str:
             _js_let("_railTab"),
             _extract_js_function("esc"),
             _extract_js_function("renderRailRecords"),
+            _extract_js_function("renderRailPluginFacts"),
             _extract_js_function("renderTabColumn"),
             _extract_js_function("renderRailColumn"),
             # 只管「文字怎么写 / 链接长什么样」的替身，跟结构无关
@@ -1972,6 +1973,71 @@ class TestHomepageIsQuieterAndTheViewIsATabBar:
         assert ".filter-drawer.is-open" in code, (
             "抽屉要有开合态"
         )
+
+    def test_the_card_shows_the_component_chain_with_the_plugins_underneath(self):
+        """右栏那张卡是三层：**盒子 → 组件 → 插件**
+
+        - 组件行带**接口契约**（吃什么 → 吐什么）——
+          组件 id 就是 op id（执行记录里已有一份，不抄第二份），
+          接口契约是组件这一层**唯一多出来的信息**；
+        - 插件层**默认收起**（`<details>` 不带 open）：
+          一屏塞不下（全展开是几百行），
+          而默认要回答的是「谁对什么做了什么」，插件是细节；
+        - 没有插件的行**不套 details**：不能展开的行不该假装能展开。
+        """
+        html = _render_rail_html(op_trails=[{
+            "box_id": "wms_ops_box", "display_name": "WMS Ops Box",
+            "at": "2026-11-25T08:53:12",
+            "ops": [
+                {"op_id": "op1", "status": "completed"},
+                {"op_id": "op2", "status": "completed"},
+            ],
+            "declared_ops": ["op1", "op2"],
+            "components": [
+                {"op_id": "op1", "input": "s_in", "output": "s_out",
+                 "leaves_artifact": False,
+                 "plugins": [
+                     # 跑过的那个
+                     {"id": "gate", "extension_point": "op.before"},
+                     # **配了但没调用的那个**（最该被看见的那种）
+                     {"id": "watcher", "extension_point": "op.after"},
+                 ]},
+                {"op_id": "op2", "input": "s_out", "output": "s_out",
+                 "leaves_artifact": True, "plugins": []},
+            ],
+            "plugins": [
+                {"id": "gate", "extension_point": "op.before",
+                 "granularity": "per_call", "status": "rejected",
+                 "calls": 1, "error": "输入不合法", "error_kind": "", "op_id": "op1"},
+            ],
+        }])
+        # **组件行 + 接口契约**
+        assert "split" not in html  # 组件名来自声明，这里是 op1
+        assert "op1" in html and "s_in" in html and "s_out" in html, html
+        assert 'class="rail-op-io"' in html, html
+        # **插件层默认收起**
+        assert '<details class="rail-comp">' in html, html
+        assert "<details class=\"rail-comp\" open" not in html, "插件层默认必须收起"
+        # **执行事实 + 「配了但没调用」都在**
+        assert "未调用" in html, html
+        assert "输入不合法" in html, html
+
+    def test_an_old_record_shows_no_plugins_instead_of_making_them_up(self):
+        """旧记录没有插件字段 → 显示成「没挂插件」，不报错也不编造
+
+        跟 `has_trace` 同一族纪律：没轨迹时画一串「未执行」等于编造那次运行。
+        """
+        html = _render_rail_html(op_trails=[{
+            "box_id": "wms_ops_box", "display_name": "WMS Ops Box",
+            "at": "2026-11-25T08:53:12",
+            "ops": [{"op_id": "op1", "status": "completed"}],
+            "declared_ops": ["op1"],
+        }])
+        assert "op1" in html, html
+        # **没有插件徽标**（不编造）
+        assert "rail-op-plugins" not in html, html
+        # 也不套 details（不能展开的行不该假装能展开）
+        assert "<details" not in html, html
 
     def test_the_rail_is_one_record_card_not_two_tabs(self):
         """右栏 = **一张卡**（主谓宾），不是两个 Tab

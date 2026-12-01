@@ -44,6 +44,7 @@ from kanban.trigger import (
     box_manifest,
     box_maturity,
     box_meta,
+    declared_beeline_components,
     declared_beeline_ops,
     fulfillment_scope_names,
     fulfillment_scope_wiring,
@@ -392,6 +393,14 @@ def dashboard_data(
             # 失败时会比声明短一截）。两者一起给，前端才能说清
             # 「这次跑完了」还是「这次停在第 N 跳」。
             "declared_ops": declared_beeline_ops(b, latest.get("beeline_id")),
+            # **组件清单**（声明面）：这一盒子**应该跑哪几块**、
+            # 每块的接口契约（吃什么吐什么）、每块**配了**哪些插件。
+            # 跟落盘的 `plugin_trace`（执行面：这次跑了哪些）是**两件事**——
+            # 两份事实都在，才能对出「配了但没跑」。
+            "components": declared_beeline_components(b, latest.get("beeline_id")),
+            # **插件的执行事实**（这次真的跑了哪些、跑成没跑成）。
+            # 平铺在顶层，每条带 `op_id`（null = 盒级）。
+            "plugins": latest.get("plugin_trace") or [],
             # 「这次有没有轨迹」跟「这次跑了几跳」是两件事：
             # 加落盘之前跑的记录压根没有轨迹字段；跑完的记录有轨迹。
             # 前端据此决定**画不画**声明链——没轨迹时画一串灰色
@@ -571,6 +580,49 @@ HTML_PAGE = f"""<!DOCTYPE html>
     font-variant-numeric: tabular-nums;
   }}
   .rail-ops {{ display: flex; flex-direction: column; gap: 2px; }}
+  /* ===== 右栏那张卡的三层：盒子 → 组件 → 插件 =====
+     组件行用 <details>：插件层**默认收起**——
+     一屏塞不下（17 只盒子 × 5 块 × 每块 1–2 个插件，全展开是几百行），
+     而默认要回答的是「谁对什么做了什么」，插件是细节。
+     没有插件的行**不套 details**：不能展开的行不该假装能展开。 */
+  .rail-comp {{ margin: 0; }}
+  .rail-comp > summary {{
+    list-style: none; cursor: pointer;
+    display: flex; flex-direction: column; gap: 1px;
+  }}
+  .rail-comp > summary::-webkit-details-marker {{ display: none; }}
+  .rail-comp > summary:hover .rail-op-id {{ color: #0f172a; }}
+  /* 接口契约（吃什么 → 吐什么）：组件这一层**唯一多出来的信息**，
+     所以它缩进一行、小字、灰——它是注脚，不是标题。 */
+  .rail-op-io {{
+    padding-left: 16px;
+    font-size: 10.5px; color: #94a3b8; line-height: 1.45;
+    overflow-wrap: anywhere;
+  }}
+  .rail-op-plugins {{
+    margin-left: auto; flex: 0 0 auto;
+    font-size: 10.5px; color: #64748b;
+  }}
+  .rail-op-box .rail-op-id {{ font-family: inherit; color: #64748b; }}
+  .rail-plugin-list {{
+    display: flex; flex-direction: column; gap: 2px;
+    padding: 2px 0 4px 16px;
+  }}
+  .rail-plugin {{
+    display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap;
+    font-size: 10.5px; color: #64748b; line-height: 1.45;
+  }}
+  .rail-plugin-mark {{ flex: 0 0 auto; font-weight: 700; }}
+  .rail-plugin.ok .rail-plugin-mark {{ color: #16a34a; }}
+  .rail-plugin.warn .rail-plugin-mark {{ color: #b45309; }}
+  .rail-plugin.bad .rail-plugin-mark {{ color: #dc2626; }}
+  .rail-plugin.skip .rail-plugin-mark {{ color: #94a3b8; }}
+  .rail-plugin-id {{
+    font-family: ui-monospace, ui-monospace, SFMono-Regular, Menlo, monospace;
+  }}
+  .rail-plugin-point {{ color: #94a3b8; }}
+  .rail-plugin-calls {{ color: #94a3b8; }}
+  .rail-plugin-err {{ color: #b91c1c; overflow-wrap: anywhere; }}
   .rail-op {{
     display: flex; align-items: baseline; gap: 6px;
     font-size: 11px; color: #475569; line-height: 1.5;
@@ -2844,6 +2896,40 @@ function renderRailColumn(data) {{
 //
 // **没有归属对象的盒子照实说没有**（小票捕获、档案同步这类盒子
 // 本来就不针对某个特定对象）——不拿别的数来凑。
+// 插件事实的一行：**执行过的** + **配了但没调用的**
+//
+// 两种放在一起，因为它们回答的是同一个问题：
+// 「这一跳上挂的闸，到底有几个真的跑了？」
+// 分开两处（一个在执行记录里、一个在声明里）的话，
+// 读者要自己对号——而「配了但没跑」正是最该被看见的那种。
+function renderRailPluginFacts(executed, notRun) {{
+  let html = '';
+  for (const f of executed) {{
+    const st = f.status || 'completed';
+    // **三态**：跑成了 / 闸说不行 / 闸崩了——分开看。
+    const mark = st === 'completed' ? '✓' : (st === 'rejected' ? '⊘' : '✕');
+    const cls = st === 'completed' ? 'ok' : (st === 'rejected' ? 'warn' : 'bad');
+    const times = f.calls > 1 ? (' ×' + f.calls) : '';
+    html += '<div class="rail-plugin ' + cls + '">'
+      + '<span class="rail-plugin-mark">' + mark + '</span>'
+      + '<span class="rail-plugin-id">' + esc(f.id) + '</span>'
+      + '<span class="rail-plugin-point">' + esc(f.extension_point) + '</span>'
+      + '<span class="rail-plugin-calls">' + esc(times) + '</span>'
+      + (f.error ? ('<span class="rail-plugin-err">' + esc(f.error) + '</span>') : '')
+      + '</div>';
+  }}
+  for (const d of notRun) {{
+    html += '<div class="rail-plugin skip">'
+      + '<span class="rail-plugin-mark">○</span>'
+      + '<span class="rail-plugin-id">' + esc(d.id) + '</span>'
+      + '<span class="rail-plugin-point">' + esc(d.extension_point) + '</span>'
+      + '<span class="rail-plugin-calls">未调用</span>'
+      + '</div>';
+  }}
+  return html;
+}}
+
+
 function renderRailRecords(data) {{
   const allTrails = data.op_trails || [];
   // **范围也过滤**（跟以前同一口径）：范围换了「看哪些盒子」，
@@ -2915,33 +3001,83 @@ function renderRailRecords(data) {{
       const ranOp = (id) => ran[id]
         || (LEGACY_OP_IDS[id] ? ran[LEGACY_OP_IDS[id]] : null);
       const missing = declared.filter(id => !ranOp(id));
+      // **组件清单**（声明面）：这一盒子应该跑哪几块、每块的接口契约、
+      // 每块**配了**哪些插件。旧记录没有它 → 退回到只有 op id。
+      const comps = {{}};
+      for (const c of (t.components || [])) comps[c.op_id] = c;
+      // **插件的执行事实**（这次真的跑了哪些、跑成没跑成）。
+      // `op_id` 为空的那些是**盒级**插件（不属于任何一跳）。
+      const execByOp = {{}};
+      const boxPlugins = [];
+      for (const f of (t.plugins || [])) {{
+        if (!f.op_id) {{ boxPlugins.push(f); continue; }}
+        (execByOp[f.op_id] = execByOp[f.op_id] || []).push(f);
+      }}
       html += '<div class="rail-ops">';
       for (const opId of declared) {{
         const op = ranOp(opId);
-        if (!op) {{
-          html += '<div class="rail-op skip">'
-            + '<span class="rail-op-status">○</span>'
-            + '<span class="rail-op-id">' + esc(opId) + '</span>'
-            + '<span class="rail-op-tag">未执行</span>'
-            + '</div>';
-          continue;
-        }}
-        const st = op.status || 'pending';
-        const cls = st === 'completed' ? 'ok' : (st === 'failed' ? 'bad' : 'wait');
-        const mark = st === 'completed' ? '✓' : (st === 'failed' ? '✕' : '·');
+        const comp = comps[opId];
+        const executed = execByOp[opId] || [];
+        const declaredPlugins = (comp && comp.plugins) || [];
+        // **配了但没调用的**：声明里有、这次没跑。
+        // 「闸没跑」是最危险的一种（链看起来是通的，
+        // 而守着它的那道闸一次都没跑过）——所以它得看得见。
+        const notRun = declaredPlugins.filter(d =>
+          !executed.some(e => e.id === d.id && e.extension_point === d.extension_point));
+        const pluginFacts = renderRailPluginFacts(executed, notRun);
+        const badge = (executed.length + notRun.length)
+          ? ('<span class="rail-op-plugins" title="这一块上挂了 '
+              + (executed.length + notRun.length) + ' 个插件（点开看）">⚙ '
+              + (executed.length + notRun.length) + '</span>')
+          : '';
+        const io = (comp && comp.input && comp.output)
+          ? ('<span class="rail-op-io">' + esc(comp.input) + ' → ' + esc(comp.output) + '</span>')
+          : '';
         // 认旧名跑的那一跳：正文用**当前**的 op 名，鼠标悬停能看到
         // 那次运行里记的旧名。名字换了，但那次运行的事实一个字没改。
-        const legacy = (op.op_id !== opId)
+        const legacy = (op && op.op_id !== opId)
           ? ` title="这次运行里记的旧 op id：${{esc(op.op_id)}}"` : '';
-        html += '<div class="rail-op ' + cls + '"' + legacy + '>'
-          + '<span class="rail-op-status">' + mark + '</span>'
+        const head = (op
+          ? ((op.status === 'completed')
+              ? '<span class="rail-op-status">✓</span>'
+              : ((op.status === 'failed')
+                  ? '<span class="rail-op-status">✕</span>'
+                  : '<span class="rail-op-status">·</span>'))
+          : '<span class="rail-op-status">○</span>');
+        const tag = (op ? '' : '<span class="rail-op-tag">未执行</span>');
+        const cls = (!op ? 'skip' : (op.status === 'completed' ? 'ok' : (op.status === 'failed' ? 'bad' : 'wait')));
+        const row = '<span class="rail-op ' + cls + '"' + legacy + '>'
+          + head
           + '<span class="rail-op-id">' + esc(opId) + '</span>'
-          + '</div>';
-        if (op.error) {{
+          + tag
+          + badge
+          + '</span>'
+          + io;
+        if (pluginFacts) {{
+          // **有插件才做成可展开的**：没有插件的行不该假装能展开。
+          html += '<details class="rail-comp"><summary>' + row + '</summary>'
+            + '<div class="rail-plugin-list">' + pluginFacts + '</div>'
+            + '</details>';
+        }} else {{
+          html += '<div class="rail-comp">' + row + '</div>';
+        }}
+        if (op && op.error) {{
           html += '<div class="rail-op-err">' + esc(op.error) + '</div>';
         }}
       }}
       html += '</div>';
+      // **盒级插件**（box.escalate / box.verify）：它不属于任何一跳，
+      // 所以挂在**盒子**这一层（跟宾语那一行同层）。
+      if (boxPlugins.length) {{
+        const boxFacts = renderRailPluginFacts(boxPlugins, []);
+        html += '<details class="rail-comp rail-comp-box"><summary>'
+          + '<span class="rail-op rail-op-box">'
+          + '<span class="rail-op-id">盒级插件</span>'
+          + '<span class="rail-op-plugins">⚙ ' + boxPlugins.length + '</span>'
+          + '</span></summary>'
+          + '<div class="rail-plugin-list">' + boxFacts + '</div>'
+          + '</details>';
+      }}
       if (missing.length) {{
         html += '<div class="rail-note">这次有 ' + missing.length + ' 跳未执行：'
           + esc(missing.join(' · ')) + '</div>';

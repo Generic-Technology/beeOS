@@ -38,6 +38,7 @@ from runtime.llm import LLMError, LLMParseError
 from core.plugins import PluginContext
 from runtime.models import OperationRecord, TaskRun, TaskRunStatus
 from runtime.plugins import (
+    record_plugin_execution,
     EXTENSION_OP_AFTER,
     EXTENSION_OP_AROUND,
     EXTENSION_OP_BEFORE,
@@ -412,16 +413,51 @@ class BeelineExecutor:
         bindings = [b for b in op.plugins if b.extension_point == point_id]
         if not bindings:
             return []
-        results = call_plugins(
-            self.plugin_context,
-            bindings,
-            extension_point=point_id,
-            source=view,
-        )
+        try:
+            results = call_plugins(
+                self.plugin_context,
+                bindings,
+                extension_point=point_id,
+                source=view,
+            )
+        except PluginFailure as failure:
+            # **插件自己坏了** → 留痕（reader 要能分开「闸说不行」与「闸崩了」）
+            for b in bindings:
+                record_plugin_execution(
+                    task_run,
+                    plugin_id=b.id,
+                    extension_point=point_id,
+                    granularity=point.granularity,
+                    status="failed",
+                    error=str(failure.cause),
+                    error_kind="plugin_error",
+                    op_id=op.op_id,
+                )
+            raise
         if point.return_contract == "verdict":
             problems = verdict_problems(results)
             if problems:
+                # **闸说不行**（不是闸崩了）→ 留痕，状态 rejected
+                for b in bindings:
+                    record_plugin_execution(
+                        task_run,
+                        plugin_id=b.id,
+                        extension_point=point_id,
+                        granularity=point.granularity,
+                        status="rejected",
+                        error="；".join(problems),
+                        op_id=op.op_id,
+                    )
                 raise PluginRejected("；".join(problems))
+        for b in bindings:
+            record_plugin_execution(
+                task_run,
+                plugin_id=b.id,
+                extension_point=point_id,
+                granularity=point.granularity,
+                status="completed",
+                op_id=op.op_id,
+            )
         return results
 
     def _run_around(
@@ -463,13 +499,55 @@ class BeelineExecutor:
                 detail=copy.deepcopy(dict(detail or {})),
             )
 
-        return call_around_plugins(
-            self.plugin_context,
-            bindings,
-            extension_point=EXTENSION_OP_AROUND,
-            source={**source, "op": _host_view(op), "observe": observe},
-            execute=execute,
-        )
+        point = self.plugin_context.extension_points.get(EXTENSION_OP_AROUND)
+        granularity = point.granularity if point else "per_call"
+        try:
+            result = call_around_plugins(
+                self.plugin_context,
+                bindings,
+                extension_point=EXTENSION_OP_AROUND,
+                source={**source, "op": _host_view(op), "observe": observe},
+                execute=execute,
+            )
+        except PluginFailure as failure:
+            # **包裹层坏了**（契约违反：改了产出 / 没调 call / 调了两次 / 把失败变成成功）
+            for b in bindings:
+                record_plugin_execution(
+                    task_run,
+                    plugin_id=b.id,
+                    extension_point=EXTENSION_OP_AROUND,
+                    granularity=granularity,
+                    status="failed",
+                    error=str(failure.cause),
+                    error_kind="plugin_error",
+                    op_id=op.op_id,
+                )
+            raise
+        except Exception as exc:
+            # **包裹层自己抛了异常** → 它在说「这一跳不行」，
+            # 那是对执行的**判断**，不是机制故障 → 状态 rejected
+            # （跟「准入拒绝」同一族：机制在正常工作）。
+            for b in bindings:
+                record_plugin_execution(
+                    task_run,
+                    plugin_id=b.id,
+                    extension_point=EXTENSION_OP_AROUND,
+                    granularity=granularity,
+                    status="rejected",
+                    error=str(exc),
+                    op_id=op.op_id,
+                )
+            raise
+        for b in bindings:
+            record_plugin_execution(
+                task_run,
+                plugin_id=b.id,
+                extension_point=EXTENSION_OP_AROUND,
+                granularity=granularity,
+                status="completed",
+                op_id=op.op_id,
+            )
+        return result
 
     def _apply_patches(
         self,

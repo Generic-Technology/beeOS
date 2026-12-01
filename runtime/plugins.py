@@ -40,7 +40,13 @@ from core.plugins import (
     PluginContext,
     register_extension_point,
 )
-from runtime.models import ALL_DECISIONS, ALLOWED_TRANSITIONS, TaskRun, TaskRunStatus
+from runtime.models import (
+    ALL_DECISIONS,
+    ALLOWED_TRANSITIONS,
+    PluginExecution,
+    TaskRun,
+    TaskRunStatus,
+)
 
 
 #: 升级决策钩子（盒级）
@@ -379,6 +385,74 @@ def check_return(point: ExtensionPoint, value: Any) -> Any:
             "（要连着 call() 的记账一起看），不走这里"
         )
     raise PluginContractError(f"扩展点 {point.id!r} 的返回契约 {point.return_contract!r} 不认识")
+
+
+#: `status` 的严重度序（取最坏的那次时用）。
+#:
+#: **为什么 rejected 比 failed「轻」**：rejected 是**机制在正常工作**
+#: （闸说不行），failed 是**机制坏了**。合并成一个状态的话，
+#: 读的人得靠猜「是它不让跑，还是它自己坏了」。
+_STATUS_SEVERITY = {"completed": 0, "rejected": 1, "failed": 2}
+
+
+def record_plugin_execution(
+    task_run: TaskRun,
+    *,
+    plugin_id: str,
+    extension_point: str,
+    granularity: str = "per_call",
+    status: str = "completed",
+    error: str = "",
+    error_kind: Optional[str] = None,
+    op_id: Optional[str] = None,
+) -> PluginExecution:
+    """把插件的**执行事实**记进 task run
+
+    **一跳一个插件一条**：同一个插件被调多次（`per_attempt` 的插件
+    每次尝试都调）时，`calls` 累加，`status` 取**最坏的那次**。
+
+    **为什么合并而不是逐次记**：逐次记的话，看板上会出现一串同名重复行；
+    而「跑了几次」「有没有失败」这两个问题，聚合就能答完。
+
+    **只记实际发生过的**：「配了但没跑」**不在这儿记**——
+    它是「声明减执行」对出来的（看板手里有声明面才有得减），
+    而且 runtime 直接记 skipped 会把一次正常调用算成两次
+    （跳级钩子有 per_call / per_attempt 两个调用点，
+    粒度不匹配的那个调用点会白记一笔）——
+    那样「skipped」按最坏取还会盖掉「completed」：**事实反过来盖事实**。
+    """
+    if status not in _STATUS_SEVERITY:
+        raise ValueError(
+            f"插件执行状态不认识：{status!r}"
+            f"（只能是 {sorted(_STATUS_SEVERITY)}）"
+        )
+    for fact in task_run.plugin_trace:
+        if (
+            fact.op_id == op_id
+            and fact.id == plugin_id
+            and fact.extension_point == extension_point
+        ):
+            fact.calls += 1
+            if _STATUS_SEVERITY[status] > _STATUS_SEVERITY[fact.status]:
+                fact.status = status  # type: ignore[assignment]
+                fact.error = error or fact.error
+                fact.error_kind = error_kind or fact.error_kind
+            elif error and not fact.error:
+                fact.error = error
+                fact.error_kind = error_kind or fact.error_kind
+            return fact
+    fact = PluginExecution(
+        id=plugin_id,
+        extension_point=extension_point,
+        granularity=granularity,
+        status=status,  # type: ignore[arg-type]
+        calls=1,
+        error=error or None,
+        error_kind=error_kind,
+        op_id=op_id,
+    )
+    task_run.plugin_trace.append(fact)
+    return fact
 
 
 def call_plugins(

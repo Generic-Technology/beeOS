@@ -150,6 +150,7 @@ from runtime.plugins import (
     PluginFailure,
     abort_on_plugin_failure,
     call_plugins,
+    record_plugin_execution,
 )
 from runtime.queen import default_escalation_decision
 from runtime.runner import HandlerRunner
@@ -356,15 +357,35 @@ def _decide_escalation_via_plugin(
                 f"但找不到它的插件上下文（装配快照）——规则没法求值"
             ),
         )
-    decisions = call_plugins(
-        context,
-        definition.plugins,
-        extension_point=EXTENSION_ESCALATE,
-        source={
-            "result": task_run.result or {},
-            "failed_rules": list(failed_rules),
-        },
-    )
+    try:
+        decisions = call_plugins(
+            context,
+            definition.plugins,
+            extension_point=EXTENSION_ESCALATE,
+            source={
+                "result": task_run.result or {},
+                "failed_rules": list(failed_rules),
+            },
+        )
+    except PluginFailure as failure:
+        # **插件自己坏了**（不是「它判了不用人看」）→ 留痕
+        for b in bindings:
+            record_plugin_execution(
+                task_run,
+                plugin_id=b.id,
+                extension_point=EXTENSION_ESCALATE,
+                status="failed",
+                error=str(failure.cause),
+                error_kind="plugin_error",
+            )
+        raise
+    for b in bindings:
+        record_plugin_execution(
+            task_run,
+            plugin_id=b.id,
+            extension_point=EXTENSION_ESCALATE,
+            status="completed",
+        )
     if not decisions:
         # **没挂升级决策插件** → 按「升级 = 交给人」处理
         # （runtime 不许自己决定不升级）。
@@ -416,6 +437,74 @@ def box_maturity(box_id: str) -> str:
     return entry[0]().result.maturity
 
 
+def _load_beeline(box_id: str, beeline_id: str | None):
+    """取这只盒子那次运行用的 beeline（取不到就 None）
+
+    `beeline_id` 是那一次运行用的 beeline——优先按它取，
+    因为一只盒子可能有多版 beeline，取错版本就说错了「应该跑哪几跳」。
+    """
+    entry = BOX_REGISTRY.get(box_id)
+    if entry is None:
+        return None
+    loaders: dict[str, Callable[[], Beeline]] = entry[1]
+    loader = None
+    if beeline_id and beeline_id in loaders:
+        loader = loaders[beeline_id]
+    elif len(loaders) == 1:
+        loader = next(iter(loaders.values()))
+    if loader is None:
+        return None
+    try:
+        return loader()
+    except Exception:
+        # 声明读不出来就返回空——看板照实说「读不到声明」，
+        # 不用别处的版本凑一条「看起来对」的链。
+        return None
+
+
+def declared_beeline_components(
+    box_id: str, beeline_id: str | None = None
+) -> list[dict[str, Any]]:
+    """这只盒子声明的**组件清单**（按 beeline 声明的顺序）
+
+    **来源是盒子自己的 beeline，不是看板的一张表**。
+    组件链是「这只盒子应该跑哪几块」的事实，住在盒子里；
+    看板读它，不拥有它——换掉看板这只盒子照样知道自己该跑哪几块。
+
+    为什么要单独给一份「声明」：落盘的 op_trace 是**实际跑过什么**，
+    失败时会比声明短一截（停在 dev_code，后面的两跳没跑到）。
+    只给轨迹，读者会把「少了两跳」误读成「这只盒子只有两跳」。
+
+    **每一项是什么**：
+
+    | 字段 | 答什么 | 为什么在这 |
+    | --- | --- | --- |
+    | `op_id` | 组件是哪一块 | 组件 = 一跳 → 组件 id 就是这一跳的 id |
+    | `input` / `output` | 这一块**吃什么、吐什么**（schema id） | 接口契约——组件这一层**唯一多出来的信息** |
+    | `leaves_artifact` | 这一块成功后会**留下东西**吗 | 声明事实（副作用落在哪一块，读者要看得见） |
+    | `plugins` | 这一块**配了**哪些插件 | **声明面**——跟落盘的 `plugin_trace`（执行面）是两件事 |
+
+    **声明面 ≠ 执行面**：这里说「配了」，`plugin_trace` 说「这次跑了」。
+    两份事实都在看板手里，才能对出「**配了但没跑**」。
+    """
+    beeline = _load_beeline(box_id, beeline_id)
+    if beeline is None:
+        return []
+    out: list[dict[str, Any]] = []
+    for op in beeline.operations:
+        out.append({
+            "op_id": op.op_id,
+            "input": op.input,
+            "output": op.output,
+            "leaves_artifact": bool(op.leaves_artifact),
+            "plugins": [
+                {"id": b.id, "extension_point": b.extension_point}
+                for b in op.plugins
+            ],
+        })
+    return out
+
+
 def declared_beeline_ops(box_id: str, beeline_id: str | None = None) -> list[str]:
     """这只盒子声明的 op 链（按 beeline 声明的顺序）
 
@@ -430,22 +519,8 @@ def declared_beeline_ops(box_id: str, beeline_id: str | None = None) -> list[str
     `beeline_id` 是那一次运行用的 beeline——优先按它取，
     因为一只盒子可能有多版 beeline，取错版本就说错了「应该跑几跳」。
     """
-    entry = BOX_REGISTRY.get(box_id)
-    if entry is None:
-        return []
-    loaders: dict[str, Callable[[], Beeline]] = entry[1]
-    loader = None
-    if beeline_id and beeline_id in loaders:
-        loader = loaders[beeline_id]
-    elif len(loaders) == 1:
-        loader = next(iter(loaders.values()))
-    if loader is None:
-        return []
-    try:
-        beeline = loader()
-    except Exception:
-        # 声明读不出来就返回空——看板照实说「读不到声明」，
-        # 不用别处的版本凑一条「看起来对」的链。
+    beeline = _load_beeline(box_id, beeline_id)
+    if beeline is None:
         return []
     return [op.op_id for op in beeline.operations]
 
