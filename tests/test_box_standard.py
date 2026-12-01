@@ -878,18 +878,27 @@ def _wiring(box_id: str) -> dict[str, list[str]]:
 # ============================================================
 
 
-def _assert_the_legend_sits_beside_the_map(html: str) -> None:
-    """图例必须在图的**边上**，不许横在图上面一整行
+def _assert_the_legend_sits_under_the_map(html: str) -> None:
+    """图例 = **图下沿的一行小字**，不横在图上面，也不挤在左边那条里
 
     **标题已经不画了**（「<范围> 协作范围的 BeeBox Map」+「环上 N 只…」那两行
     说的都是画面已经说清楚的事）——所以这里只查图例 ✓。
+
+    三条规矩：
+    ① 图例在**图的下面**（`.radial-main` 那一列里，挨着画布）；
+    ② 图例**不在左边那条**里——那条是筛选条（视图 / 范围）的位置，
+       两件不相干的事挤在一列里，读图入口就被图例占了；
+    ③ 画布跟左边那条**平级**（侧栏不该把图挤到下面去）。
     """
     parents = _ClassParents(html)
     p = parents.parent_of
 
-    assert "radial-side" in p.get("radial-legend", ()), (
-        "图例不在侧栏里（现在挂在 %r 底下）——图例横在图上面会吃掉竖向空间，"
-        "图就得缩一截才塞得下" % (p.get("radial-legend"),)
+    assert "radial-main" in p.get("radial-foot", ()), (
+        "图例不在图的下面（现在挂在 %r 底下）——图例该待在图的下沿"
+        "（像论文的图注），不跟读图入口抢位置" % (p.get("radial-foot"),)
+    )
+    assert "radial-side" not in p.get("radial-foot", ()), (
+        "图例又回到左边那条里了——那条是筛选条的位置"
     )
     assert "radial-side-title" not in p, (
         "标题那一块已经去掉了（说的是画面已经说清楚的事）"
@@ -897,9 +906,11 @@ def _assert_the_legend_sits_beside_the_map(html: str) -> None:
     assert "radial-stage" in p.get("radial-side", ()), (
         "侧栏不在舞台上（现在挂在 %r 底下）" % (p.get("radial-side"),)
     )
-    assert "radial-stage" in p.get("radial-host", ()), (
-        "画布跟侧栏不是平级（现在挂在 %r 底下）——侧栏会把它挤到下面去" % (
-            p.get("radial-host"),)
+    assert "radial-stage" in p.get("radial-main", ()), (
+        "图 + 图注那一列不在舞台上（现在挂在 %r 底下）" % (p.get("radial-main"),)
+    )
+    assert "radial-main" in p.get("radial-host", ()), (
+        "画布不在图 + 图注那一列里（现在挂在 %r 底下）" % (p.get("radial-host"),)
     )
     assert "radial-host" in p.get("radial-scale", ()), (
         "缩放层不在画布宿主里（现在挂在 %r 底下）" % (p.get("radial-scale"),)
@@ -1244,21 +1255,22 @@ class TestRadialLayoutIsDerived:
             "角标的目标盒名没单独一行"
         )
 
-    def test_the_legend_and_title_sit_beside_the_map(self):
-        """图例和标题必须在图的**边上**，不许横在图上面一整行
+    def test_the_legend_sits_under_the_map(self):
+        """图例 = **图下沿的一行小字**，不横在图上面
 
         为什么守这条：这张图的宽高接近 1，装它的容器却是宽扁的——
         **竖向才是瓶颈**。图例横在图上面 = 白吃掉一整行竖向空间，
         图就得缩一截才塞得下（缩小的图看不清接线）；
         而「看不完的图」比「小图」更容易让人以为「就这些了」。
 
-        挪到图左边是白拿的：地图居中，左右两边本来就空着一大片。
+        放在图的下沿（论文的图注位置）：不跟读图入口抢地方，
+        又紧挨着它解释的那张图。左边那条留给**筛选条**。
 
         判据跑的是**真代码**：把页面上的 renderRadial 原样抠出来在 node 里跑，
         看它吐出来的结构（谁挂在谁底下）。
         """
         html = _render_radial_html()
-        _assert_the_legend_sits_beside_the_map(html)
+        _assert_the_legend_sits_under_the_map(html)
         # 样式那边也得跟上：并排要按**容器宽度**判——
         # 按视口判会以为放得下，实际把图挤扁（三栏布局下中栏远窄于视口）。
         assert "@container (min-width:" in HTML_PAGE, (
@@ -1267,20 +1279,23 @@ class TestRadialLayoutIsDerived:
         )
 
     def test_the_layout_guard_is_not_empty(self):
-        """把图例挪回图上面，这一栏必须报红
+        """把图例挪回左边那条里，这一栏必须报红
 
         守卫自己也会退化：判据写松了，就成了一条永远绿着的假把式。
-        所以这里**故意喂一份坏结构**（图例回到舞台里、不在侧栏），
+        所以这里**故意喂一份坏结构**（图例回到左边那条里），
         它必须拒。
         """
         broken = (
             '<div class="radial-wrap"><div class="radial-stage">'
-            '<div class="radial-legend"><span>交接</span></div>'
-            '<div class="radial-host"><div class="radial-scale"></div></div>'
+            '<div class="radial-side side-strip">'
+            '<div class="radial-foot"><span>交接</span></div>'
+            '</div>'
+            '<div class="radial-main"><div class="radial-host">'
+            '<div class="radial-scale"></div></div></div>'
             '</div></div>'
         )
         with pytest.raises(AssertionError):
-            _assert_the_legend_sits_beside_the_map(broken)
+            _assert_the_legend_sits_under_the_map(broken)
 
     def test_the_main_chain_is_never_cyclic(self):
         """协作边界声明的交接边组成的**主干必须无环**——有环就是有人把闭环声明错了

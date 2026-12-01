@@ -800,6 +800,11 @@ HTML_PAGE = f"""<!DOCTYPE html>
      拓扑画布的宽度是算出来的（固定 px），容器一变窄它不会自己缩——
      缩放交给 fitRadial（见 JS），这里只负责兜住「缩到下限还塞不下」的情况。
      它是舞台里的弹性列：宽度由**旁边那栏**（标题 + 图例）让出来。 */
+  /* 图 + 图注那一列（竖着）：图在上，图注（小字）在下沿 */
+  .radial-main {{
+    flex: 1 1 auto; min-width: 0;
+    display: flex; flex-direction: column; gap: 4px;
+  }}
   .radial-host {{ flex: 1 1 auto; min-width: 0; overflow-x: auto; overflow-y: hidden; }}
   /* 缩放层：**布局盒跟视觉尺寸一致**。
      只写 transform: scale() 的话，视觉缩了但布局盒没缩——
@@ -855,13 +860,16 @@ HTML_PAGE = f"""<!DOCTYPE html>
     display: table;
   }}
   .radial .radial-center .cube-caption {{ margin-top: 2px; }}
-  .radial-legend {{
+  /* 图例 = **图下沿的一行小字**（像论文的图注）。
+     它不跟读图入口（筛选条）抢位置，也不横在图上面占竖向空间。 */
+  .radial-foot {{
     display: flex; flex-direction: row; flex-wrap: wrap;
-    gap: 6px 14px; align-items: center;
-    font-size: 11px; color: #475569;
+    gap: 2px 16px; align-items: center;
+    padding: 0 2px;
+    font-size: 11px; line-height: 1.5; color: #64748b;
   }}
-  .radial-legend span {{ display: inline-flex; align-items: center; gap: 6px; }}
-  .radial-legend .muted {{ color: #94a3b8; }}
+  .radial-foot span {{ display: inline-flex; align-items: center; gap: 6px; }}
+  .radial-foot .muted {{ color: #94a3b8; }}
   /* ===== 拓扑图的「边上」那一栏 =====
      标题 + 图例原来横在图**上面**一整行。那一行占的是**竖向**空间，
      而竖向才是这张图的瓶颈（图的宽高接近 1，装它的容器却是宽扁的）：
@@ -897,7 +905,6 @@ HTML_PAGE = f"""<!DOCTYPE html>
     /* 左边那一条的宽度：两个视图一样（筛选条在同一个位置，
        读者不用记「网格视图的筛选条在哪」）。 */
     .side-strip {{ flex: 0 0 210px; width: 210px; }}
-    .radial-legend {{ flex-direction: column; align-items: flex-start; gap: 8px; }}
     /* 图**贴着侧栏**（不居中）：图例是读这张图的钥匙，
        钥匙和图之间空一大段，读的人就得来回找。
        空出来的地方全堆到图的右边——那是这一栏的边角，不碍事。 */
@@ -935,7 +942,7 @@ HTML_PAGE = f"""<!DOCTYPE html>
     stroke: #b45309; stroke-width: 2; stroke-dasharray: 2 5;
     stroke-linecap: round; fill: none;
   }}
-  .radial-legend .edge {{ stroke-width: 2; }}
+  .radial-foot .edge {{ stroke-width: 2; }}
   /* ===== BeeBox Map 的边界 =====
      虚线框 = 这个协作边界的 Map 的边界：里面是这个协作边界的全部盒子和接线。
      画得比连线更淡——它是**范围**，连线才是**内容**，
@@ -3110,6 +3117,16 @@ function fitRadial() {{
     const cs = getComputedStyle(scaler);
     availH -= (parseFloat(cs.marginTop) || 0) + (parseFloat(cs.marginBottom) || 0);
   }}
+  // **图下沿那行图注也占高度**（小字，但它在流里）。
+  // 不扣掉它，图就会比可视区高出那一截 → 读者得再滚一下才看得全整个环。
+  // 扣掉之后：图 + 图注 = 正好一屏。
+  const foot = radial.closest('.radial-main')
+    ? radial.closest('.radial-main').querySelector('.radial-foot')
+    : null;
+  if (foot && availH > 0) {{
+    const gap = parseFloat(getComputedStyle(radial.closest('.radial-main')).rowGap) || 0;
+    availH -= foot.offsetHeight + gap;
+  }}
   let k = Math.max(0.6, Math.min(1, avail / W));
   // 高度那条的下限 0.45：**再小就读不清了**。
   // 低于这个比例时，宁可让读者滚一下（图的上面那段还在画面里），
@@ -4032,29 +4049,38 @@ function renderRadial(layout, stats, sideExtra) {{
 
   // 图例按**形状**给：放射形状里没有交接边，
   // 还挂着「交接」和「反馈」两行，只会让读者去找不存在的线。
+  // **图例住在图下方的一行小字**（.radial-foot）。
+  //
+  // 为什么在下面而不是左边那条：左边那条是**筛选条**的位置（视图 / 范围），
+  // 把图例塞进去，两件不相干的事挤在一列里；而且图例是**注释**，
+  // 注释该待在图的下沿（像论文的图注），不该抢读图入口的位置。
+  //
+  // 只留**三种线型**（交接 / 累积 / 反馈）——读者读图只需要知道线是什么。
+  // 「环序 = 生命周期顺序」「跨位的交接写在盒子上」这两行删了：
+  // 前者是**画面已经说清楚的事**（环就是环序），后者是**画法的说明**
+  // （那张图上写着「也交给 …」的角标，看得见）。
   const legend = isStar
-    ? `<div class="radial-legend">
+    ? `<div class="radial-foot">
       <span><svg width="26" height="10"><line x1="1" y1="5" x2="25" y2="5" class="edge edge-feed"/></svg>累积：产出直投汇点</span>
       <span class="muted">放射：这些盒子之间没有交接，各自直投汇点</span>
     </div>`
-    : `<div class="radial-legend">
+    : `<div class="radial-foot">
       <span><svg width="26" height="10"><line x1="1" y1="5" x2="25" y2="5" class="edge edge-handoff"/></svg>交接：交出去让下一只验</span>
       <span><svg width="26" height="10"><line x1="1" y1="5" x2="25" y2="5" class="edge edge-feed"/></svg>累积：产出并进系统档案</span>
       <span><svg width="26" height="10"><line x1="1" y1="5" x2="25" y2="5" class="edge edge-feedback"/></svg>反馈：上一轮结论变成新一轮输入</span>
-      <span class="muted">环序 = 生命周期顺序</span>
-      <span class="muted">跨位的交接写在盒子上</span>
     </div>`;
 
-  // 标题 + 图例 = **左边那一栏**。
+  // 左边那条 = **筛选条**（视图 / 范围）；图例在**图的下沿**一行小字。
   //
-  // 为什么在边上而不是图上面：图上面那一行占的是竖向空间，
+  // 为什么图例不横在图上面：图上面那一行占的是竖向空间，
   // 而竖向才是这张图的瓶颈（图的宽高接近 1，容器是宽扁的）。
-  // 图左、右两边本来就空着一大片（地图居中），左栏是白拿的。
+  // 放在图的下沿 = 论文的图注位置：不跟读图入口抢地方，
+  // 又紧挨着它解释的那张图。
   return `<div class="radial-wrap"><div class="radial-stage">
     <div class="radial-side side-strip">
       ${{sideExtra || ''}}
-      ${{legend}}
     </div>
+    <div class="radial-main">
     <div class="radial-host">
       <div class="radial-scale">
       <div class="radial" style="width:${{W}}px;height:${{H}}px">
@@ -4078,6 +4104,8 @@ function renderRadial(layout, stats, sideExtra) {{
       ${{cards}}
       </div>
       </div>
+    </div>
+    ${{legend}}
     </div>
   </div></div>`;
 }}
