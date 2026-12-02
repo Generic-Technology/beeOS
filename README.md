@@ -171,6 +171,7 @@ python -m kanban.web
 | 作业路线与执行 | [beeline](docs/beeline.md)、[运行时说明](runtime/README.md) |
 | 盒子装配与协作边界 | [脚手架协议](docs/architecture-upgrade.md)、[协作边界声明](docs/fulfillment-scope.md) |
 | 观察任务与检查声明 | [Kanban](kanban/README.md)、[Workshop](workshop/README.md) |
+| 任务与履约的数据形状 | [持久化模型](docs/persistence-model.md) |
 | 外部 agent 怎么接进来 | [对外接入面设计](docs/agent-integration.md) |
 | WMS 链路的验证依据 | [闭环计划与实测记录](docs/wms-closure-plan.md) |
 | 产品与商业方向 | [GTM 草稿](docs/beeos-gtm.md) |
@@ -215,6 +216,7 @@ python scripts/new_box.py --help
   - `fulfillment-scope.md` — **协作边界声明**设计与实现边界：盒子之间关系的唯一事实源
   - `stability-plan.md` — 按 SOLID 分批加固组件的顺序与验收标准
   - `agent-integration.md` — **对外接入面**的设计稿：链路分层、对外契约、身份 / 幂等 / 链级编排与分期
+  - `persistence-model.md` — **持久化模型**：任务与履约分两块、五张表的关系型形状、幂等台账与读回接口的地基
   - `beebox-design.md` — 主设计稿（架构宣言 / 核心契约 / 执行语义 / 实现设计）
   - `beebox-definition-schema.md` — beeBox Definition 数据形状
   - `beebox-beeline-schema.md` — beeline / Operation 数据形状
