@@ -63,6 +63,30 @@
    履约的事实不能由任务推导 ✓
 5. **旧记录读得动** —— 加字段不许把历史记录读坏 ✓
 
+### 2.1 谁做持久化：**runtime**
+
+分层不变（跟今天一样 ✓）：
+
+| 层 | 拥有什么 | 本稿新增的 |
+| --- | --- | --- |
+| **core** | 盒子**声明**的形状（Definition / Beeline / Operation / PluginBinding …） | **一概不碰持久化** ✓ —— core 不做 I/O ✓ |
+| **runtime** | **运行事实**与它的持久化（TaskRun / OperationRecord / EventLog / TaskRunStore） | 表模型（`PersistedTaskRun` 等 ✓）+ 存储实现（今天 JSONL ✓ 将来 MySQL ✓） |
+| **kanban/trigger**（编排层） | 选盒 → 执行 → 落盘 | 不变 ✓ |
+| **kanban/web**（看板层） | 读记录 + **看板自己的聚合** | 不变 ✓ —— 任务列表是**读模型** ✓，不进 runtime ✓ |
+
+**为什么读模型不进 runtime**：`count_by_status` / `aggregate_metrics` /
+任务列表是「**看板要什么**」，不是「存储怎么存」✓ ——
+放进 runtime 等于 runtime 开始知道看板要什么 ✗
+
+**一条要守的纪律**：runtime **不许持有业务知识**
+（`tests/test_layering.py` 守的就是这条 ✓：不许 import 盒子 ✓、
+不许出现盒子的 op 名或业务词 ✓）。
+所以持久化模型的列名只能是**通用词**
+（`task_id` / `order_id` / `status` / `subject_ref` ✓）——
+**不许出现**「小票」「需求集」「WMS」这类词 ✓（要配一条守卫 ✓）。
+
+**迁移脚本放 `scripts/`** ✓（跟 `_merge_run_history.py` 同类 ✓）。
+
 ---
 
 ## 3. 表设计
@@ -281,6 +305,8 @@ Agent（dsh）──→ Harness（BeeOS / BeeBox）──→ Assets
 4. **只插不改** —— 状态变了是**追加一条**，不是 UPDATE ✓
 5. **task 的身份规则** —— 三条各有守卫 ✓（链优先 ✓ / 业务对象 ✓ / 无身份 ✓）
 6. **标签不猜** —— 看板读的是**声明位**，不是产出形状 ✓
+7. **runtime 不带业务知识** —— 持久化模型的列名里不许出现
+   盒子名 / op 名 / 业务词 ✓（跟 `tests/test_layering.py` 同一族纪律 ✓）
 
 ---
 
