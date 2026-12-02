@@ -71,8 +71,8 @@
 | --- | --- | --- |
 | **core** | 盒子**声明**的形状（Definition / Beeline / Operation / PluginBinding …） | **一概不碰持久化** ✓ —— core 不做 I/O ✓ |
 | **runtime** | **运行事实**与它的持久化（TaskRun / OperationRecord / EventLog / TaskRunStore） | 表模型（`PersistedTaskRun` 等 ✓）+ 存储实现（今天 JSONL ✓ 将来 MySQL ✓） |
-| **kanban/trigger**（编排层） | 选盒 → 执行 → 落盘 | 不变 ✓ |
-| **kanban/web**（看板层） | 读记录 + **看板自己的聚合** | 不变 ✓ —— 任务列表是**读模型** ✓，不进 runtime ✓ |
+| **kanban/trigger.py**（编排层） | 选盒 → 执行 → 落盘 | 不变 ✓ |
+| **kanban/web.py**（看板层） | 读记录 + **看板自己的聚合** | 不变 ✓ —— 任务列表是**读模型** ✓，不进 runtime ✓ |
 
 **为什么读模型不进 runtime**：`count_by_status` / `aggregate_metrics` /
 任务列表是「**看板要什么**」，不是「存储怎么存」✓ ——
