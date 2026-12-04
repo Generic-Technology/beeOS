@@ -2149,7 +2149,7 @@ class TestHomepageIsQuieterAndTheViewIsATabBar:
             )
 
     def test_the_right_edge_has_an_object_layer(self):
-        """中栏**右边缘**有一条跟左边对称的浮层：操作目标对象
+        """中栏**右边缘**有一条跟左边对称的浮层：资产
 
         左边那条答「我现在看的是哪一批盒子」（视图 · 范围），
         右边这条答「**这些盒子动的是哪些业务对象**」——
@@ -2167,7 +2167,7 @@ class TestHomepageIsQuieterAndTheViewIsATabBar:
         assert ".obj-drawer.is-open" in code, "抽屉要有开合态"
 
     def test_the_object_layer_lists_each_box_and_its_target(self):
-        """抽屉里是**每只盒子 → 它的操作目标对象**（类别 + 标识）
+        """抽屉里是**每只盒子 → 它的资产**（类别 + 标识）
 
         数据来自**同一份事实**：落盘记录里的 subject_ref / subject_kind
         （盒子自己声明的，归档和左栏的任务列表用的也是它 ✓）。

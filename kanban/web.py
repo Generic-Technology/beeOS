@@ -1266,7 +1266,7 @@ HTML_PAGE = f"""<!DOCTYPE html>
   .filter-drawer .seg {{ flex-wrap: wrap; }}
   .filter-drawer .seg-item {{ padding: 5px 10px; font-size: 12px; }}
   .filter-drawer .filter-toggle {{ width: 100%; justify-content: center; }}
-  /* ===== 中栏右边缘：操作目标对象（与左边那条对称）=====
+  /* ===== 中栏右边缘：资产（与左边那条对称）=====
      左边那条答「我现在看的是哪一批盒子」（视图 · 范围），
      右边这条答「**这些盒子动的是哪些业务对象**」——
      看图的时候这两个都在眼前，不必跑到右栏去找。
@@ -2371,7 +2371,7 @@ function initFilterToggle() {{
   }});
 }}
 
-// 右边那条（操作目标对象）的开关——跟左边同一套行为：
+// 右边那条（资产）的开关——跟左边同一套行为：
 // 委托在 document 上、点别处收起、Esc 收起。
 function initObjectToggle() {{
   document.addEventListener('click', (ev) => {{
@@ -2393,7 +2393,7 @@ function initObjectToggle() {{
   }});
 }}
 
-// 右边那条（操作目标对象）的开合状态。
+// 右边那条（资产）的开合状态。
 //
 // 左边答「我现在看的是哪一批盒子」，右边答「这些盒子动的是哪些业务对象」——
 // 看图的时候这两个都在眼前，不必跑到右栏去找。
@@ -2483,7 +2483,7 @@ function renderFilterLayer(data) {{
   drawer.classList.toggle('is-open', _filtersOpen);
 }}
 
-// ===== 中栏右边缘：操作目标对象 =====
+// ===== 中栏右边缘：资产 =====
 //
 // **每只盒子这次动的是哪个业务对象**（类别 + 标识）。
 //
@@ -2505,7 +2505,7 @@ function objectLayerHtml(trails) {{
   // 抽屉里的内容（**纯函数**：不碰 DOM，好测）
   if (!trails.length) {{
     return '<div class="rail-empty">这个范围里还没有运行记录，'
-      + '所以也还没有操作目标对象。</div>';
+      + '所以也还没有资产。</div>';
   }}
   let html = '<div class="obj-list">';
   for (const t of trails) {{
@@ -2539,7 +2539,7 @@ function renderObjectLayer(data) {{
   // 「这几只盒子一共在处理几个对象」才是这条边要答的问题。
   const objCount = new Set(
     trails.map(t => t.subject_ref).filter(Boolean)).size;
-  const tabHtml = '<span class="obj-tab-text">操作目标对象</span>'
+  const tabHtml = '<span class="obj-tab-text">资产</span>'
     + '<span class="obj-tab-caret">' + (_objectsOpen ? '›' : '‹') + '</span>';
   if (tab.dataset.sig !== tabHtml) {{
     tab.innerHTML = tabHtml;
@@ -2547,7 +2547,7 @@ function renderObjectLayer(data) {{
   }}
   tab.setAttribute('aria-expanded', _objectsOpen ? 'true' : 'false');
   tab.setAttribute('title', '这个范围里 ' + trails.length + ' 只盒子、'
-    + objCount + ' 个业务对象（点击展开）');
+    + objCount + ' 个资产（点击展开）');
   const html = objectLayerHtml(trails);
   // 内容没变就不重建（重建会闪一下）
   if (drawer.dataset.sig !== html) {{
@@ -3381,7 +3381,7 @@ function ensureContentShell() {{
       + '          data-filter-toggle aria-expanded="false"></button>'
       + '  <div class="filter-drawer" id="filter-drawer"></div>'
       + '</div>'
-      // 右边缘那层：操作目标对象（与左边对称）
+      // 右边缘那层：资产（与左边对称）
       + '<div class="object-layer">'
       + '  <button type="button" class="obj-tab" id="obj-tab"'
       + '          data-object-toggle aria-expanded="false"></button>'
