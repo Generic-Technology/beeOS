@@ -1938,23 +1938,39 @@ class TestHomepageIsQuieterAndTheViewIsATabBar:
         筛选条原来横在画面**上面**一整行（97px），固定头因此一直占着高度。
         挪进浮层抽屉、默认收起后，固定头空出来 → 图大 21%。
 
-        收起态仍然要**一眼看得出当前选择**（视图 · 范围）——
-        范围名只在筛选条和地址栏里出现过，图上只有一只只盒子，
-        藏起来读者就不知道自己看的是哪个范围了。
+        把手上的字是**固定的 `beebox`**——它答的是「这一层是什么」
+        （跟右边那条「资产」对称），不再写当前选择。
+        「视图 · 范围」那串字原来是为了「收起时也看得见当前范围」，
+        现在它搬进了**悬停提示**（renderFilterLayer 写的 title）和地址栏，
+        展开态的芯片照样写着当前选择——所以把手上那一串不许再回来。
         """
         collapsed = _run_filters(
             SCOPE_LAYOUTS, "topology", "WMS", opts={"collapsed": True}
         )
         assert 'class="filter-tab-text"' in collapsed, (
-            "收起态是一条写着当前选择的窄标签"
+            "收起态是一条窄标签"
         )
-        # 当前选择仍然一眼可见
-        assert "拓扑" in collapsed and "WMS" in collapsed, (
-            f"收起态也要写清当前选择（{collapsed!r}）"
+        text = re.search(r'<span class="filter-tab-text">(.*?)</span>', collapsed)
+        assert text and text.group(1) == "beebox", (
+            f"把手上的字应当是 beebox（{collapsed!r}）"
+        )
+        # 当前选择不再写在把手上（它搬进了悬停提示 / 地址栏 / 展开态芯片）
+        assert "拓扑" not in collapsed and "WMS" not in collapsed, (
+            f"把手不该再写当前选择（{collapsed!r}）"
+        )
+        # 还能点开：收起态留着那个小箭头
+        assert 'class="filter-tab-caret"' in collapsed, (
+            f"把手要留着展开的箭头（{collapsed!r}）"
         )
         # 芯片收起来了（不然折叠了个什么）
         assert "seg-item" not in collapsed, (
             "收起态不该还带着芯片——那就不是收起"
+        )
+        # 当前选择搬到了悬停提示里：title 得还写着视图 / 范围，
+        # 否则收起时读者就完全看不出自己看的是哪个范围了。
+        layer = _extract_js_function("renderFilterLayer")
+        assert "视图：" in layer and "范围：" in layer, (
+            "收起态把当前选择搬进了悬停提示——title 里得还写着视图 / 范围"
         )
 
     def test_the_expanded_filters_still_carry_every_chip_and_a_collapse_switch(self):

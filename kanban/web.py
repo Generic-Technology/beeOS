@@ -1214,7 +1214,7 @@ HTML_PAGE = f"""<!DOCTYPE html>
   .filter-toggle:focus-visible {{ outline: 2px solid #0f766e; outline-offset: 1px; }}
   .filter-caret {{ color: #94a3b8; font-size: 10px; }}
   /* ===== 筛选条 = 左边缘的抽屉（默认收起）=====
-     它是**浮层**：中栏左边缘一条窄标签（竖着写当前「视图 · 范围」），
+     它是**浮层**：中栏左边缘一条窄标签（竖着写 `beebox`），
      点开才滑出一整块芯片面板。面板浮在画面**上面**，不推挤画面——
      推挤 = 读者正看图的时候，图被挤走一截。
      为什么不做成常驻的一列：那一列会一直占着中栏的宽度，
@@ -1267,7 +1267,7 @@ HTML_PAGE = f"""<!DOCTYPE html>
   .filter-drawer .seg-item {{ padding: 5px 10px; font-size: 12px; }}
   .filter-drawer .filter-toggle {{ width: 100%; justify-content: center; }}
   /* ===== 中栏右边缘：资产（与左边那条对称）=====
-     左边那条答「我现在看的是哪一批盒子」（视图 · 范围），
+     左边那条是这一层的名字（`beebox`），当前「视图 · 范围」在它的悬停提示里，
      右边这条答「**这些盒子动的是哪些业务对象**」——
      看图的时候这两个都在眼前，不必跑到右栏去找。
      同样默认收起、同样是浮层（浮在画面上面，不推挤画面）。 */
@@ -2448,13 +2448,13 @@ function toggleFilters() {{
 
 // ===== 筛选条：左边缘的抽屉（默认收起）=====
 //
-// 中栏左边缘一条窄标签（竖着写当前「视图 · 范围」），
+// 中栏左边缘一条窄标签（竖着写 `beebox`——这一层是什么），
 // 点开才滑出一整块芯片面板。面板**浮在画面上面**，不推挤画面。
 //
 // **默认收起**：一眼要看的是图，不是筛选器。
-// 但**当前选择必须看得见**——否则读者不知道自己看的是哪个范围
-// （范围名只在筛选条和地址栏里出现过，图上只有一只只盒子）。
-// 所以收起态不是「什么都没有」，而是那条写着当前选择的窄标签。
+// 当前选择（视图 · 范围）**不写在把手上**，但在**悬停提示**里写着
+// （范围名只在筛选条和地址栏里出现过，图上只有一只只盒子）——
+// 收起态也不是「什么都没有」，把手上写着这一层是什么。
 //
 // 两个视图**共用这一层**（它在 #content 里，不在某个视图的 HTML 里）——
 // 「筛选条在哪儿」只有一个答案。
@@ -2464,8 +2464,9 @@ function renderFilterLayer(data) {{
   if (!tab || !drawer) return;
   const scopeName = _scopeFilter === ALL_SCOPES ? '全部范围' : scopeLabel(_scopeFilter);
   const viewLabel = (FILTER_VIEWS.find(v => v[0] === _view) || [null, _view])[1];
-  // 把手：当前选择（视图 · 范围），竖着写在这条窄标签上
+  // 把手：固定的 `beebox`，竖着写在这条窄标签上
   // （文字跟展开态用的是**同一份真源**：renderFilters 的折叠态）。
+  // 当前选择写在下面的 title 里（悬停就看得见）。
   const tabHtml = renderFilters(data, {{ collapsed: true, open: _filtersOpen }});
   if (tab.dataset.sig !== tabHtml) {{
     tab.innerHTML = tabHtml;
@@ -2638,19 +2639,19 @@ function renderFilters(data, opts) {{
   const {{ lay, canRadial }} = currentScopeLayout(data.scope_layouts);
   const scopeMembers = data.fulfillment_scopes || {{}};
   const o = opts || {{}};
-  const scopeName = _scopeFilter === ALL_SCOPES ? '全部范围' : scopeLabel(_scopeFilter);
-  const viewLabel = (FILTER_VIEWS.find(v => v[0] === _view) || [null, _view])[1];
 
   // **折叠态**：中栏左边缘那条窄标签上的内容（竖着写）。
   //
   // 为什么要有这个形态：筛选条原来横在画面**上面**一整行（97px），
   // 而图是按可视高度卡满的（k = 可视高度 / 画布高度）——
-  // 这 97px 拿掉，图就大 21%。而且**当前选择必须看得见**
-  // （范围名只在筛选条和地址栏里出现过，图上只有一只只盒子）——
-  // 所以收起态不是「什么都没有」，而是一条写着当前「视图 · 范围」的窄标签。
+  // 这 97px 拿掉，图就大 21%。
+  //
+  // 把手上的字是**固定的 `beebox`**：它答的是「这一层是什么」
+  // （跟右边那条「资产」对称），不随当前选择变。
+  // 当前选择（视图 · 范围）**不写在这儿**——它在悬停提示
+  // （renderFilterLayer 写的 title）、地址栏和展开态的芯片里。
   if (o.collapsed) {{
-    return '<span class="filter-tab-text">'
-      + esc(viewLabel) + ' · ' + esc(scopeName) + '</span>'
+    return '<span class="filter-tab-text">beebox</span>'
       + '<span class="filter-tab-caret">' + (o.open ? '‹' : '›') + '</span>';
   }}
 
