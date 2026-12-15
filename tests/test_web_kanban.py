@@ -134,8 +134,10 @@ def _find_free_port() -> int:
 
 
 @pytest.fixture
-def server_url(tmp_path: Path):
+def server_url(tmp_path: Path, monkeypatch):
     """启动一个临时 Kanban server，返回 base url"""
+    # Each server starts without a Vite build, independent of the developer's checkout.
+    monkeypatch.setattr("kanban.web.CONSOLE_DIR", tmp_path / "dist")
     store = TaskRunStore(path=tmp_path / "task_runs.jsonl")
 
     # 灌入测试数据
@@ -380,6 +382,35 @@ class TestKanbanServer:
         # 静态化后仍要保住 #task-type 的取值路径：隐藏 input，
         # 三处调用方都写 getElementById('task-type').value
         assert '<input type="hidden" id="task-type"' in html
+
+    def test_serves_built_console_and_assets(self, server_url, tmp_path):
+        url, _ = server_url
+        dist = tmp_path / "dist"
+        assets = dist / "console-assets"
+        assets.mkdir(parents=True)
+        index = '<script type="module" src="/console-assets/app.js"></script>'
+        (dist / "index.html").write_text(index, encoding="utf-8")
+        (assets / "app.js").write_text("export {}", encoding="utf-8")
+        (assets / "app.css").write_text("body {}", encoding="utf-8")
+        (dist / "outside.js").write_text("private", encoding="utf-8")
+        for path, mime, expected in [
+            ("/", "text/html", index),
+            ("/index.html", "text/html", index),
+            ("/console-assets/app.js", "text/javascript", "export {}"),
+            ("/console-assets/app.css", "text/css", "body {}"),
+        ]:
+            conn = HTTPConnection(url.removeprefix("http://"))
+            conn.request("GET", path)
+            resp = conn.getresponse()
+            assert resp.status == 200
+            assert resp.headers.get_content_type() == mime
+            assert resp.read().decode() == expected
+            conn.close()
+        for path in ("/console-assets/../outside.js", "/console-assets/missing.js"):
+            conn = HTTPConnection(url.removeprefix("http://"))
+            conn.request("GET", path)
+            assert conn.getresponse().status == 404
+            conn.close()
 
     def test_html_endpoint(self, server_url: tuple[str, TaskRunStore]):
         url, _ = server_url

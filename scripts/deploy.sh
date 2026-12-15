@@ -6,6 +6,7 @@
 #   scripts/deploy.sh                      # 默认 root@101.37.146.194
 #   scripts/deploy.sh user@host            # 换目标
 #   scripts/deploy.sh user@host /some/dir  # 连部署目录一起换
+#   BEEOS_SKIP_HISTORY_MERGE=1 scripts/deploy.sh  # 仅发布，不合并运行记录
 #
 # ## 为什么不是 `git archive | ssh host 'tar xzf -'`
 #
@@ -43,9 +44,17 @@ fi
 COMMIT="$(git rev-parse --short HEAD)"
 echo "→ 部署 $COMMIT 到 $HOST:$REMOTE_DIR"
 
-TARBALL="$(mktemp -t beeos-deploy-XXXXXX.tar.gz)"
-trap 'rm -f "$TARBALL"' EXIT
-git archive --format=tar.gz HEAD > "$TARBALL"
+# 在提交快照中构建，避免发布工作区的未提交改动或上次构建的旧资源。
+BUILD_DIR="$(mktemp -d)"
+trap 'rm -rf "$BUILD_DIR"' EXIT
+TARBALL="$BUILD_DIR/release.tar.gz"
+git archive --format=tar --output="$BUILD_DIR/release.tar" "$COMMIT"
+tar -xf "$BUILD_DIR/release.tar" -C "$BUILD_DIR" frontend
+npm --prefix "$BUILD_DIR/frontend" ci --include=dev --prefer-offline --no-audit --no-fund
+npm --prefix "$BUILD_DIR/frontend" run build
+test -s "$BUILD_DIR/kanban/dist/index.html"
+COPYFILE_DISABLE=1 tar -rf "$BUILD_DIR/release.tar" -C "$BUILD_DIR" kanban/dist
+gzip "$BUILD_DIR/release.tar"
 
 echo "→ 传输 $(du -h "$TARBALL" | cut -f1)"
 scp -q -o BatchMode=yes "$TARBALL" "$HOST:/tmp/beeos-release.tar.gz"
@@ -96,17 +105,21 @@ REMOTE_SCRIPT
 #
 # 不同步的代价：**看板照常渲染，只是那几只盒子显示「RUNS 0」**——
 # 读者会以为「这些盒子从没跑过」，而它们真的跑过。
-echo "→ 合并履约历史"
-REMOTE_RUNS="/tmp/beeos-remote-runs.jsonl"
-scp -q -o BatchMode=yes "$HOST:$REMOTE_DIR/logs/task_runs.jsonl" "$REMOTE_RUNS"
-python3 scripts/_merge_run_history.py \
-  --local logs/task_runs.jsonl --remote "$REMOTE_RUNS" --out /tmp/beeos-merged-runs.jsonl
-scp -q -o BatchMode=yes /tmp/beeos-merged-runs.jsonl "$HOST:/tmp/beeos-merged-runs.jsonl"
-ssh -o BatchMode=yes "$HOST" "set -e; \
-  cp $REMOTE_DIR/logs/task_runs.jsonl /tmp/beeos-runs-before-merge.jsonl; \
-  cp /tmp/beeos-merged-runs.jsonl $REMOTE_DIR/logs/task_runs.jsonl; \
-  chown deploy:deploy $REMOTE_DIR/logs/task_runs.jsonl; \
-  systemctl restart $SERVICE"
+if [ "${BEEOS_SKIP_HISTORY_MERGE:-0}" = 1 ]; then
+  echo "→ 仅发布，保留线上履约历史"
+else
+  echo "→ 合并履约历史"
+  REMOTE_RUNS="/tmp/beeos-remote-runs.jsonl"
+  scp -q -o BatchMode=yes "$HOST:$REMOTE_DIR/logs/task_runs.jsonl" "$REMOTE_RUNS"
+  python3 scripts/_merge_run_history.py \
+    --local logs/task_runs.jsonl --remote "$REMOTE_RUNS" --out /tmp/beeos-merged-runs.jsonl
+  scp -q -o BatchMode=yes /tmp/beeos-merged-runs.jsonl "$HOST:/tmp/beeos-merged-runs.jsonl"
+  ssh -o BatchMode=yes "$HOST" "set -e; \
+    cp $REMOTE_DIR/logs/task_runs.jsonl /tmp/beeos-runs-before-merge.jsonl; \
+    cp /tmp/beeos-merged-runs.jsonl $REMOTE_DIR/logs/task_runs.jsonl; \
+    chown deploy:deploy $REMOTE_DIR/logs/task_runs.jsonl; \
+    systemctl restart $SERVICE"
+fi
 
 echo "✓ 已部署 $COMMIT"
 echo

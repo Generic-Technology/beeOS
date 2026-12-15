@@ -16,8 +16,10 @@
 kanban/
   __init__.py
   cli.py        # CLI 看板（python -m kanban.cli）
-  web.py        # Web 看板（python -m kanban.web，HTTP server + HTML + JS）
+  web.py        # 看板 HTTP 服务、JSON API 和旧版页面回退
+  dist/         # Vite 构建产物，不入库
   trigger.py    # task 投料口（BOX_REGISTRY + trigger_task：校验 → 执行 → 验收 → 落盘）
+frontend/       # React、TypeScript、Three.js 四区控制台
 runtime/
   store.py      # TaskRunStore（JSONL 持久化 + 查询 + view 过滤）
 ```
@@ -39,7 +41,29 @@ runtime/
 .venv/bin/python -m kanban.cli --store path/to/store.jsonl --recent 20
 ```
 
-## Web 入口
+## 四区控制台
+
+从仓库根目录运行，使用已激活的 Python 开发环境和 Node.js 22.12+。
+
+```bash
+npm --prefix frontend ci
+npm --prefix frontend run build
+python -m kanban.web
+```
+
+服务优先读取 `kanban/dist/index.html`，没有构建产物时返回旧版内联页面。
+制作包含新版前端的 wheel 前也要先执行前端构建。前端开发时另开终端运行
+`npm --prefix frontend run dev`，Vite 将 API 和体检台请求转到本机 8765 端口。
+其他端口可设置 `BEEOS_BACKEND` 为对应服务地址。
+
+任务管理、履约拓扑、评测和 Agent Access 通过 URL 共享当前选择。履约单展示现有接口可读取的近期运行，
+选中任务后资产限定在该任务已知的履约记录内。没有独立子项数据时保留空状态。
+Agent Access 默认展开，展示运行记录中的实际调用来源，未接入在线会话管理。
+
+浏览器测试使用独立的 18765 端口和测试记录。构建后运行 `npm --prefix frontend test`。
+可在 `frontend` 下运行 `npx playwright install chromium`，或用环境变量 `BEEOS_TEST_BROWSER=chrome` 选择已安装的 Chrome。
+
+## 旧版 Web 入口
 
 ```bash
 # 启动 Web 看板（默认 127.0.0.1:8765）

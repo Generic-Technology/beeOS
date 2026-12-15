@@ -1,0 +1,312 @@
+import { useEffect, useRef, useState } from 'react'
+import type { FormEvent } from 'react'
+import { Camera, CircleAlert, FileImage, Link2, LoaderCircle, Send, Upload, X } from 'lucide-react'
+import type { Box, Run, TaskEntry } from './types'
+import { boxName } from './types'
+import './composer.css'
+
+interface ComposerProps {
+  boxes: Box[]
+  initialBox?: string
+  relay?: { task_type: string; handoff: Record<string, string> }
+  onClose: () => void
+  onSubmitted: (run: Run) => void
+}
+
+type Field = TaskEntry['fields'][number]
+type ImageFile = { name: string; data: string }
+
+function asObject(value: string): Record<string, unknown> {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(value)
+  } catch {
+    throw new Error('JSON 格式有误，请检查括号、双引号和逗号。')
+  }
+  if (!parsed || Array.isArray(parsed) || typeof parsed !== 'object') {
+    throw new Error('任务参数须为 JSON 对象。')
+  }
+  return parsed as Record<string, unknown>
+}
+
+async function readImage(file: File, accepted: string[]): Promise<ImageFile> {
+  const extension = file.name.split('.').pop()?.toLowerCase()
+  const mime = file.type.toLowerCase() || (extension && ['heic', 'heif'].includes(extension) ? 'image/' + extension : '')
+  if (!mime.startsWith('image/') || (accepted.length && !accepted.includes(mime))) {
+    throw new Error('不支持该图片格式。支持 ' + accepted.map(t => t.slice(6).toUpperCase()).join(' / '))
+  }
+  if (!file.size || file.size > 8 * 1024 * 1024) throw new Error('图片为空或超过 8 MB。')
+  const data = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onerror = () => reject(new Error('无法读取图片。'))
+    reader.onload = () => resolve(String(reader.result))
+    reader.readAsDataURL(file.type ? file : file.slice(0, file.size, mime))
+  })
+  const original = { data, name: file.name }
+  // HEIC/HEIF is normalized by the server, including on browsers without a decoder.
+  if (/^image\/hei[cf]$/i.test(mime) || !accepted.includes('image/jpeg')) return original
+  const image = new Image()
+  image.src = data
+  try {
+    await image.decode()
+    const scale = 2000 / Math.max(image.naturalWidth, image.naturalHeight)
+    if (scale >= 1) return original
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale))
+    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale))
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return original
+    ctx.fillStyle = '#fff'
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+    ctx.drawImage(image, 0, 0, canvas.width, canvas.height)
+    return { name: file.name, data: canvas.toDataURL('image/jpeg', 0.85) }
+  } catch {
+    return original
+  }
+}
+
+function ExtraField({ field, value, onChange }: {
+  field: Field; value: string; onChange: (text: string) => void
+}) {
+  const props = { value, required: field.required, name: field.name }
+  const numeric = field.type === 'number' || field.type === 'integer'
+  return (
+    <label>
+      <span>{field.name}{field.required && ' *'}</span>
+      {field.values?.length ? (
+        <select {...props} onChange={e => onChange(e.target.value)}>
+          <option value="">未指定</option>
+          {field.values.map(v => <option key={v}>{v}</option>)}
+        </select>
+      ) : field.type === 'array' ? (
+        <textarea {...props} rows={2} onChange={e => onChange(e.target.value)} />
+      ) : (
+        <input {...props} type={numeric ? 'number' : 'text'} step={field.type === 'integer' ? 1 : 'any'}
+          onChange={e => onChange(e.target.value)} />
+      )}
+      {field.description && <small>{field.description}</small>}
+    </label>
+  )
+}
+
+function TaskForm({ box, entry, relay, onSubmitted, pending, setPending, onClose }: {
+  box: Box; entry: TaskEntry; pending: boolean; setPending: (value: boolean) => void
+} & Pick<ComposerProps, 'relay' | 'onSubmitted' | 'onClose'>) {
+  const media = entry.media_fields[0]
+  const freeText = entry.accepts_free_text && !relay
+  const fields = entry.fields.filter(f => !f.media && !Object.hasOwn(relay?.handoff ?? {}, f.name))
+  const sample = Object.fromEntries(Object.entries(entry.sample_payload)
+    .filter(([name]) => !Object.hasOwn(relay?.handoff ?? {}, name)))
+  const example = freeText ? String(sample[fields.find(f => f.required)?.name ?? ''] ?? '') : JSON.stringify(sample, null, 2)
+  const [text, setText] = useState('')
+  const [extra, setExtra] = useState<Record<string, string>>({})
+  const [photo, setPhoto] = useState<ImageFile>()
+  const [reading, setReading] = useState(false)
+  const [hover, setHover] = useState(false)
+  const [error, setError] = useState('')
+  const filePicker = useRef<HTMLInputElement>(null)
+  const camera = useRef<HTMLInputElement>(null)
+  const extraFields = useRef<HTMLDetailsElement>(null)
+  const fileVersion = useRef(0)
+
+  async function chooseFile(file?: File) {
+    if (!file || !media || pending) return
+    const version = ++fileVersion.current
+    setError('')
+    setPhoto(undefined)
+    setReading(true)
+    try {
+      const image = await readImage(file, media.accept)
+      if (version === fileVersion.current) setPhoto(image)
+    } catch (err) {
+      if (version === fileVersion.current) setError((err as Error).message)
+    } finally {
+      if (version === fileVersion.current) setReading(false)
+    }
+  }
+
+  function fillExample() {
+    setError('')
+    if (!media) {
+      if (text && text !== example && !window.confirm('清空已填写的任务内容？')) return
+      setText(text ? '' : example)
+      return
+    }
+    const data = sample[media.name]
+    if (!photo && typeof data === 'string' && data.startsWith('data:image/')) {
+      setPhoto({ name: '示例图片', data })
+    }
+    const values: Record<string, string> = {}
+    for (const f of fields) {
+      const v = sample[f.name]
+      if (v != null) values[f.name] = Array.isArray(v) ? v.join('\n') : String(v)
+    }
+    if (Object.keys(values).length && extraFields.current) extraFields.current.open = true
+    setExtra({ ...values, ...extra })
+  }
+
+  function payload() {
+    if (!media) {
+      if (!text.trim() && !relay) throw new Error('请填写任务参数。')
+      const data = asObject(text.trim() || '{}')
+      if (relay && Object.keys(relay.handoff).some(key => Object.hasOwn(data, key))) {
+        throw new Error('任务参数与上游交接字段重复。')
+      }
+      return data
+    }
+    const data: Record<string, unknown> = {}
+    if (photo) data[media.name] = photo.data
+    else if (entry.fields.some(f => f.media && f.required)) throw new Error('请先选择图片。')
+    for (const f of fields) {
+      const v = extra[f.name]?.trim()
+      if (!v) continue
+      if (f.type === 'array') data[f.name] = v.split('\n').map(line => line.trim()).filter(Boolean)
+      else if (f.type === 'number' || f.type === 'integer') data[f.name] = Number(v)
+      else data[f.name] = v
+    }
+    if (!Object.keys(data).length) throw new Error('请选择图片或填写任务信息。')
+    return data
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (pending || reading) return
+    setError('')
+    try {
+      if (freeText && !text.trim()) throw new Error('请填写任务描述。')
+      const args = freeText ? { text: text.trim() } : { payload: payload(), handoff: relay?.handoff }
+      setPending(true)
+      const response = await fetch(freeText ? '/api/structure' : '/api/trigger', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ box_id: box.box_id, task_type: entry.task_type, ...args }),
+      })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.error || '请求失败 (' + response.status + ')')
+      if (!data.task_run_id) throw new Error('未返回履约编号，请先核对履约记录。')
+      onSubmitted({
+        ...data,
+        artifact: freeText ? data.payload : data.result,
+        intent: entry.task_type,
+        created_at: data.created_at ?? '',
+      })
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setPending(false)
+    }
+  }
+
+  return (
+    <form onSubmit={submit} onPaste={e => {
+      const file = e.clipboardData.files[0]
+      if (media && file) {
+        e.preventDefault()
+        void chooseFile(file)
+      }
+    }}>
+      <fieldset disabled={pending}>
+        {relay && Object.entries(relay.handoff).map(([key, id]) => (
+          <div className="composer-relay" key={key}><Link2 size={15} /> {key} <code>{id}</code></div>
+        ))}
+        {(!relay || fields.length > 0) && <>
+          <div className="composer-caption">
+            <label htmlFor="composer-content">{media ? '任务图片' : freeText ? '任务描述' : '任务参数 · JSON'}</label>
+            {Object.keys(sample).length > 0 && (
+              <button type="button" disabled={reading} onClick={fillExample}>{!media && text ? '清空' : '填入示例'}</button>
+            )}
+          </div>
+          {media ? <>
+            <div className={'composer-drop' + (hover ? ' dragging' : '')}
+              onDragOver={e => { e.preventDefault(); setHover(true) }}
+              onDragLeave={() => setHover(false)}
+              onDrop={e => { e.preventDefault(); setHover(false); void chooseFile(e.dataTransfer.files[0]) }}>
+              <input id="composer-content" type="file" hidden ref={filePicker} accept={media.accept.join(',')}
+                onChange={e => { void chooseFile(e.target.files?.[0]); e.target.value = '' }} />
+              <input type="file" hidden capture="environment" accept="image/*" ref={camera}
+                onChange={e => { void chooseFile(e.target.files?.[0]); e.target.value = '' }} />
+              {photo && (
+                /^data:image\/hei[cf]/i.test(photo.data)
+                  ? <FileImage size={34} />
+                  : <img alt={photo.name} src={photo.data} />
+              )}
+              {photo && <span>{photo.name}</span>}
+              <div>
+                <button type="button" onClick={() => filePicker.current?.click()}>
+                  <Upload size={15} />{reading ? '读取中…' : photo ? '替换图片' : '上传图片'}
+                </button>
+                <button type="button" onClick={() => camera.current?.click()}><Camera size={15} />拍照</button>
+                {photo && <button type="button" onClick={() => setPhoto(undefined)}>移除</button>}
+              </div>
+              {!photo && <small>{media.accept.map(t => t.slice(6).toUpperCase()).join(' / ')} · 8 MB</small>}
+            </div>
+            {fields.length > 0 && <details ref={extraFields}>
+              <summary>补充信息</summary>
+              <div className="composer-fields">
+                {fields.map(f => <ExtraField key={f.name} field={f} value={extra[f.name] ?? ''}
+                  onChange={value => setExtra({ ...extra, [f.name]: value })} />)}
+              </div>
+            </details>}
+          </> : (
+            <textarea id="composer-content" className={freeText ? '' : 'structured'}
+              autoFocus spellCheck={false} rows={freeText ? 5 : 10} value={text}
+              placeholder={freeText ? '描述需要完成的业务任务' : '{}'}
+              onChange={e => { setText(e.target.value); setError('') }} />
+          )}
+        </>}
+      </fieldset>
+      {error && <div role="alert"><CircleAlert size={16} />{error}</div>}
+      <div className="composer-actions">
+        <button type="button" disabled={pending} onClick={onClose}>取消</button>
+        <button className="composer-primary" disabled={pending || reading} type="submit">
+          {pending ? <LoaderCircle size={16} /> : <Send size={15} />}{pending ? '履约中…' : '提交任务'}
+        </button>
+      </div>
+    </form>
+  )
+}
+
+export default function Composer({ boxes, initialBox, relay, onClose, onSubmitted }: ComposerProps) {
+  const targets = boxes.filter(b => b.task_entries.length)
+  const [target, setTarget] = useState(() => initialBox
+    ?? targets.find(b => b.task_entries.some(t => t.accepts_free_text))?.box_id ?? targets[0]?.box_id)
+  const [task, setTask] = useState(relay?.task_type ?? '')
+  const [pending, setPending] = useState(false)
+  const dialog = useRef<HTMLDialogElement>(null)
+  const box = targets.find(b => b.box_id === target)
+  const entry = box?.task_entries.find(t => t.task_type === task)
+    ?? (!relay && (box?.task_entries.find(t => t.accepts_free_text) ?? box?.task_entries[0]))
+
+  useEffect(() => {
+    const el = dialog.current!
+    el.showModal()
+    return () => el.close()
+  }, [])
+
+  return (
+    <dialog className="bee-composer" ref={dialog} aria-labelledby="composer-title"
+      onCancel={e => { e.preventDefault(); if (!pending) onClose() }}>
+      <div className="composer-heading">
+        <h2 id="composer-title">{relay ? '交接任务' : '提交任务'}</h2>
+        <button type="button" aria-label="关闭" title="关闭" disabled={pending} onClick={onClose}><X size={18} /></button>
+      </div>
+      <label className="composer-target">
+        <span>BeeBox</span>
+        <select disabled={pending || !!relay} value={target} onChange={e => { setTarget(e.target.value); setTask('') }}>
+          {targets.map(b => <option key={b.box_id} value={b.box_id}>{boxName(b)}</option>)}
+        </select>
+      </label>
+      {box && entry ? <>
+        {box.task_entries.length > 1 && <label className="composer-target">
+          <span>任务类型</span>
+          <select disabled={pending || !!relay} value={entry.task_type} onChange={e => setTask(e.target.value)}>
+            {box.task_entries.map(t => <option key={t.task_type}>{t.task_type}</option>)}
+          </select>
+        </label>}
+        <small className="composer-description">{entry.trigger.split('\n')[0]}</small>
+        <TaskForm key={box.box_id + ':' + entry.task_type} entry={entry} box={box} relay={relay}
+          onSubmitted={onSubmitted} pending={pending} setPending={setPending} onClose={onClose} />
+      </> : <p role="alert">没有可用的任务入口。</p>}
+    </dialog>
+  )
+}

@@ -83,7 +83,7 @@ packages = [
 # 而漏掉的那一行 = 装出来的 wheel 里那只盒子没有说明书。
 "*" = ["*.md"]
 "boxes.wms_system" = ["baseline/*.json"]
-"kanban" = ["vendor/*.js", "vendor/addons/environments/*.js"]
+"kanban" = ["vendor/*.js", "vendor/addons/environments/*.js", "dist/index.html", "dist/console-assets/*.js", "dist/console-assets/*.css"]
 # 部署脚本：它是**运行产物的一部分**（不是文档）——
 # 漏了它，装出来的环境里没有部署入口。
 "scripts" = ["*.sh"]

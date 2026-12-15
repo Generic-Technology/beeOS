@@ -1,0 +1,258 @@
+.bee-composer {
+  box-sizing: border-box;
+  position: fixed;
+  inset: 0;
+  width: min(590px, calc(100% - 28px));
+  max-width: none;
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  padding: 0 24px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: #fff;
+  color: #172933;
+  border: 1px solid #d6e0e3;
+  border-radius: 8px;
+  box-shadow: 0 14px 58px #14293930;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.bee-composer::backdrop {
+  background-color: #13283159;
+}
+
+.bee-composer .composer-heading,
+.bee-composer .composer-actions,
+.bee-composer .composer-caption,
+.bee-composer .composer-drop > div,
+.bee-composer .composer-relay,
+.bee-composer [role="alert"],
+.bee-composer button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.bee-composer .composer-heading,
+.bee-composer .composer-caption {
+  justify-content: space-between;
+}
+
+.bee-composer .composer-heading {
+  padding: 18px 0 20px;
+}
+
+.bee-composer h2 {
+  font-size: 18px;
+  font-weight: 650;
+  margin: 0;
+}
+
+.bee-composer fieldset {
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+
+.bee-composer label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  font-weight: 550;
+  font-size: 13px;
+}
+
+.bee-composer .composer-target + .composer-target {
+  margin-top: 14px;
+}
+
+.bee-composer small {
+  display: block;
+  font-size: 12px;
+  color: #60747b;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+.bee-composer .composer-description {
+  margin: 7px 0 14px;
+}
+
+.bee-composer :is(select, input, textarea) {
+  box-sizing: border-box;
+  width: 100%;
+  font: inherit;
+  color: inherit;
+  font-size: 14px;
+  font-weight: normal;
+  border: 1px solid #cfdcdf;
+  border-radius: 6px;
+  background: white;
+  padding: 9px 10px;
+}
+
+.bee-composer textarea {
+  display: block;
+  resize: vertical;
+  line-height: 1.6;
+}
+
+.bee-composer textarea.structured {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 13px;
+}
+
+.bee-composer :is(select, input, textarea):focus,
+.bee-composer :is(button, summary):focus-visible {
+  outline: 2px solid #087c7070;
+  outline-offset: 1px;
+}
+
+.bee-composer button {
+  flex: none;
+  justify-content: center;
+  min-height: 34px;
+  padding: 6px 12px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  background: #fff;
+  border: 1px solid #d4dfe1;
+  border-radius: 6px;
+  color: #344d54;
+}
+
+.bee-composer button:enabled:hover {
+  color: #08695f;
+  background: #f1f9f7;
+}
+
+.bee-composer .composer-heading button,
+.bee-composer .composer-caption button {
+  padding: 4px 6px;
+  border: 0;
+  min-height: 30px;
+  color: #087c70;
+}
+
+.bee-composer .composer-heading button {
+  color: #40575e;
+}
+
+.bee-composer .composer-caption {
+  margin-bottom: 5px;
+}
+
+.bee-composer .composer-drop {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: 22px 10px;
+  border: 1px dashed #aac2c6;
+  border-radius: 6px;
+  background: #f7fafb;
+}
+
+.bee-composer .composer-drop.dragging {
+  border-color: #087c70;
+  background: #eff9f7;
+}
+
+.bee-composer .composer-drop img {
+  display: block;
+  max-height: 170px;
+  max-width: 100%;
+}
+
+.bee-composer .composer-drop > span {
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+
+.bee-composer .composer-drop > div {
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.bee-composer summary {
+  cursor: pointer;
+  padding: 14px 0 0;
+  font-weight: 500;
+  font-size: 13px;
+}
+
+.bee-composer .composer-fields {
+  margin-top: 12px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  align-items: start;
+}
+
+.bee-composer .composer-relay,
+.bee-composer [role="alert"] {
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: #ecf6f5;
+  color: #08695f;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  margin-bottom: 8px;
+}
+
+.bee-composer .composer-relay {
+  flex-wrap: wrap;
+}
+
+.bee-composer [role="alert"] {
+  margin: 12px 0 0;
+  background: #fff1ed;
+  color: #9c3419;
+}
+
+.bee-composer svg {
+  flex: none;
+}
+
+.bee-composer .composer-actions {
+  position: sticky;
+  bottom: 0;
+  padding: 16px 0;
+  margin-top: 18px;
+  border-top: 1px solid #e0e8ea;
+  background: #fff;
+  justify-content: flex-end;
+}
+
+.bee-composer .composer-primary {
+  min-width: 106px;
+  color: #fff;
+  background: #087c70;
+  border-color: #087c70;
+}
+
+.bee-composer .composer-primary:enabled:hover {
+  color: #fff;
+  background: #056359;
+}
+
+.bee-composer :disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
+@media (max-width: 600px) {
+  .bee-composer {
+    padding: 0 16px;
+  }
+  .bee-composer .composer-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .bee-composer :is(select, input, textarea, textarea.structured) {
+    font-size: 16px;
+  }
+}

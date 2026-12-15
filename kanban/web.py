@@ -6290,6 +6290,7 @@ initComposerToggle();
 
 
 VENDOR_DIR = Path(__file__).resolve().parent / "vendor"
+CONSOLE_DIR = Path(__file__).resolve().parent / "dist"
 
 
 class KanbanRequestHandler(BaseHTTPRequestHandler):
@@ -6310,6 +6311,8 @@ class KanbanRequestHandler(BaseHTTPRequestHandler):
 
         if parsed.path == "/" or parsed.path == "/index.html":
             self._serve_html()
+        elif parsed.path.startswith("/console-assets/"):
+            self._serve_console_asset(parsed.path.removeprefix("/console-assets/"))
         elif parsed.path == "/workshop" or parsed.path == "/workshop/":
             # **BeeOS Workshop**（工作台）：盒子体检台，只读。
             #
@@ -6578,9 +6581,26 @@ class KanbanRequestHandler(BaseHTTPRequestHandler):
 
         self._send_json(200, result)
 
-    def _serve_html(self) -> None:
-        body = HTML_PAGE.encode("utf-8")
+    def _serve_console_asset(self, name: str) -> None:
+        directory = CONSOLE_DIR / "console-assets"
+        target = (directory / name).resolve()
+        mime = {".js": "text/javascript", ".css": "text/css"}.get(target.suffix)
+        if not mime or target.parent != directory or not target.is_file():
+            self.send_error(404)
+            return
+        body = target.read_bytes()
         self.send_response(200)
+        self.send_header("Content-Type", f"{mime}; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _serve_html(self) -> None:
+        # Keep Python-only installations usable while migrating the dashboard.
+        index = CONSOLE_DIR / "index.html"
+        body = index.read_bytes() if index.is_file() else HTML_PAGE.encode("utf-8")
+        self.send_response(200)
+        self.send_header("Cache-Control", "no-cache")
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
