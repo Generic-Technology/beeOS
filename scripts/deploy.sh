@@ -53,6 +53,7 @@ tar -xf "$BUILD_DIR/release.tar" -C "$BUILD_DIR" frontend
 npm --prefix "$BUILD_DIR/frontend" ci --include=dev --prefer-offline --no-audit --no-fund
 npm --prefix "$BUILD_DIR/frontend" run build
 test -s "$BUILD_DIR/kanban/dist/index.html"
+test -s "$BUILD_DIR/kanban/dist/workshop.html"
 COPYFILE_DISABLE=1 tar -rf "$BUILD_DIR/release.tar" -C "$BUILD_DIR" kanban/dist
 gzip "$BUILD_DIR/release.tar"
 

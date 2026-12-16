@@ -7,7 +7,7 @@
 
 | 面板 | 角色 | 对象 | 何时用 |
 |---|---|---|---|
-| **workshop** | owner / 管理员 | 设计层（definition / release / beeline / schema）| 想改盒子时 |
+| **workshop** | owner / 管理员 | 声明、作业路线、体检结论 | 只读检查盒子声明时 |
 | **kanban**（本包）| 运维 / 观察者 | 运行时（task run / 异常 / 指标）| 想看盒子情况时 |
 
 ## 模块
@@ -19,7 +19,7 @@ kanban/
   web.py        # 看板 HTTP 服务、JSON API 和旧版页面回退
   dist/         # Vite 构建产物，不入库
   trigger.py    # task 投料口（BOX_REGISTRY + trigger_task：校验 → 执行 → 验收 → 落盘）
-frontend/       # React、TypeScript、Three.js 四区控制台
+frontend/       # React + TypeScript 四区控制台与只读体检台，拓扑使用 Three.js
 runtime/
   store.py      # TaskRunStore（JSONL 持久化 + 查询 + view 过滤）
 ```
@@ -51,9 +51,12 @@ npm --prefix frontend run build
 python -m kanban.web
 ```
 
-服务优先读取 `kanban/dist/index.html`，没有构建产物时返回旧版内联页面。
-制作包含新版前端的 wheel 前也要先执行前端构建。前端开发时另开终端运行
-`npm --prefix frontend run dev`，Vite 将 API 和体检台请求转到本机 8765 端口。
+Vite 一次构建两个入口。Python 服务从 `kanban/dist/` 读取 `index.html`（控制台）
+和 `workshop.html`（体检台）。未构建时首页回退到旧版控制台，`/workshop`
+返回 HTTP 503 并提示构建，JSON API 仍可单独使用。制作包含前端的 wheel 前也要先执行前端构建。
+
+前端开发时另开终端运行 `npm --prefix frontend run dev`。在 Vite 地址下访问
+`/` 或 `/workshop`，API 和 vendor 请求默认转到本机 8765 端口。
 其他端口可设置 `BEEOS_BACKEND` 为对应服务地址。
 
 任务管理、履约拓扑、评测和 Agent Access 通过 URL 共享当前选择。履约单展示现有接口可读取的近期运行，

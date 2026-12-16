@@ -11,12 +11,13 @@ kanban.web - Kanban Web 版（HTML + JSON API + 自动刷新）
 
 设计：
 - 内置 http.server（无 web 框架依赖）
-- 单文件实现（HTML + CSS + JS 嵌入）
-- JS 每 2 秒 fetch /api/data 更新内容（无 full reload）
+- 履约控制台与体检台使用 frontend/ 构建的页面，控制台另有 Python 版回退
 - API 返回 JSON 数据，前端渲染
 
 URL：
   GET /             → HTML 页面
+  GET /workshop     → 只读体检台
+  GET /api/workshop → JSON（目录、声明、体检结论、指标与接线）
   GET /api/data     → JSON（boxes / status / acceptance / metrics / recent）
   GET /api/data?box=...  → JSON（过滤单个 box）
   POST /api/trigger → 触发 1 次履约（box_id + task_type + payload）
@@ -59,7 +60,7 @@ from kanban.trigger import (
 )
 from runtime.resume import ResumeError, ResumeNotFound, resume_waiting_run
 from runtime.store import TaskRunStore
-from workshop import health_summary, workshop_page
+from workshop import health_summary, workshop_payload
 
 
 def _single_text_field(schema) -> str:
@@ -6310,15 +6311,13 @@ class KanbanRequestHandler(BaseHTTPRequestHandler):
         qs = parse_qs(parsed.query)
 
         if parsed.path == "/" or parsed.path == "/index.html":
-            self._serve_html()
+            self._serve_html("index.html")
         elif parsed.path.startswith("/console-assets/"):
             self._serve_console_asset(parsed.path.removeprefix("/console-assets/"))
-        elif parsed.path == "/workshop" or parsed.path == "/workshop/":
-            # **BeeOS Workshop**（工作台）：盒子体检台，只读。
-            #
-            # 目录平级、进程不分开——同一个服务、同一个端口。
-            # 看板那边不放能改东西的入口，所以工作台单开一个路径。
-            self._serve_workshop()
+        elif parsed.path in ("/workshop", "/workshop/"):
+            self._serve_html("workshop.html")
+        elif parsed.path == "/api/workshop":
+            self._send_json(200, workshop_payload(self.store))
         elif parsed.path == "/api/data":
             box_filter = (qs.get("box") or [None])[0] or None
             self._serve_json(box_filter, (qs.get("task") or [None])[0] or None)
@@ -6347,7 +6346,7 @@ class KanbanRequestHandler(BaseHTTPRequestHandler):
                 return
             self._send_json(200, record)
         elif parsed.path == "/api/boxes/health":
-            # **整个目录的体检结论**——工作台体检台的数据源。
+            # 整个目录的体检结论。带声明与指标的体检台数据在 /api/workshop。
             #
             # 为什么接口在看板这边、工作台在另一个目录：
             # 盒子是**看板这一层的资源**（注册表、作业路线、执行器都在这），
@@ -6595,25 +6594,21 @@ class KanbanRequestHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _serve_html(self) -> None:
-        # Keep Python-only installations usable while migrating the dashboard.
-        index = CONSOLE_DIR / "index.html"
-        body = index.read_bytes() if index.is_file() else HTML_PAGE.encode("utf-8")
+    def _serve_html(self, filename: str) -> None:
+        entry = CONSOLE_DIR / filename
+        if entry.is_file():
+            body = entry.read_bytes()
+        elif filename == "index.html":
+            # Keep the legacy dashboard available for Python-only installations.
+            body = HTML_PAGE.encode("utf-8")
+        else:
+            self.send_error(
+                503, "BeeOS Workshop is not built",
+                "Run npm --prefix frontend ci and npm --prefix frontend run build.",
+            )
+            return
         self.send_response(200)
         self.send_header("Cache-Control", "no-cache")
-        self.send_header("Content-Type", "text/html; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def _serve_workshop(self) -> None:
-        """BeeOS Workshop 的只读页面
-
-        体检数据是**现算的**：判定读的是当下这只盒子的声明，
-        不是缓存的快照——快照会让人对着昨天的结论修今天的盒子。
-        """
-        body = workshop_page(self.store).encode("utf-8")
-        self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()

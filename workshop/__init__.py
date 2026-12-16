@@ -22,6 +22,6 @@ workshop - BeeOS Workshop：做 BeeBox 的工作台
 所以页面说的和守卫说的必然一致。
 """
 
-from workshop.views import health_summary, workshop_page, workshop_payload
+from workshop.views import health_summary, workshop_payload
 
-__all__ = ["health_summary", "workshop_page", "workshop_payload"]
+__all__ = ["health_summary", "workshop_payload"]

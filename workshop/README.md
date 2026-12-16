@@ -7,11 +7,15 @@
 
 ## 怎么打开
 
-跟看板同一个服务、同一个端口：
+体检台和控制台共用 [前端构建与启动流程](../kanban/README.md#四区控制台)，由同一个 Python 服务托管。
 
-- 页面：`/workshop`
-- 整个目录的体检结论：`GET /api/boxes/health`
-- 单只盒子的体检结论：`GET /api/boxes/{id}/health`
+- `/workshop` 打开体检台，`/workshop?box=<box_id>` 直接打开某只盒子。
+- `GET /api/workshop` 提供完整目录、体检结论、判据、例外、指标、接线和作业路线。
+- `GET /api/boxes/health` 查询目录体检结论，`GET /api/boxes/{id}/health` 查询单只盒子。
+
+桌面端可按名称、ID 或协作边界搜索盒子，手机端用下拉框切换。未指定盒子或链接失效时，
+优先显示有问题的盒子，其次是没验到的盒子。同一状态下保留原始目录顺序。
+切换选择后可复制地址分享，也可通过浏览器前进、后退查看之前的选择。
 
 ## 它和看板的区别
 
@@ -40,7 +44,10 @@ kanban/catalog.py            攒出体检材料（知道注册表的那一层）
 runtime/box_health.py        判定（内核，不 import 盒子）
         │
         ├──► tests/test_box_standard.py   守卫：红的就红
-        └──► workshop/views.py            页面：把同一份结论摊开
+        └──► workshop/views.py            汇总只读 JSON 数据
+                  │ GET /api/workshop
+                  ▼
+             frontend/src/Workshop.tsx    展示体检结论和声明
 ```
 
 **一处判定，两处引用**。守卫和页面读的是同一份结论，所以它们**必然**一致——

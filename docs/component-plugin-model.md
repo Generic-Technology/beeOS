@@ -22,7 +22,7 @@
 | **`Operation` 必须可序列化**：作业路线要落盘、要导出 JSON 做差分比对 | `runtime/store.py` / 差分脚本 |
 | 「幂等 / 留产物」这件事**活在两层**：声明层 `Component.idempotency` / `Component.leaves_artifact` → 装配器拷贝 → 运行时层 `Operation.idempotency` / `Operation.leaves_artifact` | `core/scaffold.py` / `core/beeline_models.py` |
 | 运行时**读它**：重试判据读 `Operation.idempotency`，「留没留东西」读 `Operation.leaves_artifact` | `runtime/executor.py` |
-| 看板**读它**：工作台的作业路线面板逐跳显示 `leaves_artifact` | `workshop/views.py` |
+| 体检台在「接线」中逐步展示作业路线的 `leaves_artifact` | `workshop/views.py`、`frontend/src/Workshop.tsx` |
 | **数据是直通传递的**：下一跳吃的是上一跳的**整个产出**（`op_input = dict(op_output)`），**没有统一上下文对象** | `runtime/executor.py` |
 | **重试循环与 op 调用现在是同一层**：`while` 循环体就是一次尝试，重试 = 再走一遍循环体 | `runtime/executor.py` |
 | **状态机是白名单**：`running → partially_completed` 允许；**`completed → partially_completed` 不允许**（`completed` 只允许去 `failed` / `rejected` / `waiting_external`） | `runtime/models.py`（`ALLOWED_TRANSITIONS`） |

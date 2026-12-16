@@ -1,0 +1,174 @@
+.workshop-layout {
+  display: grid;
+  grid-template-columns: clamp(306px, 25%, 370px) minmax(0, 1fr);
+  width: 100%;
+  max-width: 1520px;
+  margin-inline: auto;
+  flex: 1;
+  min-height: 0;
+  gap: var(--gap);
+  padding: var(--gap);
+}
+.workshop-error {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 12px;
+  background: #fff4ed;
+  color: #913d25;
+  padding: 8px 16px;
+  overflow-wrap: anywhere;
+}
+.app-head small { background: #eff4f6; border-radius: 4px; padding: 2px 7px; white-space: nowrap }
+.directory .panel-head {
+  height: auto;
+  align-items: stretch;
+  flex-direction: column;
+  padding: 18px 18px 0;
+}
+.directory h2 small { font-size: 13px; font-weight: 550 }
+.catalog-counts, .catalog-counts span, .health-state, .box-identity, .box-attributes {
+  display: flex;
+  align-items: center;
+}
+.catalog-counts { gap: 18px; font-size: 12px; color: #506673 }
+.catalog-counts span, .health-state { gap: 5px; white-space: nowrap }
+.catalog-counts b { font-size: 14px; color: #21353f; font-variant-numeric: tabular-nums }
+.directory .search-row { padding: 14px 18px; border-bottom: 1px solid var(--line) }
+.box-list button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  padding: 13px 18px;
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+.box-list button:hover { background: #f5f9fa }
+.box-list button[aria-pressed=true] {
+  background: var(--active);
+  box-shadow: inset 3px 0 var(--brand);
+  color: #08695c;
+}
+.box-list button:focus-visible { outline-offset: -2px }
+.box-list small { display: block; margin-top: 3px; font-weight: 400 }
+.health-state { font-size: 12px; font-weight: 500 }
+.health-state.pass { color: #08785b; --tint: #e6f7f1 }
+.health-state.fail { color: #b33138; --tint: #fff0f0 }
+.health-state.unknown { color: #995609; --tint: #fff6df }
+.mobile-picker { display: none }
+
+.inspection { --pad: clamp(20px, 2vw, 32px); overflow-y: auto; overflow-wrap: anywhere }
+.inspection-head { padding: 24px var(--pad) 8px }
+.box-identity { gap: 13px }
+.box-symbol {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border-radius: 10px;
+  color: var(--brand);
+  background: var(--active);
+}
+.box-identity h2 { font-size: 20px; line-height: 1.4 }
+.box-identity small, .inspection code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace }
+.box-identity .health-state {
+  margin-left: auto;
+  border-radius: 5px;
+  padding: 5px 10px;
+  font-size: 13px;
+  font-weight: 600;
+  background: var(--tint);
+}
+.box-attributes { flex-wrap: wrap; gap: 6px 10px; margin-top: 16px }
+.box-attributes span { font-size: 12px; color: #48616e; padding: 3px 8px; border-radius: 4px; background: #f1f5f7 }
+.inspection-head p { margin: 12px 0 0; line-height: 1.8; color: #435b68; white-space: pre-line }
+.inspection .tabs {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: white;
+  padding-inline: var(--pad);
+  gap: 30px;
+}
+.inspection .tabs button { font-size: 14px; height: 48px }
+.inspection-body { padding: 0 var(--pad) 20px; scroll-margin-top: 49px }
+.inspection h3 { font-size: 14px; line-height: 1.6 }
+.inspection code { padding: 1px 4px; border-radius: 3px; background: #eef3f6; color: #375260 }
+.health-check {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 5px 12px;
+  padding-block: 17px;
+  align-items: start;
+}
+.health-check + .health-check { border-top: 1px solid var(--line) }
+.health-check .health-state { margin-top: 2px }
+.health-check p { margin: 0; grid-column: 1/-1; color: #586d79; font-size: 13px; line-height: 1.75 }
+.health-check .check-detail {
+  margin-top: 4px;
+  white-space: pre-wrap;
+  background: #f6f8fa;
+  padding: 8px 12px;
+  border-radius: 5px;
+  color: #324852;
+}
+.inspection-table { margin-top: 22px }
+.inspection-table table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px }
+.inspection-table th, .inspection-table td {
+  padding: 12px;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+  color: #364e5c;
+}
+.inspection-table th { font-weight: 550; background: #f4f7f8; white-space: nowrap }
+.inspection-table td:first-child { font-weight: 550; color: #20333f }
+
+@media (max-width: 800px) {
+  #root { height: auto; min-height: 100dvh }
+  .workshop-layout { display: flex; flex-direction: column }
+  .directory .search-row, .box-list { display: none }
+  .directory .panel-head { flex-direction: row; align-items: center; flex-wrap: wrap; padding: 14px 14px 0 }
+  .directory h2 { font-size: 14px; gap: 5px }
+  .catalog-counts { gap: 12px }
+  .mobile-picker { display: block; padding: 12px 14px 14px }
+  .mobile-picker select {
+    width: 100%;
+    background: white;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    height: 38px;
+    padding-inline: 8px;
+  }
+  .issue-list { margin-top: 8px; max-height: 140px; overflow: auto }
+  .issue-list button { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 6px 0 }
+  .inspection { --pad: 16px; overflow: visible }
+  .inspection-head { padding-top: 16px }
+  .box-identity { gap: 8px }
+  .box-identity h2 { font-size: 17px }
+  .box-identity .health-state { padding: 4px 6px; font-size: 12px }
+  .inspection .tabs { justify-content: space-between; gap: 10px }
+  .inspection .tabs button { font-size: 13px }
+  .inspection-head p { font-size: 13px }
+  .health-check { padding-block: 14px }
+}
+@media (max-width: 560px) {
+  .box-symbol { display: none }
+  .catalog-counts { gap: 9px }
+  .catalog-counts span { gap: 3px }
+  .catalog-counts b { font-size: 12px }
+  .inspection-table table, .inspection-table tbody, .inspection-table tr { display: block }
+  .inspection-table thead { display: none }
+  .inspection-table tr { padding-block: 7px; border-bottom: 1px solid var(--line) }
+  .inspection-table td { display: grid; grid-template-columns: 72px 1fr; border: 0; padding: 5px 0 }
+  .inspection-table td::before { content: attr(data-label); color: var(--muted); font-weight: 400 }
+}
+@media (max-width: 365px) {
+  .app-head small { display: none }
+  .inspection { --pad: 12px }
+}

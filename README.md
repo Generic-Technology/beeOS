@@ -27,7 +27,7 @@ BeeOS 把这些约定写进盒子的声明，并在执行前后检查。
 
 ## 快速开始
 
-需要 **Python 3.11+**、Git 和可访问依赖源的网络。构建四区控制台还需 Node.js 22.12+ 和 npm。以下为 macOS / Linux 的 Bash 命令，请在同一终端执行。
+需要 **Python 3.11+**、Git 和可访问依赖源的网络。构建四区控制台和体检台还需 Node.js 22.12+ 和 npm。以下为 macOS / Linux 的 Bash 命令，请在同一终端执行。
 
 ```bash
 git clone https://github.com/Generic-Technology/beeOS.git
@@ -43,7 +43,7 @@ python -m kanban.web
 
 如使用更高版本 Python，请将 `python3.11` 替换为对应解释器命令。
 打开 [履约控制台](http://localhost:8765) 查看任务、拓扑、履约评测和调用记录。打开 [Workshop 体检台](http://localhost:8765/workshop) 检查声明。
-Python 服务直接托管构建产物。跳过两条 npm 命令且没有构建产物时，仍可使用原版看板。开发与浏览器测试见[控制台说明](kanban/README.md)。
+Python 服务直接托管两个页面的构建产物。没有构建产物时，首页回退到原版看板，体检台提示先构建前端，体检 API 仍可使用。开发与浏览器测试见[控制台说明](kanban/README.md)。
 新安装尚无履约历史，可在下方示例运行后刷新看板。停止服务使用 `Ctrl+C`；端口被占用时可用 `python -m kanban.web --port 8766`。
 
 启动页面和下方手工输入示例**不需要模型密钥**。自然语言抽取、WMS 概念绑定、照片识别等能力需要 LLM，见[模型配置](#模型配置)。
@@ -320,8 +320,8 @@ python scripts/new_box.py --help
   同一个服务、同一个端口，路径 `/workshop`）。第一版只做**体检台**：
   把一只盒子声明得对不对摊开给人看，只读。
   - `__init__.py` — 工作台包入口
-  - `views.py` — 体检台页面 + 体检数据（判定在 `runtime/box_health.py`，
-    守卫和页面读同一份）
+  - `views.py` — 汇总体检 API 数据，判定由 `runtime/box_health.py` 提供
+  - [Workshop.tsx](frontend/src/Workshop.tsx) — React + TypeScript 体检台页面
   - `README.md` — 工作台说明（它和看板的区别 / 三态 / 现在没有什么）
 
 - **`scripts/`** — 部署与校验
