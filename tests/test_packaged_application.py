@@ -23,8 +23,14 @@ def test_built_wheel_runs_outside_the_checkout(tmp_path):
     for name in roots:
         shutil.copytree(
             ROOT / name, project / name,
-            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+            ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "dist"),
         )
+    # Exercise wheel packaging even in a fresh Python checkout without npm.
+    dist = project / "kanban" / "dist"
+    (dist / "console-assets").mkdir(parents=True)
+    entries = ["index.html", "workshop.html", "console-assets/app.js", "console-assets/app.css"]
+    for entry in entries:
+        (dist / entry).write_text(entry, encoding="utf-8")
     wheels = tmp_path / "wheels"
     built = subprocess.run(
         [sys.executable, "-m", "build", "--wheel", "--no-isolation",
@@ -34,6 +40,9 @@ def test_built_wheel_runs_outside_the_checkout(tmp_path):
     assert built.returncode == 0, built.stdout + built.stderr
     installed = tmp_path / "installed"
     with zipfile.ZipFile(next(wheels.glob("*.whl"))) as wheel:
+        assert not any(Path(path).parts[:2] == ("kanban", "vendor") for path in wheel.namelist())
+        for entry in entries:
+            assert wheel.read((dist / entry).relative_to(project).as_posix()).decode() == entry
         wheel.extractall(installed)
     # -I excludes the checkout/PYTHONPATH; dependencies come from the venv.
     script = """
@@ -51,10 +60,7 @@ assert Path(web.__file__).resolve().is_relative_to(root)
 assert Path(workshop.__file__).resolve().is_relative_to(root)
 assert Path(fulfillment_scopes.__file__).resolve().is_relative_to(root)
 assert load_baseline()['baseline_id']
-vendor = root / 'kanban' / 'vendor'
-assert (vendor / 'three.module.js').stat().st_size > 0
-assert (vendor / 'beebox3d.js').stat().st_size > 0
-assert (vendor / 'addons' / 'environments' / 'RoomEnvironment.js').is_file()
+assert web.CONSOLE_DIR == root / 'kanban' / 'dist'
 assemblies = fulfillment_scope_assemblies()
 assert all(a.ok for a in assemblies.values())
 print(json.dumps(sorted(assemblies)))

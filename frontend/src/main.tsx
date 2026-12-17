@@ -167,7 +167,8 @@ function Workspace({ data, refresh, reload }: {data: Dashboard; refresh:number; 
     {viewAsset && run && box && <Artifact run={run} box={box} boxes={data.box_stats}
       onClose={()=>setArtifact(undefined)}
       onRelay={(initialBox,task_type,handoff)=>{setArtifact(undefined);setCompose({initialBox,relay:{task_type,handoff}})}}/>}
-    {compose && <Composer boxes={data.box_stats} {...compose} onClose={()=>setCompose(undefined)} onSubmitted={submitted}/>}
+    {compose && <Composer boxes={compose.relay ? data.box_stats : boxes} {...compose}
+      onClose={()=>setCompose(undefined)} onSubmitted={submitted}/>}
   </>
 }
 

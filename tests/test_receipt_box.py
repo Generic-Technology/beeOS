@@ -19,8 +19,6 @@ from __future__ import annotations
 import base64
 import inspect
 import re
-import shutil
-import subprocess
 import tempfile
 from pathlib import Path
 
@@ -32,7 +30,6 @@ RECEIPT_JPEG = Path(__file__).parent / "fixtures" / "receipt_sample.jpg"
 # 所以样本得是**仓库里的一张真 HEIC**，而不是拿 sips 现转一张——
 # 现转的样本在没有 sips 的机器上根本造不出来，测试会整条 skip。
 RECEIPT_HEIC = Path(__file__).parent / "fixtures" / "receipt_sample.heic"
-from pathlib import Path
 
 import pytest
 
@@ -404,30 +401,6 @@ class TestMediaTypeGate:
         assert "image/heic" not in DEFAULT_MEDIA_ACCEPT
         assert "image/jpeg" in DEFAULT_MEDIA_ACCEPT
 
-    def test_kanban_takes_accept_from_the_declaration(self):
-        """投料口的 accept 得来自盒子声明，不能退回 image/*
-
-        HTML_PAGE 是模板：accept 的值在渲染时才算出来。
-        所以这里查两件事——属性位引的是变量而不是字面量，
-        以及那个变量确实是从 mediaField.accept 取的、兜底也不含 heic。
-        """
-        import re
-
-        from kanban.web import HTML_PAGE
-
-        m = re.search(r'<input type="file" id="media-file" accept="([^"]*)"', HTML_PAGE)
-        assert m, "找不到 media-file 的 accept 属性"
-        assert m.group(1) == "${acceptAttr}", (
-            f"accept 不再取自声明，硬编码成了 {m.group(1)!r}"
-        )
-        # 声明缺失时的兜底值也得收窄：退回 image/* 等于这道闸白设。
-        # 只查兜底那一句，别全文找 —— MEDIA_FIX_HINT 里必须有 image/heic，
-        # 那是「遇到它该说什么」的映射表，正是这道闸的一部分。
-        assert (
-            "['image/jpeg', 'image/png', 'image/webp', 'image/gif']" in HTML_PAGE
-        ), "accept 的兜底清单变了，得确认它仍然不含 HEIC"
-        assert "mediaField.accept" in HTML_PAGE, "accept 没接到盒子声明上"
-
 
 # ============================================================
 # HEIC：iPhone 拍的小票默认就是这个格式，得收
@@ -587,17 +560,6 @@ class TestHeicAccepted:
             receipt_runner._simulate_read_receipt({"photo": self._url("image/heic")})
         assert not seen, "转换失败后仍然调了模型"
 
-    def test_kanban_shows_a_note_not_a_broken_image(self):
-        """浏览器解不了的格式摆说明牌，不摆破图
-
-        破图会被读成「载了张图但坏了」，实际是「压根没坏，是这个格式
-        浏览器解不了」——这两件事得让用户分得清。
-        """
-        from kanban.web import HTML_PAGE
-
-        assert "NO_PREVIEW_TYPES" in HTML_PAGE, "没有「画不出就摆说明牌」的分支"
-        assert "media-nopreview" in HTML_PAGE
-
 
 # ============================================================
 # 没读到的 ≠ 读到的 0
@@ -656,18 +618,6 @@ class TestNoFabricatedZeros:
         out = _simulate_package_receipt({"parsed": parsed})
         assert out["subtotal"] == 0.0
         assert out["subtotal"] is not None
-
-    def test_renderer_shows_dash_not_zero_for_missing(self):
-        """产出侧留了 None，渲染侧得显示「—」，不能又变回 0.00"""
-        import re
-
-        from kanban.web import HTML_PAGE
-
-        m = re.search(r"const money = \(v\) => .*", HTML_PAGE)
-        assert m, "找不到 receipt 视图的金额格式化"
-        assert "null" in m.group(0) and "'—'" in m.group(0), (
-            "money() 不认 null，空值会又被渲染成 0.00"
-        )
 
 
 class TestPromptKeepsTranscriptionSeparateFromArithmetic:
@@ -1142,40 +1092,6 @@ class TestNAIsDeclaredHonestly:
         )
 
 
-class TestKanbanDoesNotFakeAPass:
-    """看板层：n/a 绝不能画成 ✓"""
-
-    def _render_fn(self):
-        from kanban.web import HTML_PAGE
-
-        i = HTML_PAGE.index("function renderAcceptance(")
-        j = HTML_PAGE.index("\n}\n", i)
-        return HTML_PAGE[i:j]
-
-    def test_the_mark_for_na_is_a_dash(self):
-        body = self._render_fn()
-        assert "const mark = na ? '—' : (passed ? '✓' : '✗');" in body, (
-            "n/a 的标记必须是「—」。画成 ✓ 等于拿没验过的冒充验过了"
-        )
-
-    def test_the_denominator_counts_only_judged_rules(self):
-        body = self._render_fn()
-        assert "const nJudged = nOk + (rows.length - nOk - nNa);" in body, (
-            "分母把不适用算进去了——6 条里 1 条用不上会说成 5/6，"
-            "让人以为还有一条没过"
-        )
-
-    def test_the_summary_tells_you_how_many_were_skipped(self):
-        body = self._render_fn()
-        assert "条不适用" in body
-
-    def test_na_has_its_own_style(self):
-        """n/a 行现在没有专属样式时，会渲染成默认白底——看不出它被跳过了"""
-        from kanban.web import HTML_PAGE
-
-        assert ".ac-row.na" in HTML_PAGE
-
-
 # ============================================================
 # 行级折扣：折后商品的小票
 # ============================================================
@@ -1352,63 +1268,4 @@ class TestDiscountIsDeclared:
         assert "5.83折" in doc, "折后票这个坑没写进盒子文档"
         assert "抹零" in doc, (
             "抹零容差是业务事实，必须跟着声明；不写就成了没人敢动的橡皮"
-        )
-
-
-class TestDiscountIsVisible:
-    """折扣算进判据了，还得**看得见**。
-
-    算对了但画不出来，跟没修是一回事：屏幕上只剩
-    `1 × 498 → 290`，读的人只会以为模型算错了。
-    「声明了却拿不到」「算了却看不见」是同一族病。
-    """
-
-    def _renderer(self):
-        from kanban.web import HTML_PAGE
-
-        i = HTML_PAGE.index("function renderReceipt(")
-        j = HTML_PAGE.index("\n}\n", i)
-        return HTML_PAGE[i:j]
-
-    def test_the_table_has_a_discount_column(self):
-        body = self._renderer()
-        # 查真的表头，不是查「折扣」两个字——CSS 注释里也有那两个字，
-        # 搜词等于什么都没守住（这条第一版就是这么写的，回退时果然没转红）。
-        assert "折扣</th>" in body, "产出视图没有折扣列，折扣只活在判据里"
-
-    def test_the_discount_column_is_conditional(self):
-        """没有折扣的票不该多一列空格子
-
-        每行都摆一列空白，读者要逐行确认「这格是不是该有值」——
-        那是噪声。列只在真需要解释的时候出现。
-        """
-        body = self._renderer()
-        assert "hasDiscount" in body
-        assert "items.some(" in body, (
-            "折扣列得由「有没有行带折扣」决定，不能一直摆着"
-        )
-
-    def test_it_renders_the_printed_zhe_not_a_ratio(self):
-        """画出来得是「5.83折」人能读的东西，不是 0.583"""
-        body = self._renderer()
-        assert 'class="rc-num rc-disc"' in body, "折扣单元格没渲染出来"
-        assert "}折" in body, "折扣列没带「折」字"
-
-    def test_missing_discount_renders_blank_not_a_dash(self):
-        """空格子，不画破折号——没折扣的行本来就是空的"""
-        body = self._renderer()
-        assert "? '' :" in body, (
-            "没折扣的行画成 — 的话，满屏都是横杠，折扣行反而看不出来"
-        )
-
-    def test_the_column_has_its_own_colour(self):
-        from kanban.web import HTML_PAGE
-
-        assert ".rc-disc" in HTML_PAGE, "折扣没有专属样式，会和旁边的数字混成一片"
-
-    def test_the_empty_row_spans_the_right_number_of_columns(self):
-        """加了列就得改 colspan，否则「未读出商品行」那格会错位"""
-        body = self._renderer()
-        assert "hasDiscount ? 6 : 5" in body, (
-            "colspan 没跟着列数走——没读出商品行时会串行"
         )

@@ -1,0 +1,83 @@
+import { expect, test } from '@playwright/test'
+import type { Run } from '../src/types'
+
+const run: Run = {
+  box_id: 'wms_design_box', task_run_id: 'historical', created_at: '2026-10-10T08:00:00Z',
+  status: 'completed', acceptance_status: 'rejected', originator: 'test-agent',
+  subject_ref: 'sales-order-10', rejection_class: '未满足验收条件',
+  artifact_view: 'ddd_design', artifact: { model_elements: { entities: [{ name: '订单明细' }] } },
+  op_trace: [{ op_id: 'generate_model_elements', status: 'completed' }],
+}
+const link = '/?scope=WMS&view=grid&box=' + run.box_id + '&run=' + run.task_run_id
+
+test('a rejected historical run keeps its original asset, trace and business context', async ({ page }) => {
+  await page.route('**/api/runs/historical', route => route.fulfill({ json: run }))
+  await page.goto(link)
+  const report = page.getByRole('region', { name: '任务履约评测' })
+  await expect(report.locator('.badge')).toHaveText('未通过')
+  await page.getByRole('button', { name: '查看履约资产' }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.locator('strong')).toHaveText('订单明细')
+  await expect(dialog).toContainText('未满足验收条件')
+  await expect(dialog.getByRole('button', { name: '交接下游' })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await report.getByRole('tab', { name: '操作记录' }).click()
+  await expect(report).toContainText('generate_model_elements')
+  await expect(report).toContainText('未记录插件轨迹')
+  await report.getByText('履约详情').click()
+  await expect(report).toContainText('sales-order-10')
+  await expect(report).toContainText('test-agent')
+  await report.getByRole('tab', { name: '异常记录' }).click()
+  await expect(report).toContainText('未满足验收条件')
+})
+
+test('execution errors and plugin calls appear on the same run without implying rejection', async ({ page }) => {
+  const failed: Run = {
+    ...run, status: 'failed', acceptance_status: null, rejection_class: null, artifact: null,
+    error_reason: '取数超时', op_trace: [{ op_id: 'parse', status: 'failed', error: 'ReadTimeout' }],
+    plugin_trace: [{ plugin_id: 'audit', op_id: 'parse', status: 'completed', calls: 1 }],
+  }
+  await page.route('**/api/runs/historical', route => route.fulfill({ json: failed }))
+  await page.goto(link)
+  const report = page.getByRole('region', { name: '任务履约评测' })
+  await expect(report.locator('.badge')).toHaveText('已失败')
+  await expect(report).toContainText('履约中止')
+  await expect(report.getByRole('button', { name: '查看履约资产' })).toHaveCount(0)
+  await report.getByRole('tab', { name: '操作记录' }).click()
+  await expect(report.locator('.step')).toContainText(['ReadTimeout', 'audit'])
+  await report.getByRole('tab', { name: '异常记录' }).click()
+  await expect(report).toContainText('取数超时')
+  await expect(report).toContainText('ReadTimeout')
+})
+
+test('four regions keep separate scroll positions and selections across polling', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 800 })
+  await page.clock.install()
+  const trace = Array.from({ length: 50 }, (_, i) => ({ op_id: 'step-' + i, status: 'completed' }))
+  let reads = 0
+  await page.route('**/api/runs/historical', route => route.fulfill({ json: {
+    ...run, op_trace: trace, plugin_trace: [], originator: 'actor-' + ++reads,
+  }}))
+  await page.goto(link)
+  await expect(page.getByRole('heading', { name: '履约控制台' })).toBeVisible()
+  const [tasks, map, report, access] = await Promise.all(
+    ['任务管理', '任务履约', '任务履约评测', 'Agent Access'].map(async name => {
+      const region = page.getByRole('region', { name, exact: true })
+      await expect(region).toBeInViewport()
+      return (await region.boundingBox())!
+    }))
+  expect(tasks.x + tasks.width).toBeLessThan(map.x)
+  expect(map.x + map.width).toBeLessThan(report.x)
+  expect(map.y + map.height).toBeLessThan(access.y)
+  await page.getByRole('tab', { name: '操作记录' }).click()
+  const panel = page.locator('.report')
+  await expect(panel.locator('.step')).toHaveCount(trace.length)
+  await expect(panel).toContainText('无插件执行')
+  await panel.evaluate(node => { node.scrollTop = 180 })
+  await page.clock.fastForward(16000)
+  await expect(page.locator('.access-log')).toContainText('actor-2')
+  await expect(page.getByRole('tab', { name: '操作记录' })).toHaveAttribute('aria-selected', 'true')
+  await expect(panel).toHaveJSProperty('scrollTop', 180)
+  await expect(page.getByRole('tab', { name: '任务列表' })).toBeInViewport()
+  expect(await page.evaluate(() => window.scrollY)).toBe(0)
+})

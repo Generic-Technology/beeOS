@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import base64
 import json
-import re
 
 import pytest
 
@@ -30,7 +29,6 @@ from kanban.trigger import (
 from runtime.contract import validate_payload
 from runtime.store import TaskRunStore
 
-from kanban.web import HTML_PAGE as HTML_PAGE_SRC
 
 SUBJECT_BOXES = [
     "learning_math_box",
@@ -488,145 +486,4 @@ class TestTheArtifact:
         ops = declared_beeline_ops(box_id)
         assert any(op.endswith("_read_photo") for op in ops), (
             f"{box_id} 的作业路线里没有看图那一跳：{ops}"
-        )
-
-
-# ------------------------------------------------------------------
-# 5. 投料口那一段 JS：表单 → payload 的组装
-# ------------------------------------------------------------------
-class TestTheIntakeFormAssemblesThePayload:
-    """投料口的表单怎么变成 payload——**用 node 真跑一遍**
-
-    为什么单独跑：这段逻辑在 Python 侧**没有对应物**，
-    「字段名写错了」「number 变成了字符串」「数组没按行拆开」
-    这三类错在页面上看不出来——投出去被契约拒，
-    而那句报错长得像别的错（是 score 不是 score_type？）。
-
-    所以这里把页面里那段 JS 抠出来，在 node 里喂一套假 DOM，
-    断言它交出来的 payload 的**键和类型**都对得上 schema。
-    """
-
-    @staticmethod
-    def _extract_function(source: str, name: str) -> str:
-        """从页面 JS 里抠出一个函数（按大括号配平，不靠猜行数）"""
-        start = source.index(f"function {name}(")
-        i = source.index("{", start)
-        depth = 0
-        for j in range(i, len(source)):
-            if source[j] == "{":
-                depth += 1
-            elif source[j] == "}":
-                depth -= 1
-                if depth == 0:
-                    return source[start:j + 1]
-        raise AssertionError(f"函数 {name} 没抠完整")
-
-    def _collect(self, fields, values) -> dict:
-        """在 node 里跑 collectMediaFields()，返回它交出来的 payload"""
-        import json
-        import re
-        import shutil
-        import subprocess
-        import tempfile
-        import pathlib
-
-        from kanban.web import HTML_PAGE
-
-        node = shutil.which("node")
-        if not node:
-            pytest.skip("没有 node，跳过投料口 JS 的真跑")
-        scripts = re.findall(r"<script>(.*?)</script>", HTML_PAGE, re.S)
-        assert scripts, "看板里没有 <script> 块"
-        source = "\n".join(scripts)
-        func = self._extract_function(source, "collectMediaFields")
-
-        elements = []
-        for name, kind in fields:
-            if kind == "number":
-                elements.append(
-                    {"id": f"mf-{name}", "tagName": "INPUT", "type": "number",
-                     "value": str(values[name])}
-                )
-            elif kind == "array":
-                elements.append(
-                    {"id": f"mf-{name}", "tagName": "TEXTAREA", "type": "textarea",
-                     "value": values[name]}
-                )
-            else:
-                elements.append(
-                    {"id": f"mf-{name}", "tagName": "INPUT", "type": "text",
-                     "value": values[name]}
-                )
-
-        script = f"""
-const ELEMENTS = {json.dumps(elements, ensure_ascii=False)};
-const BOX = {{ querySelectorAll: () => ELEMENTS }};
-globalThis.document = {{ getElementById: (id) => (id === 'media-fields' ? BOX : null) }};
-{func}
-process.stdout.write(JSON.stringify(collectMediaFields()));
-"""
-        with tempfile.TemporaryDirectory() as tmp:
-            js = pathlib.Path(tmp) / "intake.js"
-            js.write_text(script, encoding="utf-8")
-            proc = subprocess.run(
-                [node, str(js)], capture_output=True, text=True, timeout=60,
-            )
-        assert proc.returncode == 0, (
-            f"投料口那段 JS 跑不起来：\n{proc.stderr[:1500]}"
-        )
-        return json.loads(proc.stdout)
-
-    def test_the_form_produces_the_keys_and_types_the_schema_wants(self):
-        """字段名、类型都对得上 schema——数字是数字，数组是数组"""
-        box_id = "learning_math_box"
-        schema = _schema(box_id, _definition(box_id).task[0].task_schema)
-        fields = [
-            (f.name, f.type)
-            for f in schema.fields
-            if not f.media and f.type in ("string", "number", "array", "enum")
-        ]
-        assert fields, "学习盒的投料口没有可填的字段？"
-
-        values = {
-            "activity": "数学作业",
-            "observed_at": "2026-11-01T16:30",
-            "evidence": "作业本 P12",
-            "source_kind": "observed",
-            "score": 92,
-            "total": 100,
-            "notes": "",
-            "minutes": 30,
-            "errors": "第2题除法算错了\n第4题进位忘了",
-        }
-        payload = self._collect(fields, values)
-
-        assert set(payload) == {name for name, _ in fields} - {"notes"}, (
-            f"投料口交出来的字段不对：{sorted(payload)}"
-        )
-        assert payload["activity"] == "数学作业"
-        assert payload["score"] == 92 and isinstance(payload["score"], int), (
-            "数字字段必须是数字——字符串会让契约校验拒掉"
-        )
-        assert payload["total"] == 100
-        assert payload["minutes"] == 30
-        assert payload["source_kind"] == "observed"
-        assert payload["errors"] == ["第2题除法算错了", "第4题进位忘了"], (
-            "数组要按行拆开——一整段塞进去会让盒子收到一个长字符串"
-        )
-
-    def test_an_empty_field_is_left_out_entirely(self):
-        """没填的字段**不要交上去**——交一个空串会被当成「填了但内容是空的」"""
-        box_id = "learning_math_box"
-        schema = _schema(box_id, _definition(box_id).task[0].task_schema)
-        fields = [(f.name, f.type) for f in schema.fields if not f.media]
-        payload = self._collect(fields, {name: "" for name, _ in fields})
-        assert payload == {}, f"空表单交出了东西：{payload}"
-
-    def test_the_render_reads_the_field_list_from_the_backend(self):
-        """表单照着**后端给的字段清单**渲染——前端不自己列字段名"""
-        source = "\n".join(
-            re.findall(r"<script>(.*?)</script>", HTML_PAGE_SRC, re.S)
-        )
-        assert "entry.fields" in source or "entry && entry.fields" in source, (
-            "表单没有照后端给的字段清单渲染——换个盒子就得改前端"
         )

@@ -455,28 +455,6 @@ class TestDiscountAlreadyInTheSubtotal:
         )
 
 
-class TestIncludedDiscountIsVisible:
-    """算了就得画——上一轮的教训：折扣算进判据了但产出视图没画
-
-    「算了却看不见」跟「声明了却拿不到」是同一族病。
-    """
-
-    def test_the_sum_row_says_it_is_included(self):
-        """不标出来的话，用户拿 39.70 减 2.60 算出 37.10，以为盒子算错了"""
-        from kanban.web import HTML_PAGE
-
-        assert "含在合计里" in HTML_PAGE, (
-            "优惠行没标「含在合计里」——用户会自己减一遍，然后觉得是盒子错了"
-        )
-
-    def test_the_marker_only_shows_when_there_is_one(self):
-        from kanban.web import HTML_PAGE
-
-        assert "r.included_discount ?" in HTML_PAGE, (
-            "标记得由 included_discount 决定，不能一直摆着"
-        )
-
-
 class TestDateShapeIsNormalizedMechanically:
     """日期写法千姿百态，归一在机械层做——同类病第六次
 

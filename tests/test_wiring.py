@@ -337,29 +337,6 @@ def test_the_layout_tells_the_frontend_which_shape_it_is():
     assert fulfillment_scope_layout("WMS")["shape"] == "ring"
 
 
-def test_the_star_layout_does_not_put_the_sources_on_a_ring():
-    """放射形状的源盒**不许**摆成圆 —— 那是在暗示不存在的交接
-
-    环上「相邻 = 有交接」是环的前提；放射里源盒两两之间都没有交接，
-    把它们摆在环上相邻的位置 = 画出一张撒谎的图。
-
-    放射的源盒排成**一行**（按卡宽 + 间隙），汇点在下方的中间。
-    """
-    from tests.test_web_kanban import _extract_js_function
-
-    src = _extract_js_function("renderRadial")
-    assert "layout.shape === 'star'" in src, (
-        "前端没读 shape —— 它不知道这个协作边界是放射形状"
-    )
-    star_branch = src[src.index("if (isStar) {"): src.index("} else {")]
-    assert "polar(" not in star_branch, (
-        "放射的源盒不许摆在圆上：环上相邻 = 有交接，放射里没有交接"
-    )
-    assert "pitch" in star_branch, "放射的源盒排成一行（按卡宽 + 间隙）"
-    ring_branch = src[src.index("} else {"):]
-    assert "polar(" in ring_branch, "环形状还是摆在圆上"
-
-
 # ---------- 它是一个结构，不只是一张图 ----------
 
 def test_the_registered_domains_all_have_a_wiring():
@@ -400,77 +377,3 @@ def test_the_wiring_is_readable_as_a_structure(tmp_path: Path):
     # 跨边界范围也有一条结论：没有图 + 原因
     assert payload["scope_all"]["drawable"] is False
     assert payload["scope_all"]["reason"]
-
-
-# ---------- 画布几何：纵向中心不能用宽度的一半 ----------
-
-def test_the_radial_canvas_uses_the_vertical_centre():
-    """环形视图里卡片的 top 必须用**高**的一半，不是宽的一半
-
-    以前写的是 `cx`（W/2）：整张环竖着偏移了 (W-H)/2，
-    顶部那只盒子的立方体探出画布被裁掉——看上去就是「被遮住了一些」，
-    而画布本身是正常的，最难查。
-
-    这条守卫钉住的是**几何算对了**，不是「画得像不像」。
-    """
-    import kanban.web as W
-
-    page = W.HTML_PAGE
-    # 卡片的 top 必须是 cy + p.y，cy = H / 2
-    assert "top:' + (cy + p.y - RADIAL_CARD_H / 2)" in page, (
-        "卡片的 top 还在用 cx —— 整张环会竖着偏移，顶部被裁"
-    )
-    assert "const cy = H / 2;" in page, "纵向中心 cy 没算出来"
-    # 连线的 y 坐标同样用 cy（否则箭头跟卡片脱开）
-    assert "(cy + l.a.y)" in page and "(cy + l.b.y)" in page
-    assert "(cx + l.a.y)" not in page and "(cx + l.b.y)" not in page, (
-        "连线的 y 坐标还在用 cx"
-    )
-
-
-def test_the_field_boundary_is_drawn_and_follows_the_cards():
-    """范围边界的虚线要画出来，而且跟着卡片走
-
-    边界写死位置的话，环上多一只盒子，它就骑在框线上。
-    """
-    import kanban.web as W
-
-    page = W.HTML_PAGE
-    assert 'class="edge-field"' in page, "范围边界没画"
-    assert "fieldHalfX" in page and "fieldHalfY" in page, (
-        "边界必须由卡片位置算出来，不能写死"
-    )
-    assert "const FIELD_PAD" in page and "const CUBE_ALLOW" in page, (
-        "边界余量 / 立方体投影余量得是常量（要跟着布局改）"
-    )
-
-
-def test_the_boundary_is_labelled_with_the_scope_it_delimits():
-    """虚线框角上写的是 **Scope**——它标的是「这个范围到哪儿为止」
-
-    **为什么不是「BeeBox Map」**：角标要回答的是
-    「**这条虚线是谁的边界**」，不是「这张图叫什么」——
-    它**答错了问题**。（早先那条「标题已经写着、角标再说一遍是同一句话说两遍」
-    的理由，在标题去掉之后不再成立 ✓，但「答错问题」这条仍然成立。）
-
-    **也不写范围名**（WMS 仓储）：范围写在中栏的「范围」chip 和筛选摘要上，
-    框角再说一遍是同一句话两遍，而且框上那份**更弱**
-    （少了「协作范围」这个限定）。
-
-    **不用自造词**（「场」「活儿」）：业务方看不懂，还得再解释一遍。
-    「Scope」是这套系统自己的词（fulfillment scope / 协作边界）。
-    """
-    import kanban.web as W
-
-    page = W.HTML_PAGE
-    label_lines = [ln for ln in page.splitlines() if "const fieldLabel" in ln]
-    assert label_lines, "边界标签那一行不见了——框角上的字是怎么来的？"
-    label = label_lines[0]
-    assert "'Scope'" in label, (
-        "边界的标签应该写 Scope（它标的是这个范围到哪儿为止）"
-    )
-    assert "BeeBox Map" not in label, (
-        "角标别再写「BeeBox Map」——它答错了问题"
-        "（角标要回答「这条虚线是谁的边界」）"
-    )
-    assert "' · 场'" not in page, "别再用自造的词「场」当标签"

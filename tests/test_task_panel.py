@@ -1,21 +1,13 @@
-"""守卫：左栏是「任务」，中间是「场」，状态长在盒子上
+"""任务聚合、履约状态与按任务或盒子过滤的看板 API。
 
-为什么要有这一组：
-- 左栏原来列的是**盒子**——而中间那栏（场）已经把盒子全画出来了。
-  同一份信息在两处，读者得来回拼才拼得出全貌。左栏搬成「任务」
-  （哪件需求在飞、牵过哪些盒子、各自跑成什么样）之后，两栏各答一件事。
-- **状态要长在盒子上**：状态是盒子的属性（这只盒子现在怎么样）。
-  放在任务列表里就成了「任务旁边一列盒子的状态」——同一个信息两处，
-  迟早对不上。
-- 选了任务以后，中间和右栏都得**换成这件任务的口径**。口径不跟着走，
-  读者在问「这件任务走到哪了」，看到的却是另一件任务的数字。
+任务选择、筛选和 URL 的界面行为见 frontend/tests/navigation.spec.ts。
 """
 from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
 
-from kanban.web import HTML_PAGE, dashboard_data
+from kanban.web import dashboard_data
 from runtime import BeelineExecutor, create_task_run
 from runtime.store import TaskRunStore
 
@@ -255,105 +247,3 @@ def test_a_task_that_does_not_belong_to_the_box_is_not_selected(tmp_path: Path):
     ok = dashboard_data(store, box_filter="wms_requirement_box",
                         task_ref="req_1")
     assert ok["task_filter"] == "req_1"
-
-
-def test_the_sidebar_says_whose_tasks_it_is_listing():
-    """盒子页的左栏要写清楚这一栏在当前口径下回答什么
-
-    不写清楚，读者会以为这就是全平台的任务清单——
-    过滤掉了什么，得说。
-    """
-    fn = _js_function("renderTaskList")
-    assert "data.box_filter" in fn, "任务列表没按当前盒子过滤"
-    assert "这只盒子参与过的" in fn, "盒子页的左栏没写明口径"
-    assert "这只盒子还没参与过任何任务" in fn, "盒子页的空态没按盒子改写"
-
-
-# ---------- 前端结构 ----------
-
-def _js_function(name: str) -> str:
-    """从 HTML_PAGE 里抠出某个 JS 函数的完整源码（按花括号配平）"""
-    start = HTML_PAGE.index(f"\nfunction {name}(") + 1
-    i = HTML_PAGE.index("{", start)
-    depth = 0
-    for j in range(i, len(HTML_PAGE)):
-        if HTML_PAGE[j] == "{":
-            depth += 1
-        elif HTML_PAGE[j] == "}":
-            depth -= 1
-            if depth == 0:
-                return HTML_PAGE[start:j + 1]
-    raise AssertionError(f"{name} 的花括号没配平")
-
-
-def test_the_status_badge_lives_on_the_box_cards():
-    """状态要画在**中间的盒子上**，不是只在左栏
-
-    盒子的状态长在任务列表里，就成了「任务旁边一列盒子的状态」——
-    同一个信息两处，迟早对不上。所以卡片上必须有状态徽标。
-    """
-    pill = _js_function("boxStatePill")
-    for fn in ("compactCaptionHtml", "captionHtml"):
-        assert "boxStatePill(" in _js_function(fn), (
-            f"{fn} 里没有状态徽标——状态没长在盒子上"
-        )
-    # 三种状态分开说，不许合成一个「失败」
-    assert "failed" in pill and "rejected" in pill and "accepted" in pill
-    assert "跑挂" in pill and "判红" in pill, (
-        "「跑挂了」和「跑完但判红」必须分开说"
-    )
-
-
-def test_the_failed_state_says_whether_anybody_picked_it_up():
-    """**failed 有两个来源**，文案必须分开说
-
-    履约层落 `failed` 现在有两种情况：
-    - op 跑挂了（没成）
-    - 判据没过、又**没人接**（没成，但没人管）
-
-    两种都写「跑挂了」，读者会去查代码——
-    而真相是「合同里没人接这一件」，查代码查不出来。
-    """
-    pill = _js_function("boxStatePill")
-    label = _js_function("runStateLabel")
-    for fn in (pill, label):
-        assert "跑挂了" in fn, "op 跑挂的说法没了"
-        assert "没交付·没人管" in fn, (
-            "「判据没过又没人接」的说法没了——"
-            "读者会以为这次是跑挂的，去查代码"
-        )
-    # 判据没过又说「交付了」，就是造假信号
-    assert "交付了" in pill and "交付了" in label
-    assert "交付了" not in pill.split("acc === 'rejected'")[0], (
-        "「交付了」不能挂在判红那一支上"
-    )
-
-
-def test_the_topology_view_is_not_used_for_a_task():
-    """选了任务不画拓扑：拓扑画的是协作边界的接线（环），不是这件任务
-
-    环上缺段还叫拓扑，那是骗人。所以拓扑 chip 标「不适用」，
-    中间改画平铺，并写明原因。
-    """
-    filters = _js_function("renderFilters")
-    assert "_task" in filters, "筛选条不知道有没有选任务"
-    assert "不适用" in filters, "选了任务时拓扑 chip 要标「不适用」并说明原因"
-    assert "topology" in HTML_PAGE
-    # 中间的渲染里，选了任务时不走环形分支
-    assert "const topology = (" in HTML_PAGE, "中间没按「选了任务」决定画不画环"
-
-
-def test_the_task_selection_lives_in_the_url():
-    """任务的选择要进 URL：能分享、能后退
-
-    以前范围和视图都进了 URL，任务不进的���话——点进去再退回来，
-    「看的是哪件任务」就丢了。
-    """
-    assert "taskHref" in HTML_PAGE
-    href = _js_function("taskHref")
-    assert "'/?task=' + encodeURIComponent(ref)" in href, (
-        "任务链接必须带 task 参数"
-    )
-    assert "params.push('task=' + encodeURIComponent(task))" in HTML_PAGE, (
-        "取数时要按 task 参数过滤口径"
-    )

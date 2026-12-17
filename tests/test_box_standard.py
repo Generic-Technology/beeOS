@@ -13,9 +13,7 @@
 from __future__ import annotations
 
 import ast
-import json
 import pathlib
-import re
 
 import pytest
 
@@ -32,11 +30,11 @@ from kanban.trigger import (
     trigger_task,
 )
 from kanban.trigger import fulfillment_scope_layout
-from kanban.web import HTML_PAGE
+from kanban.web import dashboard_data
 from runtime.box_health import STATUS_FAIL, STATUS_PASS, inspect_box
 from runtime.store import TaskRunStore
-from tests.conftest import stub_compliant_llm
-from tests.test_web_kanban import _ClassParents
+from tests.conftest import requires_checkout, stub_compliant_llm
+from workshop import workshop_payload
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 KANBAN_DIR = REPO / "kanban"
@@ -106,53 +104,14 @@ class TestArtifactView:
     def test_every_box_declares_its_artifact_view(self, box_id, expected):
         assert BOX_REGISTRY[box_id][0]().result.view == expected
 
-    def test_frontend_carries_the_artifact_view_through(self):
-        """后端 response 里的 artifact_view 必须被搬到前端 artifact 对象上
-
-        漏搬过一次：后端声明 flow_graph，前端对象没这个字段 → 落到 undefined
-        → generic 回退 → 产出被如实显示成 JSON。功能没崩，但专用视图没了，
-        而且看板上写着「该盒声明的产出形态 generic」——把渲染缺失误报成盒子声明。
-        """
-        assert "artifact_view: data.artifact_view || 'generic'" in HTML_PAGE
-        # 中止分支也要带，否则渲染层分不清「声明了 generic」和「压根没产出」
-        assert HTML_PAGE.count("artifact_view: data.artifact_view") == 2
-
-    def test_kanban_dispatches_on_the_declared_view(self):
-        """渲染器必须按声明分派，不能再靠「有没有 nodes 字段」猜"""
-        assert "ARTIFACT_VIEWS" in HTML_PAGE
-        assert "renderArtifactBody(a.artifact_view, a.result)" in HTML_PAGE
-        assert "Array.isArray(a.result" not in HTML_PAGE
-
-    def test_declared_views_all_have_a_renderer_or_fall_back(self):
-        """声明的每个 view 都有渲染器，或者明确落到 generic 回退
-
-        不允许「声明了 view 但既没渲染器也没回退」——那会让产出变成空白。
-
-        已知视图表从 HTML 里读，不在这里手抄：手抄的那份会漂，
-        加了新渲染器却不改这个集合，测试还会一直绿。
-        """
-        import re
-
-        registered = set(re.findall(r"^\s{2}(\w+):\s*render", HTML_PAGE, re.M))
-        for box_id in BOX_REGISTRY:
-            view = BOX_REGISTRY[box_id][0]().result.view
-            assert view == "generic" or view in registered, (
-                f"{box_id} 声明了 view={view!r}，看板渲染器注册表里没有"
-            )
-        assert "generic" in HTML_PAGE or "在看板没有专用视图" in HTML_PAGE
-
-    def test_hidden_attribute_actually_hides(self):
-        """`hidden` 必须压得住类选择器上的 display
-
-        UA 的 `[hidden] {display:none}` 来自用户代理样式表，作者样式随便
-        一条 `display: flex` 就能盖掉它。实测后果：media 投料口还没选图，
-        预览块就常驻在那儿，里头一张空 <img> 显示成破图占位——
-        看上去像「载了一张图但坏了」，其实压根没图。
-        """
-        import re
-
-        rules = re.findall(r"\[hidden\]\s*\{[^}]*display:\s*none\s*!important", HTML_PAGE)
-        assert rules, "看板里没有 [hidden] 兜底规则：用 hidden 切换的面板会漏出来"
+    def test_manifest_and_workshop_expose_the_declared_artifact_view(self):
+        """历史记录缺少视图时，前端通过盒子清单读取声明。"""
+        boxes = {box["box_id"]: box for box in workshop_payload()["boxes"]}
+        for box_id, (definition, _) in BOX_REGISTRY.items():
+            view = definition().result.view
+            assert view
+            assert box_manifest(box_id)["produces"]["view"] == view
+            assert boxes[box_id]["artifact_view"] == view
 
     def test_trigger_response_carries_the_artifact_kind(self, tmp_path, monkeypatch):
         """产出响应要自带形态，API 消费方不必猜"""
@@ -194,10 +153,11 @@ class TestTextIntakeResolution:
         with pytest.raises(TriggerError, match="unknown box_id"):
             resolve_text_intake("no_such_box")
 
-    def test_structure_endpoint_carries_no_hardcoded_box_id(self):
-        """/api/structure 里不能再出现某只盒子的 id 或 task 类型名"""
-        assert "wms_requirement_box" not in HTML_PAGE
-        assert "capture_business_requirement" not in HTML_PAGE
+    @requires_checkout
+    def test_composer_does_not_hardcode_the_text_intake_task(self):
+        composer = (REPO / "frontend/src/Composer.tsx").read_text(encoding="utf-8")
+        _, task_type = resolve_text_intake()
+        assert task_type not in composer
 
 
 # ============================================================
@@ -485,38 +445,13 @@ class TestSkeletonIsHonest:
         assert BOX_REGISTRY[box_id][0]().result.maturity in ("live", "skeleton")
 
     def test_maturity_is_a_closed_set_not_a_free_string(self):
-        """maturity 必须是封闭的两值，前端的显示表也得**正好**是这两值
-
-        两头都要封闭：
-
-        - 后端 `ResultDef.maturity` 是 `Literal`，多写一个 `imperfect`
-          会在构造时炸；改成 `str` 就什么都能塞进来。
-        - 前端 `MATURITY_DISPLAY` 的键必须**等于**后端的合法值集合。
-          少一个值，那只盒子落进 fallback，看起来跟实现了没区别；
-          多一个值，说明两边已经开始各说各话。
-
-        这个字段是看板「未实现」徽章的唯一依据。
-        """
-        import re
+        """体检台按这两个值展示已实现或未实现。"""
         import typing
 
         from core.models import ResultDef
 
         legal = set(typing.get_args(ResultDef.model_fields["maturity"].annotation))
-        assert legal == {"live", "skeleton"}, (
-            f"ResultDef.maturity 的合法值变成了 {legal}——"
-            f"看板只认 live / skeleton，多出来的值会让「未实现」徽章消失"
-        )
-
-        block = re.search(
-            r"const MATURITY_DISPLAY = \{(.*?)\n\};", HTML_PAGE, re.S)
-        assert block, "看板里没有 MATURITY_DISPLAY：成熟度没有对应的显示逻辑"
-        front = set(re.findall(r"^\s{2}(\w+):\s*\{", block.group(1), re.M))
-        assert front == legal, (
-            f"前端 MATURITY_DISPLAY 的键 {sorted(front)} != 后端合法值 "
-            f"{sorted(legal)}。少一个 = 那只盒子落进 fallback 看着跟实现了"
-            f"没区别；多一个 = 两边各说各话"
-        )
+        assert legal == {"live", "skeleton"}
 
     @pytest.mark.parametrize("box_id", ALL_BOXES)
     def test_a_skeleton_box_declares_criteria_and_no_metrics(self, box_id):
@@ -778,17 +713,16 @@ class TestRegistryCoverage:
         """
         _assert_pass(box_id, "display_fields_filled")
 
-    @pytest.mark.parametrize("box_id", ALL_BOXES)
-    def test_value_stream_has_a_kanban_color(self, box_id):
-        """价值流声明了却没配色 → 静默落到 fallback 色，看板分不出业务线
-
-        「声明了却拿不到」的同一个病：不是没有，是有了一个假的。
-        """
-        from kanban.trigger import box_meta
-
-        vs = box_meta(box_id).get("value_stream")
-        assert vs, f"{box_id}: 没声明 value_stream"
-        assert f"'{vs}'" in HTML_PAGE, f"{box_id}: 价值流 {vs} 在 VS_PALETTE 里没登记"
+    def test_dashboard_and_workshop_share_the_declared_metadata(self, tmp_path):
+        """两端展示的价值流和成熟度均来自盒子声明。"""
+        data = dashboard_data(TaskRunStore(tmp_path / "runs.jsonl"))
+        stats = {b["box_id"]: b for b in data["box_stats"]}
+        boxes = {b["box_id"]: b for b in workshop_payload()["boxes"]}
+        for box_id, (definition, _) in BOX_REGISTRY.items():
+            declared = definition()
+            assert declared.value_stream
+            assert stats[box_id]["meta"]["value_stream"] == boxes[box_id]["value_stream"] == declared.value_stream
+            assert stats[box_id]["maturity"] == boxes[box_id]["maturity"] == declared.result.maturity
 
     def test_the_kanban_does_not_redeclare_domains(self):
         """看板层不许把协作边界名的值重新敲一遍
@@ -871,109 +805,6 @@ def _wiring(box_id: str) -> dict[str, list[str]]:
     from fulfillment_scopes import box_wiring
 
     return box_wiring(box_id)
-
-
-# ============================================================
-# 拓扑图的**摆法**：图例和标题住在图的边上，不横在图上面
-# ============================================================
-
-
-def _assert_the_legend_sits_under_the_map(html: str) -> None:
-    """图例 = **图下沿的一行小字**，不横在图上面，也不挤在左边那条里
-
-    **标题已经不画了**（「<范围> 协作范围的 BeeBox Map」+「环上 N 只…」那两行
-    说的都是画面已经说清楚的事）——所以这里只查图例 ✓。
-
-    三条规矩：
-    ① 图例在**图的下面**（`.radial-main` 那一列里，挨着画布）；
-    ② 图例**不在左边那条**里——那条是筛选条（视图 / 范围）的位置，
-       两件不相干的事挤在一列里，读图入口就被图例占了；
-    ③ 画布跟左边那条**平级**（侧栏不该把图挤到下面去）。
-    """
-    parents = _ClassParents(html)
-    p = parents.parent_of
-
-    assert "radial-main" in p.get("radial-foot", ()), (
-        "图例不在图的下面（现在挂在 %r 底下）——图例该待在图的下沿"
-        "（像论文的图注），不跟读图入口抢位置" % (p.get("radial-foot"),)
-    )
-    assert "radial-side" not in p.get("radial-foot", ()), (
-        "图例又回到左边那条里了——那条已经没有了"
-    )
-    assert "radial-side-title" not in p, (
-        "标题那一块已经去掉了（说的是画面已经说清楚的事）"
-    )
-    assert "radial-stage" in p.get("radial-main", ()), (
-        "图 + 图注那一列不在舞台上（现在挂在 %r 底下）" % (p.get("radial-main"),)
-    )
-    assert "radial-main" in p.get("radial-host", ()), (
-        "画布不在图 + 图注那一列里（现在挂在 %r 底下）" % (p.get("radial-host"),)
-    )
-    assert "radial-host" in p.get("radial-scale", ()), (
-        "缩放层不在画布宿主里（现在挂在 %r 底下）" % (p.get("radial-scale"),)
-    )
-
-
-def _render_radial_html() -> str:
-    """在 node 里真跑页面上的 renderRadial，把它吐出来的 HTML 拿回来
-
-    抄一份渲染逻辑到 Python 里再测 = **第二份事实**：
-    页面改了结构，守卫还在按老结构判，绿着说明不了任何事。
-    """
-    import shutil
-    import subprocess
-
-    from tests.test_web_kanban import _extract_js_function, _js_const
-
-    node = shutil.which("node")
-    if not node:
-        pytest.skip("没有 node，跳过拓扑摆法守卫")
-
-    from kanban.trigger import fulfillment_scope_layout
-
-    lay = fulfillment_scope_layout("WMS")
-    stats = [{"box_id": b, "meta": {"display_name": b}} for b in lay["boxes"]]
-    src = "\n".join(
-        [
-            _js_const(n)
-            for n in (
-                "RADIAL_CARD_W", "RADIAL_CARD_H", "RADIAL_GAP", "RADIAL_R_FACTOR",
-                "RADIAL_CHORD_SLACK", "STAR_GAP", "RADIAL_CENTER_CLEAR",
-                "RADIAL_ARC_SLACK", "RADIAL_CENTER_CARD_W", "RADIAL_CENTER_CARD_H",
-                "RADIAL_PAD", "FIELD_PAD", "CUBE_ALLOW",
-            )
-        ]
-        + [
-            _extract_js_function(n)
-            for n in (
-                "esc", "splitHandoffs", "polar", "rectExit", "handoffCurve",
-                "renderRadial",
-            )
-        ]
-        + [
-            # 立方体和链接只是**长相**，跟「谁挂在谁底下」没关系：
-            # 这里替掉它们，省得把整页 DOM 搬进 node。
-            "function compactCubeHtml(box) { return '<div class=\"cube-scene\"></div>'; }",
-            "function boxHref(id, scope, view) { return '/' + id; }",
-            "let _scopeFilter = 'WMS';",
-            "let _view = 'topology';",
-            "const STATS = " + json.dumps(stats, ensure_ascii=False) + ";",
-            "const LAYOUT = " + json.dumps(
-                {
-                    "ring": lay["ring"],
-                    "center": lay["center"],
-                    "shape": lay["shape"],
-                    "handoffs": [list(e) for e in lay["handoffs"]],
-                    "feeds_center": lay["feeds_center"],
-                    "feedback": [list(e) for e in lay["feedback"]],
-                },
-                ensure_ascii=False) + ";",
-            "console.log(renderRadial(LAYOUT, STATS, '<div>标题</div>'));",
-        ]
-    )
-    proc = subprocess.run([node, "-e", src], capture_output=True, text=True, timeout=60)
-    assert proc.returncode == 0, f"node 跑 renderRadial 失败：\n{proc.stderr}"
-    return proc.stdout
 
 
 class TestRadialLayoutIsDerived:
@@ -1129,195 +960,6 @@ class TestRadialLayoutIsDerived:
                         f"（{s} 在第 {pos[s]} 位，{d} 在第 {pos[d]} 位）"
                     )
 
-    @staticmethod
-    def _js_function(name):
-        """抠出页面上的一个 JS 函数（按花括号配平）"""
-        start = HTML_PAGE.index(f"\nfunction {name}(") + 1
-        i = HTML_PAGE.index("{", start)
-        depth = 0
-        for j in range(i, len(HTML_PAGE)):
-            if HTML_PAGE[j] == "{":
-                depth += 1
-            elif HTML_PAGE[j] == "}":
-                depth -= 1
-                if depth == 0:
-                    return HTML_PAGE[start : j + 1]
-        raise AssertionError(f"{name} 的花括号没配平")
-
-    def _split_handoffs(self, domain):
-        """用页面上的**真代码**跑一遍 splitHandoffs，返回它分出来的两类边
-
-        守卫自己抄一份 = 第二份事实：前端改了分法，
-        守卫还在按老算法算，绿着说明不了任何事。
-        """
-        import shutil
-        import subprocess
-
-        node = shutil.which("node")
-        if not node:
-            pytest.skip("没有 node，跳过接线分法守卫")
-
-        from kanban.trigger import fulfillment_scope_layout
-
-        lay = fulfillment_scope_layout(domain)
-        src = "\n".join([
-            self._js_function("splitHandoffs"),
-            "const LAYOUT = " + json.dumps(
-                {"ring": list(lay["ring"]), "handoffs": [list(e) for e in lay["handoffs"]]},
-                ensure_ascii=False) + ";",
-            "console.log(JSON.stringify(splitHandoffs(LAYOUT)));",
-        ])
-        proc = subprocess.run([node, "-e", src], capture_output=True, text=True, timeout=60)
-        assert proc.returncode == 0, f"node 跑 splitHandoffs 失败：\n{proc.stderr}"
-        return json.loads(proc.stdout.strip())
-
-    def test_every_handoff_is_either_a_chain_line_or_a_box_note(self):
-        """每条交接边，都得有个交代
-
-        环上相邻的那几条画成线（主链）；**跨位的那几条不画线**，
-        改成源盒上的一行字（「也交给 X」）。
-
-        为什么要守这条：**跨位的边不画线，但关系一条都不能少**。
-        悄悄不画 = 看板上「谁跟谁有关系」少了一条，而布局看上去是完整的——
-        这跟漏画一条边一模一样，只是更难发现（图上没有断线可看）。
-
-        所以判据是：**每条交接边，要么在「画成线」那一类，
-        要么在「写在盒子上」那一类**，两类合起来正好是全部。
-        """
-        from kanban.trigger import fulfillment_scope_layout
-
-        checked = 0
-        for domain in self._domains():
-            lay = fulfillment_scope_layout(domain)
-            if lay["layout"] != "radial":
-                continue
-            split = self._split_handoffs(domain)
-            lines = {tuple(e) for e in split["lines"]}
-            badges = {(src, dst) for src, dsts in split["badges"].items() for dst in dsts}
-            declared = {tuple(e) for e in lay["handoffs"]}
-
-            # **「跨位」的判据在这里独立算一遍**（不抄前端的），
-            # 否则守卫会变成空守卫：把边全塞进「画成线」那一类，
-            # 「一条都有交代」照样成立——而角标没了，图上就少了几条关系，
-            # 布局看上去还是完整的。
-            chain_pairs = {
-                (lay["ring"][i], lay["ring"][i + 1])
-                for i in range(len(lay["ring"]) - 1)
-            }
-            cross = {e for e in declared if e not in chain_pairs}
-            assert cross <= badges, (
-                f"{domain!r}: 跨位的交接 {sorted(cross)} 没有写在盒子上——"
-                f"它们会被画成横穿整张图的线（端点交替时弦必然相交）"
-            )
-            assert chain_pairs & declared <= lines, (
-                f"{domain!r}: 环上相邻的交接 {sorted(chain_pairs & declared)} "
-                f"没有画成线——主链断了"
-            )
-            assert lines | badges == declared, (
-                f"{domain!r}: 交接边 {len(declared)} 条，"
-                f"画成线的 {len(lines)} 条 + 写在盒子上的 {len(badges)} 条，"
-                f"合起来对不上：多出来 {declared - (lines | badges)}，"
-                f"少了 { (lines | badges) - declared }"
-            )
-            assert not (lines & badges), (
-                f"{domain!r}: 有边既画成线又写在盒子上——那是画了两遍"
-            )
-            checked += len(declared)
-        assert checked, "一个协作边界的交接边都没算到——这条守卫没在守任何东西"
-
-    def test_the_box_note_names_the_target_box(self):
-        """盒子上那行字，要写目标盒的**显示名**（不是内部 id）
-
-        写 box_id 的话，读者看到的是「也交给 wms_testing_box」——
-        那是内部标识，业务方看不懂。
-
-        **名字分两行**（「也交给」一行、目标盒名一行）：
-        一行的话整条 ≈146px，横在卡片中间就会压到「往下一只盒子」
-        的那条连线——线被盖掉一截，读起来像线断了。
-        """
-        from tests.test_web_kanban import _strip_js_comments
-
-        code = _strip_js_comments(HTML_PAGE)
-        assert "也交给" in code, "跨位的交接没写在盒子上"
-        assert "display_name" in code, "盒子上的那行字没取显示名"
-        # 显示名要跟目标盒对上，而不是随便写一个名字
-        assert "byId[t].meta.display_name" in code, (
-            "盒子上的那行字没跟目标盒对上——写的是硬编码的名字"
-        )
-        # 两行：前缀一行、名字一行（宽度才压得住连线）
-        assert 'class="box-extra-lead"' in code, (
-            "角标的前缀没单独一行——一行的话会横在连线上"
-        )
-        assert 'class="box-extra-name"' in code, (
-            "角标的目标盒名没单独一行"
-        )
-
-    def test_the_legend_sits_under_the_map(self):
-        """图例 = **图下沿的一行小字**，不横在图上面
-
-        为什么守这条：这张图的宽高接近 1，装它的容器却是宽扁的——
-        **竖向才是瓶颈**。图例横在图上面 = 白吃掉一整行竖向空间，
-        图就得缩一截才塞得下（缩小的图看不清接线）；
-        而「看不完的图」比「小图」更容易让人以为「就这些了」。
-
-        放在图的下沿（论文的图注位置）：不跟读图入口抢地方，
-        又紧挨着它解释的那张图。左边那条留给**筛选条**。
-
-        判据跑的是**真代码**：把页面上的 renderRadial 原样抠出来在 node 里跑，
-        看它吐出来的结构（谁挂在谁底下）。
-        """
-        html = _render_radial_html()
-        _assert_the_legend_sits_under_the_map(html)
-        # 「并排」那条规则没有了：筛选条改成浮层，图不再跟谁并排，
-        # 于是**按容器宽度判断并排**这件事也不存在了。
-        # 剩下的是同一件事的另一半：容器窄的时候，图要能**横向滚**，
-        # 而不是被压扁（压扁的图看不清接线）。
-        assert ".radial-host {" in HTML_PAGE and "overflow-x: auto" in HTML_PAGE, (
-            "窄容器时图要能横向滚——被压扁的图看不清接线"
-        )
-
-    def test_the_legend_hangs_under_the_scope_frame_without_eating_height(self):
-        """图注贴在 Scope 虚线框**正下方**，而且**不占高度**
-
-        两条：
-        ① 位置**量出来**（框底 + 6px），不写死像素——
-           框的形状随协作范围变（环 / 星），写死就会错位；
-        ② **绝对定位**：图注在流里的话，它就吃掉画面的高度，
-           图得缩一截（图 0.753 → 0.730）。
-           浮在框下面正好——框底下本来就是空带。
-        """
-        from tests.test_web_kanban import _extract_js_function, _strip_js_comments
-        code = _strip_js_comments(HTML_PAGE)
-        assert ".radial-foot {" in code and "position: absolute" in code, (
-            "图注要绝对定位——在流里它就吃掉画面的高度"
-        )
-        fit = _extract_js_function("fitRadial")
-        assert ".edge-field" in fit, (
-            "图注的位置得按 Scope 虚线框来量（框底 + 6px）"
-        )
-        assert "foot.style.top" in fit, (
-            "图注的 top 得由 JS 按框底实测算，不能写死"
-        )
-
-    def test_the_layout_guard_is_not_empty(self):
-        """把图例挪回左边那条里，这一栏必须报红
-
-        守卫自己也会退化：判据写松了，就成了一条永远绿着的假把式。
-        所以这里**故意喂一份坏结构**（图例回到左边那条里），
-        它必须拒。
-        """
-        broken = (
-            '<div class="radial-wrap"><div class="radial-stage">'
-            '<div class="radial-side">'
-            '<div class="radial-foot"><span>交接</span></div>'
-            '</div>'
-            '<div class="radial-main"><div class="radial-host">'
-            '<div class="radial-scale"></div></div></div>'
-            '</div></div>'
-        )
-        with pytest.raises(AssertionError):
-            _assert_the_legend_sits_under_the_map(broken)
-
     def test_the_main_chain_is_never_cyclic(self):
         """协作边界声明的交接边组成的**主干必须无环**——有环就是有人把闭环声明错了
 
@@ -1466,59 +1108,16 @@ class TestRadialLayoutIsDerived:
             )
             assert len(drawn) == len(set(drawn)), f"{domain!r}: 反馈边画了重复"
 
+    @requires_checkout
     def test_the_frontend_names_no_box(self):
-        """前端一个 box_id 字面量都不许有——中心尤其不许
-
-        布局的数据全部来自服务端 layout。前端要是认得某只盒子的名字，
-        那它就有能力决定「谁在中心」，而那件事属于接线。
-        """
-        offenders = [b for b in BOX_REGISTRY if b in HTML_PAGE]
-        assert not offenders, (
-            f"看板前端里出现了写死的 box_id：{offenders}——"
-            f"如果是为了指定中心，那是 BOX_META 的老毛病换了个位置"
-        )
-
-    def test_every_card_and_edge_carries_the_marks_snapping_needs(self):
-        """每张卡、每条边都必须带身份标记，否则吸附会**静默**失效
-
-        连线端点是渲染后按真实 DOM 量出来的（立方体多大、在卡里偏多少，
-        JS 猜不出来也不该猜）。量的时候靠 `data-box` 认盒子、
-        靠 `data-from`/`data-to` 认边的两头。
-
-        标记一丢，`snapRadialEdges` 找不到对应元素就直接跳过——
-        不报错、不变红，线退回按那张看不见的透明卡片边框算，
-        于是又「两端各悬空半个盒子」。这是本项目的老病：算了却看不见。
-
-        所以这里守的是**两半**：渲染端必须发出这些标记，吸附端必须真的
-        按这些标记去找盒子。只查一半的话，另一半被拆掉照样全绿。
-
-        两类边都要查：只看「有没有 data-from」会漏掉只给其中一类挂标记
-        的写法，于是那类边静默退回估算位置，另一类照常吸附——
-        看板上就是「一半线接着，一半线悬着」，没有报错。
-        """
-        assert '\'" data-box="\' + esc(id) + \'"' in HTML_PAGE, (
-            "环形视图的卡片没发 data-box——连线吸附会静默失效，"
-            "线会退回挂在透明卡片边框上，看起来就是没接上"
-        )
-        for cls in ("edge-handoff", "edge-feed"):
-            i = HTML_PAGE.index('class="edge ' + cls + '"')
-            # 切出这条边所属的那一句 edges.push(...)，不靠「往前看多少个字符」
-            stmt = HTML_PAGE[HTML_PAGE.rfind("edges.push(", 0, i):i]
-            for attr in ("data-from=", "data-to="):
-                assert attr in stmt, (
-                    f"{cls} 这条边没带 {attr}——snapRadialEdges 会跳过它，"
-                    f"它的端点就不会吸附到看得见的盒子上，而且不会报任何错"
-                )
-        for frag, why in [
-            ("snapRadialEdges();", "吸附函数定义了却没被调用——线永远停在估算位置上"),
-            ("getAttribute('data-box')", "吸附端不按 data-box 找盒子"),
-            ("getAttribute('data-from')", "吸附端不按 data-from 找边的起点"),
-            ("getAttribute('data-to')", "吸附端不按 data-to 找边的终点"),
-        ]:
-            assert frag in HTML_PAGE, (
-                f"{why}（缺：{frag}）——连线端点就不会吸附到看得见的盒子上，"
-                f"表现为线两头各悬空半个盒子，而且不会报任何错"
-            )
+        """接线和中心由后端声明决定，前端无需引用任何特定的盒子 ID。"""
+        frontend = REPO / "frontend" / "src"
+        files = sorted(frontend.rglob("*.ts")) + sorted(frontend.rglob("*.tsx"))
+        assert files
+        for path in files:
+            source = path.read_text(encoding="utf-8")
+            offenders = [box_id for box_id in BOX_REGISTRY if box_id in source]
+            assert not offenders, f"{path.name} 写死了盒子 ID {offenders}"
 
 
 # 注：这一组守卫以前自己带了一套条件解析的小工具

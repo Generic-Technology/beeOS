@@ -136,17 +136,13 @@ class TestTheScaffoldedBoxPassesTheRealGuards:
         )
 
     def test_the_kanban_still_accepts_it(self, scaffolded):
-        """注册进去之后，看板层不许因此变红
-
-        （看板不许自己持有「每只盒子是什么」——它从注册表读。
-        新盒子一注册，看板的分范围、渲染器回退都得照样成立。）
-        """
+        """新盒子注册后，清单和体检台都应提供声明的产物视图，执行器也应可用。"""
         from tests.test_box_standard import (
             TestArtifactView,
             TestRegistryCoverage,
         )
 
-        TestArtifactView().test_declared_views_all_have_a_renderer_or_fall_back()
+        TestArtifactView().test_manifest_and_workshop_expose_the_declared_artifact_view()
         TestRegistryCoverage().test_every_registered_box_has_a_runner()
 
     def test_its_readme_counts_match_its_definition(self, scaffolded, tmp_path):

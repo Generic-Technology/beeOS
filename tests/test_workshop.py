@@ -170,13 +170,16 @@ class TestHealthEndpoints:
                 assert resp.headers["Cache-Control"] == "no-cache"
                 assert resp.read().decode("utf-8") == entry
 
-    def test_missing_build_offers_instructions_and_keeps_console_fallback(self, server_url):
-        with pytest.raises(urllib.error.HTTPError) as error:
-            urllib.request.urlopen(f"{server_url}/workshop")
-        assert error.value.code == 503
-        assert b"npm --prefix frontend run build" in error.value.read()
-        with urllib.request.urlopen(server_url) as resp:
-            assert b"BeeOS Fulfillment Center" in resp.read()
+    def test_missing_build_offers_instructions_and_keeps_apis_available(self, server_url):
+        for path in ("/", "/index.html", "/workshop", "/workshop/"):
+            with pytest.raises(urllib.error.HTTPError) as error:
+                urllib.request.urlopen(server_url + path)
+            assert error.value.code == 503
+            assert b"npm --prefix frontend run build" in error.value.read()
+        for path in ("/api/data", "/api/workshop"):
+            with urllib.request.urlopen(server_url + path) as resp:
+                assert resp.headers.get_content_type() == "application/json"
+                assert json.load(resp)["boxes"]
 
     @pytest.mark.parametrize("path", ["/workshop", "/api/workshop"])
     def test_the_workshop_is_read_only(self, server_url, path):

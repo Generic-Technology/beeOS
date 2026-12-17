@@ -1,7 +1,7 @@
 """tests.test_metrics - 盒子声明的指标是不是真在跑
 
 这条链要成立，四个环节都得通：
-    definition.metrics 声明 → 每次履约落盘实测信号 → 按窗口聚合 → 看板渲染
+    definition.metrics 声明 → 每次履约落盘实测信号 → 按窗口聚合 → 看板和体检台 API
 
 以前只做得到第一环：5 个指标写得挺漂亮，看板一个字不显示。
 这组测试盯的是第二三四环，以及两头都不漏：
@@ -24,9 +24,10 @@ from boxes.wms_requirement import get_definition as get_capture_definition
 from boxes.wms_requirement.measure import COMPUTERS as CAPTURE_COMPUTERS
 from core import metrics as m
 from kanban.trigger import METRIC_COMPUTERS, box_metrics_readings, trigger_task
-from kanban.web import HTML_PAGE
+from kanban.web import dashboard_data
 from runtime.store import TaskRunStore
 from tests.conftest import stub_compliant_llm
+from workshop import workshop_payload
 
 
 CAPTURE = "wms_requirement_box"
@@ -293,8 +294,6 @@ class TestDirection:
         f = readings["llm_call_failure_rate"]
         assert f["direction"] == "lower_is_better"
         assert f["actual"] == 0.0 and f["target"] == 2.0
-        # 达标判定在渲染层，但方向必须从读数里拿得到
-        assert "m.direction === 'lower_is_better'" in HTML_PAGE
 
     def test_latency_metrics_declare_lower_is_better(self):
         for r in box_metrics_readings(CAPTURE, []):
@@ -311,20 +310,17 @@ class TestDirection:
         assert {n for n in names if readings[n]["direction"] == "higher_is_better"} == names
 
 
-# ============================================================
-# 看板渲染
-# ============================================================
-
-
-class TestKanbanRendering:
-    def test_html_carries_the_metrics_renderer(self):
-        assert "renderBoxMetrics" in HTML_PAGE
-        assert "ctx-metrics" in HTML_PAGE
-
-    def test_unmeasured_renders_as_untested_not_zero(self):
-        """actual 为 None 画成「未测」——画成 0 就是谎报质量"""
-        assert "未测" in HTML_PAGE
-
-    def test_latency_target_is_rendered_in_human_units(self):
-        """target 常是 3600 / 7200 秒，直接显示 3600s 没人读得下去"""
-        assert "'h'" in HTML_PAGE or ".toFixed(1) + 'h'" in HTML_PAGE
+class TestMetricPayloads:
+    def test_dashboard_and_workshop_preserve_units_targets_and_missing_values(self, tmp_path):
+        """尚未观测和实测为零是两种不同的读数。"""
+        store = TaskRunStore(tmp_path / "metrics.jsonl")
+        data = dashboard_data(store)
+        dashboard = {b["box_id"]: b["box_context"]["metrics"] for b in data["box_stats"]}
+        workshop = {b["box_id"]: b["metrics"] for b in workshop_payload(store)["boxes"]}
+        for box_id in METRIC_COMPUTERS:
+            readings = box_metrics_readings(box_id, [])
+            assert dashboard[box_id] == workshop[box_id] == readings
+            for reading in readings:
+                assert reading["actual"] is None
+                assert reading["unit"] and reading["target"] is not None
+                assert reading["direction"] in {"lower_is_better", "higher_is_better"}

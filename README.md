@@ -43,7 +43,7 @@ python -m kanban.web
 
 如使用更高版本 Python，请将 `python3.11` 替换为对应解释器命令。
 打开 [履约控制台](http://localhost:8765) 查看任务、拓扑、履约评测和调用记录。打开 [Workshop 体检台](http://localhost:8765/workshop) 检查声明。
-Python 服务直接托管两个页面的构建产物。没有构建产物时，首页回退到原版看板，体检台提示先构建前端，体检 API 仍可使用。开发与浏览器测试见[控制台说明](kanban/README.md)。
+Python 服务直接托管两个页面的构建产物。缺少构建产物时，对应页面返回 HTTP 503 并提示构建，JSON API 仍可使用。开发与浏览器测试见[控制台说明](kanban/README.md)。
 新安装尚无履约历史，可在下方示例运行后刷新看板。停止服务使用 `Ctrl+C`；端口被占用时可用 `python -m kanban.web --port 8766`。
 
 启动页面和下方手工输入示例**不需要模型密钥**。自然语言抽取、WMS 概念绑定、照片识别等能力需要 LLM，见[模型配置](#模型配置)。
@@ -137,7 +137,8 @@ flowchart LR
 | `boxes/` | 业务定义、处理实现与指标计算 |
 | `fulfillment_scopes/` | 协作边界：成员、交接与反馈关系 |
 | `runtime/` | 执行、验收、恢复与持久化 |
-| `kanban/` / `workshop/` | 运行观察与声明体检 |
+| `frontend/` | 控制台与体检台的 Web 界面，使用 React 和 TypeScript |
+| `kanban/` / `workshop/` | 运行观察、声明体检、JSON API 与静态文件托管 |
 
 ## 成熟度与限制
 
@@ -187,10 +188,12 @@ python -m kanban.web
 
 ```bash
 python -m pytest tests/ -q
+npm --prefix frontend test
 python -m kanban.cli
 python scripts/new_box.py --help
 ```
 
+Python 测试验证服务与数据契约，Playwright 测试使用构建后的页面验证浏览器交互。首次运行浏览器测试请参阅[环境准备](kanban/README.md#四区控制台)。
 测试中的 LLM 桩用于隔离外部服务，测试通过不等于真实模型与生产环境已经验证。
 欢迎通过 [GitHub Issues](https://github.com/Generic-Technology/beeOS/issues) 报告问题、讨论场景和提出合作需求，通过 Pull Request 提交改进。
 报告问题时请附复现步骤、Python 版本与必要的脱敏日志；不要公开密钥或业务隐私数据。
@@ -304,9 +307,11 @@ python scripts/new_box.py --help
   - `llm.py` — LLM 客户端（只管传输与解析，业务提示词由调用方给）
   - `README.md` — 运行时内部机制说明（状态机 / 恢复 / Queen 边界）
 
+- **`frontend/`** 是 Web 前端唯一的源码目录。控制台和体检台共用 React、TypeScript 和 Vite，浏览器测试位于 `frontend/tests/`。
+
 - **`kanban/`** — 运行面板（CLI + Web + task 投料口）
   - `cli.py` — CLI 看板（`python -m kanban.cli`）
-  - `web.py` — Web 看板（`python -m kanban.web`，HTTP server + HTML + JS）
+  - `web.py` — HTTP 服务（`python -m kanban.web`），提供 JSON API 并托管前端构建产物
   - `trigger.py` — 投料口（`BOX_REGISTRY` + `trigger_task`：校验 → 执行 → 验收 → 落盘）
   - `catalog.py` — 把注册表里的材料攒成「一只盒子」（体检台的数据源）
 

@@ -281,7 +281,7 @@ export default function Topology({ boxes, layout, view, selected, onSelect }: Pr
               const p = endpoint(a, b)
               const q = endpoint(b, a)
               return <line key={a.id + b.id + kind} className={`topo-edge ${kind}`}
-                x1={p.x} y1={p.y} x2={q.x} y2={q.y}
+                data-from={a.id} data-to={b.id} x1={p.x} y1={p.y} x2={q.x} y2={q.y}
                 stroke={connections[kind].color} markerEnd={`url(#${marker + kind})`} />
             })}
           </svg>

@@ -18,7 +18,7 @@ export default defineConfig({
     configurePreviewServer: workshopRoute,
   }],
   server: {
-    proxy: { '/api': backend, '/vendor': backend },
+    proxy: { '/api': backend },
   },
   build: {
     rollupOptions: { input: ['index.html', 'workshop.html'] },
