@@ -232,16 +232,19 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 | --- | --- | --- |
 | `order_id` | 履约单 ID | 主键，沿用 `task_run_id` |
 | `task_item_id` | 任务子项 ID | 必填外键，引用 `beeos_task_item.task_item_id` |
+| `task_id` | 任务 ID | 冗余存储所属任务，与所属子项的 `task_id` 保持一致，便于按任务查询 |
 | `beebox_id` | 承接盒子 | 承接该履约单的 BeeBox |
 | `beebox_version` | 盒子版本 | 锁定履约时该 BeeBox 的声明与实现版本，版本引用必须可解析 |
 | `beeline_id` | 作业路线 ID | 锁定该履约单使用的 Beeline |
 | `beeline_version` | 作业路线版本 | 锁定该 Beeline 的版本，版本引用必须可解析 |
-| `status` | 履约状态 | 由履约单自身状态机维护 |
+| `order_status` | 履约状态 | 由履约单自身状态机维护 |
 | `version` | 并发版本 | 乐观锁，受控更新时递增 |
+| `order_ext_json` | 履约单扩展信息 | 可选的 JSON 对象，保存特定业务的补充属性，避免重复存储已有字段 |
 | `created_at` | 创建时间 | 履约单受理时间 |
 | `updated_at` | 更新时间 | 最近一次变更的时间，创建时与 `created_at` 相同 |
 | `started_at` | 首次开始时间 | 首次进入执行的时间 |
-| `finished_at` | 最终结束时间 | 进入终态时写入，其他状态下为空 |
+| `completed_at` | 完成时间 | 进入终态时写入，其他状态下为空（与 `beeos_task`、`beeos_task_item` 命名一致） |
+| `is_deleted` | 逻辑删除标记 | 布尔值，默认 `false`。标记为 `true` 后常规查询隐藏该履约单；保留原状态、完成时间和关联记录 |
 
 旧稿倾向同号多行。拆开当前状态与历史事件后，看板计数有唯一的履约单作为依据。替代方案见 §5。
 
@@ -370,14 +373,14 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 当前[执行器](../runtime/executor.py)在路线走完时将 TaskRun 转为 `completed`，[状态机](../runtime/models.py)随即填写 `finished_at`。
 [产出核验](../runtime/finalize.py)和[验收](../runtime/acceptance.py)还会检查这个状态。直接把这一时刻的 TaskRun 保存为履约单终态，接管者会漏掉尚未完成的核验和验收。
 
-本轮提议由履约单的 `status` 表示能否推进，由已提交检查点的 `continuation` 表示从哪里继续。单盒路线结束后分两步提交。
+本轮提议由履约单的 `order_status` 表示能否推进，由已提交检查点的 `continuation` 表示从哪里继续。单盒路线结束后分两步提交。
 
 1. 最后一个操作完成时，保存完整输出和 `continuation=finalize_output`。履约单仍为 `running`。恢复后执行产出结构检查、盒级核验和声明要求的业务对象认领。
 2. 核验通过且认领条件满足后，保存核验证据、结果引用和 `continuation=evaluate_acceptance`。履约单仍为 `running`，恢复后只做验收。
 
 核验或认领失败时禁止交付。小票试点中，若失败不可重试或已耗尽预算，在同一事务中记录失败事件、置单为 `failed`、写入结束时间并释放租约，避免接管者反复核验。存在未决外部写入时，先按 §4.4 核对。
 
-实现时要把现有核验和验收的入口条件改为检查相应阶段是否就绪。只有履约单进入终态时才填写 `finished_at`，等待人工期间保持为空。
+实现时要把现有核验和验收的入口条件改为检查相应阶段是否就绪。只有履约单进入终态时才填写 `completed_at`，等待人工期间保持为空。
 
 | 情况 | 提议的提交边界 |
 | --- | --- |
