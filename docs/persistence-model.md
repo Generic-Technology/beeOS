@@ -259,7 +259,7 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 | --- | --- | --- |
 | `process_record_id` | 过程记录 ID | 主键 |
 | `order_id` | 履约单 ID | 必填外键，引用 `beeos_task_fulfillment_order.order_id` |
-| `op_path` | 操作路径 | 必填；beeline 内操作按组件路径填写；内置操作使用 `@finalize_output`、`@acceptance`、`@decision` |
+| `op_id` | 操作 ID | 必填；beeline 内操作使用 `Operation.op_id`（整棵 beeline 内唯一）；内置操作使用保留值 `@finalize_output`、`@acceptance`、`@decision` |
 | `op_status` | 操作状态 | `running` / `succeeded` / `failed` / `skipped` / `waiting` |
 | `started_at` | 开始时间 | 本次尝试开始时间 |
 | `finished_at` | 结束时间 | 本次尝试结束时间；`running` 时为空 |
@@ -297,7 +297,7 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 | 任务 | 主键 `task_id`，联合唯一索引 `(biz_source, biz_type, biz_id)` 覆盖逻辑删除记录 | 业务申请编号、业务类型、来源、任务类型、任务状态、创建时间 |
 | 子项 | 所属任务与 `item_key` 组合唯一 | 任务下全部子项，含未开单子项 |
 | 履约单 | 主键 `order_id` 唯一，关联有效子项 | 子项历史、状态、盒子 |
-| 过程记录 | 每条记录归属一张履约单，按操作路径记录操作尝试 | 按操作路径与操作状态查询过程 |
+| 过程记录 | 每条记录归属一张履约单，按 `op_id` 记录操作尝试 | 按 `op_id` 与操作状态查询过程 |
 | 结果记录 | 同单 `result_key` 唯一，来源事件必须属于本单 | 单据产物、资产版本、外部动作回执 |
 
 记录序号解决排序问题，重复请求仍需按业务动作标识判重。
