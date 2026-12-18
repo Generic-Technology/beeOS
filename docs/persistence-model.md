@@ -259,6 +259,10 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 | --- | --- | --- |
 | `process_record_id` | 过&#8288;程&#8288;记&#8288;录&nbsp;ID | 主键 |
 | `order_id` | 履&#8288;约&#8288;单&nbsp;ID | 必填外键，引用 `beeos_task_fulfillment_order.order_id` |
+| `beebox_id` | 承&#8288;接&#8288;盒&#8288;子 | 承接该过程记录所属履约单的 BeeBox |
+| `beebox_version` | 盒&#8288;子&#8288;版&#8288;本 | 锁定的 BeeBox 声明与实现版本，版本引用必须可解析 |
+| `beeline_id` | 作&#8288;业&#8288;路&#8288;线&nbsp;ID | 该履约单使用的 Beeline |
+| `beeline_version` | 作&#8288;业&#8288;路&#8288;线&#8288;版&#8288;本 | 锁定的 Beeline 版本，版本引用必须可解析 |
 | `op_id` | 操&#8288;作&nbsp;ID | 必填；beeline 内操作使用 `Operation.op_id`（整棵 beeline 内唯一）；内置操作使用保留值 `@finalize_output`、`@acceptance`、`@decision` |
 | `op_status` | 操&#8288;作&#8288;状&#8288;态 | `running` / `succeeded` / `failed` / `skipped` / `waiting` |
 | `started_at` | 开&#8288;始&#8288;时&#8288;间 | 本次尝试开始时间 |
