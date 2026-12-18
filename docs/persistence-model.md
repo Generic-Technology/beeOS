@@ -265,6 +265,8 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 | `beeline_version` | 作&#8288;业&#8288;路&#8288;线&#8288;版&#8288;本 | 锁定的 Beeline 版本，版本引用必须可解析 |
 | `op_id` | 操&#8288;作&nbsp;ID | 必填；beeline 内操作使用 `Operation.op_id`（整棵 beeline 内唯一）；内置操作使用保留值 `@finalize_output`、`@acceptance`、`@decision` |
 | `op_status` | 操&#8288;作&#8288;状&#8288;态 | `running` / `succeeded` / `failed` / `skipped` / `waiting` |
+| `input` | 输&#8288;入 | 本次操作尝试的输入内容或引用 |
+| `expected_result` | 预&#8288;期&#8288;交&#8288;付&#8288;物 | 本次操作期望产出的内容或结构 |
 | `started_at` | 开&#8288;始&#8288;时&#8288;间 | 本次尝试开始时间 |
 | `finished_at` | 结&#8288;束&#8288;时&#8288;间 | 本次尝试结束时间；`running` 时为空 |
 | `process_ext_json` | 过&#8288;程&#8288;扩&#8288;展&#8288;信&#8288;息 | 可选的 JSON 对象，保存特定业务的补充属性，避免重复存储已有字段 |
