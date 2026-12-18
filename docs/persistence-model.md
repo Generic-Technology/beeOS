@@ -255,17 +255,17 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 产出核验、验收与人工判定也视为操作，使用内置保留路径 `@finalize_output`、`@acceptance`、`@decision`，与普通 op 共用同一套字段。
 同一 op 的多次尝试各占一行，按需从记录中汇总操作耗时与重试次数。
 
-| 字段 | 含义与约束 |
-| --- | --- |
-| `process_record_id` | **过程记录 ID**：主键 |
-| `order_id` | **履约单 ID**：必填外键，引用 `beeos_task_fulfillment_order.order_id` |
-| `op_id` | **操作 ID**：必填；beeline 内操作使用 `Operation.op_id`（整棵 beeline 内唯一）；内置操作使用保留值 `@finalize_output`、`@acceptance`、`@decision` |
-| `op_status` | **操作状态**：`running` / `succeeded` / `failed` / `skipped` / `waiting` |
-| `started_at` | **开始时间**：本次尝试开始时间 |
-| `finished_at` | **结束时间**：本次尝试结束时间；`running` 时为空 |
-| `created_at` | **创建时间**：记录写入时间 |
-| `updated_at` | **更新时间**：记录最近一次变更时间，创建时与 `created_at` 相同 |
-| `is_deleted` | **逻辑删除标记**：布尔值，默认 `false`；标记为 `true` 后常规查询隐藏该记录，保留原状态与关联数据 |
+| 字段 | 中&#8288;文&#8288;名&#8288;称 | 含义与约束 |
+| --- | --- | --- |
+| `process_record_id` | 过&#8288;程&#8288;记&#8288;录&nbsp;ID | 主键 |
+| `order_id` | 履&#8288;约&#8288;单&nbsp;ID | 必填外键，引用 `beeos_task_fulfillment_order.order_id` |
+| `op_id` | 操&#8288;作&nbsp;ID | 必填；beeline 内操作使用 `Operation.op_id`（整棵 beeline 内唯一）；内置操作使用保留值 `@finalize_output`、`@acceptance`、`@decision` |
+| `op_status` | 操&#8288;作&#8288;状&#8288;态 | `running` / `succeeded` / `failed` / `skipped` / `waiting` |
+| `started_at` | 开&#8288;始&#8288;时&#8288;间 | 本次尝试开始时间 |
+| `finished_at` | 结&#8288;束&#8288;时&#8288;间 | 本次尝试结束时间；`running` 时为空 |
+| `created_at` | 创&#8288;建&#8288;时&#8288;间 | 记录写入时间 |
+| `updated_at` | 更&#8288;新&#8288;时&#8288;间 | 记录最近一次变更时间，创建时与 `created_at` 相同 |
+| `is_deleted` | 逻&#8288;辑&#8288;删&#8288;除&#8288;标&#8288;记 | 布尔值，默认 `false`；标记为 `true` 后常规查询隐藏该记录，保留原状态与关联数据 |
 
 **写入与流转**
 
