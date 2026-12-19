@@ -35,7 +35,7 @@
 | 连接配置 | 连接串由环境变量 `BEEOS_DATABASE_URL` 提供，不写入代码仓库或日志 |
 | 驱动与迁移 | `psycopg` 驱动；按版本编号的 SQL 迁移文件 + `schema_version` 表，迁移在单事务中执行；不引入 ORM |
 | ID 与时间 | 主键由应用生成 UUID v4（存 PostgreSQL `uuid`）；所有时间字段用 `timestamptz`，存 UTC |
-| 事务与并发 | 隔离级别 `READ COMMITTED`；一次状态变更与对应过程/结果记录在同一事务提交；履约单用 `version` 乐观锁做条件更新；同一履约单的互斥执行由 PostgreSQL 会话级 advisory lock 保证，不写入表字段（§3.3） |
+| 事务与并发 | 隔离级别 `READ COMMITTED`；一次状态变更与对应过程/结果记录在同一事务提交；任务、子项与履约单用 `version` 乐观锁做条件更新；同一履约单的互斥执行由 PostgreSQL 会话级 advisory lock 保证，不写入表字段（§3.3） |
 | 与旧 runtime 的关系 | 新 runtime 只写 PostgreSQL，不再写 JSONL；旧 JSONL 退为只读历史（§6）。**不沿用旧 runtime 的 9 状态枚举**，新模型状态以本文枚举为准 |
 
 ## 1. 当前实现与缺口
@@ -68,7 +68,7 @@ Task  任务
 ### 2.1 子项如何划分
 
 Task Item 必须由 Task 拆解派生。每个 Item 有自己的交付目标、状态机、调度条件和验收结论。
-本轮提议一个 Item 绑定一只 BeeBox 的确定版本；作业路线由履约单锁定。需要不同盒子独立履约、验收的工作拆成多个 Item，
+本轮提议一个 Item 绑定一只 BeeBox；版本与作业路线由履约单锁定。需要不同盒子独立履约、验收的工作拆成多个 Item，
 通过 `pre_item` 表达依赖。BeeBox 内部的 Operation 仍记在过程层。
 
 以“优化商品 A、B、C 的自然搜索落地页”为例。假设每个商品的诊断报告和页面改写分别由两只盒子交付并独立验收。
@@ -147,9 +147,11 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 **状态流转（已定；评测路径的实现见 §4.3）**。常规路径为「任务已创建 → 已拆解任务子项 → 履约中 → 履约完成 → 履约评测中 → 履约评测完成 → 任务已完成」。
 履约和评测各自完成时，`finished_at` 仍为空。失败后的重试、最终完成条件及评测是否必经，留待第二阶段评审。
 
+**第一阶段（单盒直投）的任务流转**：不启用任务级评测，`evaluation_*` 三态保留但第一阶段不进入。`decomposed` →（首张履约单开始执行）`fulfillment_in_progress` →（唯一子项验收通过）`fulfillment_completed` →（同一事务确认全部必需子项完成、无未决外部动作）`completed` 并写入 `finished_at`；当前方案无法继续时进入 `fulfillment_failed`；取消进入 `cancelled`。第二阶段启用任务级评测后，`fulfillment_completed` 之后按常规路径转入评测两态，`evaluation_completed` 之后才进入 `completed`。
+
 **并发更新与管理动作（已定）**
 
-- **版本校验**。更新任务时同时核对 `task_id`、预期 `version`、允许的原状态和删除标记。成功时在同一事务内提交变更、递增版本并更新 `updated_at`。冲突时重读并重新判断，禁止覆盖已提交的决定。任务版本与履约单版本各自独立。
+- **版本校验**。更新任务时同时核对 `task_id`、预期 `version`、允许的原状态和删除标记。成功时在同一事务内提交变更、递增版本并更新 `updated_at`。冲突时重读并重新判断，禁止覆盖已提交的决定。任务、子项与履约单版本各自独立。
 - **暂停与恢复**。暂停期间停止新开单和新执行步骤，恢复后遵守原单的等待条件和已完成操作。单张履约单等待人工判定或一次操作失败，都不直接改变整个任务的状态。看板可同时显示「履约暂停」和「已完成 6/10」。
 - **取消**。获授权者可以取消非终态任务。取消与完成并发时只有一方能提交，两个终态之间不可互转。取消后停止拆解、开单、履约推进和评测，保留已产生的资产与历史。已发出的外部动作仍须核对和留证，迟到回执不能重新激活任务。
 - **逻辑删除**。仅允许对 `completed` 或 `cancelled` 任务执行。设置 `is_deleted=true` 时保留原状态、完成时间和关联记录。常规列表排除已删除任务，受理查重、授权审计与未决外部动作核对仍须识别这些记录。
@@ -158,7 +160,7 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 
 **已定**（多子项拆解与调度在第二阶段实现，字段与状态先行保留）。一行代表同一业务申请中一个可独立验收的交付目标。拆分时先问「哪一项交付可以单独算完成」。
 例如一次申请优化三个商品的落地页，按商品分别验收就拆成三个子项。
-一个子项绑定一只 BeeBox 的确定版本；作业路线由履约单锁定，需要不同盒子独立履约、验收的工作拆成多个子项。
+一个子项绑定一只 BeeBox；版本与作业路线由履约单锁定，需要不同盒子独立履约、验收的工作拆成多个子项。
 若商品 A 的中、英文页面分别验收，A 对应两个子项，两个子项可以关联同一个商品编号。
 
 **字段**
@@ -172,11 +174,11 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 | `item_name` | 子项名称 | 用于看板展示，例如「优化商品 A 的中文落地页」 |
 | `item_desc` | 子项描述 | 可选，补充该项的范围和特殊要求 |
 | `pre_item` | 前置子项 | 前置子项的 `task_item_id` 列表，同任务内取值；空数组表示无依赖，有前置时必须全部验收通过才可开单，且不得成环 |
-| `beebox_id` | 承接盒子 | 绑定承接该子项履约的 BeeBox |
-| `beebox_version` | 盒子版本 | 锁定该 BeeBox 的声明与实现版本，解析规则见 §4.2 |
+| `beebox_id` | 承接盒子 | 绑定承接该子项履约的 BeeBox；盒子版本由履约单锁定（§4.2） |
 | `input` | 子项输入 | 该子项的输入内容或引用，拆解时确定；可指向申请中的某条明细或上游子项的产物版本 |
 | `expected_result` | 预期交付物 | 列明需要交付的产物类型、用途和数量，例如一份诊断报告和一份页面变更回执 |
 | `item_status` | 子项状态 | 由子项自身的状态机维护，初始值为 `pending` |
+| `version` | 子项版本号 | 乐观锁，初始值为 `0`，子项记录每次成功变更后递增 1 |
 | `item_ext_json` | 子项扩展信息 | 可选的 JSON 对象，保存特定业务的补充属性，避免重复存储已有字段 |
 | `created_at` | 创建时间 | 子项随拆解结果提交的时间 |
 | `updated_at` | 更新时间 | 子项记录最近一次变更的时间，创建时与 `created_at` 相同 |
@@ -187,12 +189,13 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 
 - 建立联合唯一索引 `(task_id, item_key)`。主表的 `biz_id` 标识整笔申请，`item_key` 标识其中一项目标。例如申请 B1 的明细 L1 对应商品 A，两个语言版本可分别用 `L1-zh` 和 `L1-en`。明细排序改变时沿用原键。
 - [小票盒](../boxes/receipt/definition.py)收到照片时还没有小票编号。一次申请提交十张照片，逐张验收时用十个稳定的上传明细号作为子项标识。识别后生成的产物编号保留在结果记录中，子项标识保持不变。
-- 一次确定全部子项，均为必需交付项。拆解时按 §4.2 解析并锁定每个子项的 `beebox_id`、`beebox_version`。核对父任务版本和状态，在同一事务中提交完整拆解结果与任务的 `decomposed` 状态。单盒直投在受理时一次提交任务、子项和履约单。
+- 一次确定全部子项，均为必需交付项。拆解时按 §4.2 解析并锁定每个子项的 `beebox_id`（盒子版本由首张履约单在受理时锁定）。核对父任务版本和状态，在同一事务中提交完整拆解结果与任务的 `decomposed` 状态。单盒直投在受理时一次提交任务、子项和履约单。
 - 如果在拆解前中断，恢复时须能通过原申请找回受理时的输入版本。若拆解已提交但响应丢失，直接读取已提交的子项集合。并发拆解只接受一份完整结果，出现不同集合或同键不同目标时报告冲突，禁止混合两份结果。
+- **受控更新**。更新子项时同时核对 `task_item_id`、预期 `version`、允许的原状态和删除标记；成功时在同一事务内提交变更、递增版本并更新 `updated_at`。冲突时重读当前状态后重新判断，禁止覆盖已提交的决定。
 
 **状态与生命周期（已定）**
 
-子项有自己的状态机，`item_status` 随子项记录持久化，是任务汇总与看板共用的状态字段。状态变更由 Runtime 依据关联履约单和结果记录推进，并与相应履约单/结果记录在同一本地事务中提交；看板直接读取 `item_status`，不另行计算展示状态。拆解提交后固定子项定义（含绑定的 BeeBox 版本）。状态按以下顺序判断：
+子项有自己的状态机，`item_status` 随子项记录持久化，是任务汇总与看板共用的状态字段。状态变更由 Runtime 依据关联履约单和结果记录推进，并与相应履约单/结果记录在同一本地事务中提交；看板直接读取 `item_status`，不另行计算展示状态。拆解提交后固定子项定义（含绑定的 BeeBox）。状态按以下顺序判断：
 
 | 状态 | 判断条件 |
 | --- | --- |
@@ -282,7 +285,8 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 
 **并发与恢复（已定）**
 
-- **单写互斥**：同一履约单同一时刻只能有一个执行者推进。执行者在存储层按 `order_id` 获取 PostgreSQL 会话级 advisory lock；连接断开锁自动释放。互斥状态不写入履约单字段。
+- **活跃单唯一**：同一 `task_item_id` 最多一张未结束的履约单（`order_status` 为 `pending` / `running` / `waiting_external`），由部分唯一索引保证（`WHERE order_status IN ('pending','running','waiting_external')`）。重新履约开单前先确认该子项没有活跃单，已有则返回已有单，不新建。
+- **单写互斥**：同一履约单同一时刻只能有一个执行者推进。执行者在存储层按 `order_id` 获取 PostgreSQL 会话级 advisory lock；连接断开锁自动释放。锁必须绑定专用连接：会话级锁不会随连接归还连接池而释放，执行结束、进入 `waiting_external` 或终态时须显式解锁（或关闭该专用连接）。互斥状态不写入履约单字段。
 - **受控更新**：状态或字段变更必须带 `order_id + version` 条件并递增 `version`；更新 0 行时重读当前状态再决定是否继续，禁止覆盖已提交事实。
 - **故障接管**：恢复扫描器对 `running` 履约单尝试获取同一把 advisory lock；获取成功说明原执行连接已断开，先按 §3.4 处理遗留的 `running` 过程记录，再从最近 `succeeded` 的操作尝试继续；接管本身不消耗操作尝试次数。
 - **操作重试**：沿用同一履约单，只在过程记录中新增 `retry_count` +1 的尝试行；`order_status` 仍为 `running`。
@@ -300,10 +304,6 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 | --- | --- | --- |
 | `process_record_id` | 过&#8288;程&#8288;记&#8288;录&nbsp;ID | 主键 |
 | `order_id` | 履&#8288;约&#8288;单&nbsp;ID | 必填外键，引用 `beeos_task_fulfillment_order.order_id` |
-| `beebox_id` | 承&#8288;接&#8288;盒&#8288;子 | 承接该过程记录所属履约单的 BeeBox |
-| `beebox_version` | 盒&#8288;子&#8288;版&#8288;本 | 锁定的 BeeBox 声明与实现版本，解析规则见 §4.2 |
-| `beeline_id` | 作&#8288;业&#8288;路&#8288;线&nbsp;ID | 该履约单使用的 Beeline |
-| `beeline_version` | 作&#8288;业&#8288;路&#8288;线&#8288;版&#8288;本 | 锁定的 Beeline 版本，解析规则见 §4.2 |
 | `op_id` | 操&#8288;作&nbsp;ID | 必填；beeline 内操作使用 `Operation.op_id`（整棵 beeline 内唯一）；内置操作使用保留值 `@finalize_output`、`@acceptance`、`@decision` |
 | `retry_count` | 重试次数 | 必填整数，同一 `order_id` + `op_id` 内首次尝试为 `0`，每次重试 +1；与这两列联合唯一 |
 | `op_status` | 操&#8288;作&#8288;状&#8288;态 | 取值见下方枚举（已定，7 项） |
@@ -317,6 +317,8 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 | `created_at` | 创&#8288;建&#8288;时&#8288;间 | 记录写入时间 |
 | `updated_at` | 更&#8288;新&#8288;时&#8288;间 | 记录最近一次变更时间，创建时与 `created_at` 相同 |
 | `is_deleted` | 逻&#8288;辑&#8288;删&#8288;除&#8288;标&#8288;记 | 布尔值，默认 `false`；标记为 `true` 后常规查询隐藏该记录，保留原状态与关联数据 |
+
+同一履约单内 `(order_id, process_record_id)` 建立唯一约束，供结果记录的复合外键引用。
 
 **`op_status` 枚举（已定，7 项）**
 
@@ -334,7 +336,8 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 
 - 每次尝试开始时插入一行（`op_status=running`，`retry_count` 首次为 0、每次重试 +1），结束时受控更新同一行的完成字段（`op_status`、`finished_at`、`process_ext_json`、`error_code`、`error_msg`）；终态记录不再修改，重试另起一行，沿用同一履约单。
 - **接管遗留尝试**：接管者取得履约单的执行互斥锁后，先把遗留的 `op_status=running` 记录置为 `failed`（`error_code=interrupted`，`finished_at` 记接管时间）；涉及外部写入的尝试须先核对结果，不能直接重试。随后从最近 `succeeded` 的操作尝试继续，新尝试以 `retry_count` +1 建新行。
-- `@acceptance` 等待人工判定时以 `op_status=waiting` 记录；人工决定作为一条新的 `@decision` 操作记录写入：`input` 保存判定结论（`approve` / `reject`）、判定人、理由与所依据的 `result_record_id`，`process_ext_json` 保存判定后采用的结果引用。`@decision` 不修改结果内容，也不产生新的结果记录。
+- `@acceptance` 等待人工判定时以 `op_status=waiting` 记录；人工决定作为一条新的 `@decision` 操作记录写入：`input` 保存判定结论（`approve` / `reject`）、判定人、理由与所依据的 `result_record_id`，`process_ext_json` 保存判定后采用的结果引用。`@decision` 不修改结果内容，也不产生新的结果记录。同一事务内把对应的 `@acceptance` 行从 `waiting` 收口为 `succeeded`（放行）或 `rejected`（拒绝），并同步履约单 `order_status`（`completed` / `rejected`）。
+- **取消收口**：任务取消生效时，在同一事务内把该任务下所有未收口的过程记录（`op_status=running` 或 `waiting`）改为 `cancelled`（`finished_at` 记取消时间），并把未结束的履约单转 `cancelled`。
 - `@finalize_output` 核对产出后才把结果写入结果记录表（§3.5）。
 
 **恢复继续的规则**：一次 op 尝试的 `op_status=succeeded` 表示该步已完成，恢复时从它之后继续；
@@ -349,7 +352,7 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 | --- | --- | --- |
 | `result_record_id` | 结&#8288;果&#8288;记&#8288;录&nbsp;ID | 主键 |
 | `order_id` | 履&#8288;约&#8288;单&nbsp;ID | 必填外键，引用 `beeos_task_fulfillment_order.order_id` |
-| `process_record_id` | 过&#8288;程&#8288;记&#8288;录&nbsp;ID | 必填外键，引用产生该结果的过程记录；必须与本结果同属一张履约单 |
+| `process_record_id` | 过&#8288;程&#8288;记&#8288;录&nbsp;ID | 必填；与 `order_id` 组成复合外键，引用过程记录的 `(order_id, process_record_id)`，保证与本结果同属一张履约单 |
 | `result_type` | 结&#8288;果&#8288;类&#8288;型 | `artifact`（内部产物）/ `external_change`（外部变更） |
 | `result_key` | 结&#8288;果&#8288;标&#8288;识 | 必填；同一履约单内标识同一逻辑结果，用于区分多项结果及幂等 |
 | `result_content` | 结&#8288;果&#8288;内&#8288;容 | 结果内容或引用：内部产物保存内容/引用，外部变更保存前后快照与回执 |
@@ -378,10 +381,10 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 | 实体 | 唯一性与引用约束 | 主要查询 |
 | --- | --- | --- |
 | 任务 | 主键 `task_id`，联合唯一索引 `(biz_source, biz_type, biz_id)` 覆盖逻辑删除记录 | 业务申请编号、业务类型、来源、任务类型、任务状态、创建时间 |
-| 子项 | 所属任务与 `item_key` 组合唯一 | 任务下全部子项，含未开单子项 |
-| 履约单 | 主键 `order_id` 唯一，关联有效子项；受控更新以 `order_id + version` 为条件 | 子项历史、状态、盒子、待恢复扫描（`order_status=running`） |
-| 过程记录 | `(order_id, op_id, retry_count)` 组合唯一；每条记录归属一张履约单 | 按 `op_id`、操作状态查询过程 |
-| 结果记录 | 同单同一 `result_key` 可有多条记录，按 `process_record_id` 区分；`(process_record_id, result_key)` 组合唯一，`process_record_id` 必须指向同一履约单的过程记录 | 单据产物、结果类型与产出记录 |
+| 子项 | 所属任务与 `item_key` 组合唯一；受控更新以 `task_item_id + version` 为条件 | 任务下全部子项，含未开单子项 |
+| 履约单 | 主键 `order_id` 唯一，关联有效子项；受控更新以 `order_id + version` 为条件；同一子项最多一张活跃履约单（部分唯一索引，覆盖 `pending` / `running` / `waiting_external`） | 子项历史、状态、盒子、待恢复扫描（`order_status=running`） |
+| 过程记录 | `(order_id, op_id, retry_count)` 组合唯一；`(order_id, process_record_id)` 唯一（供结果记录复合外键引用）；每条记录归属一张履约单 | 按 `op_id`、操作状态查询过程 |
+| 结果记录 | 同单同一 `result_key` 可有多条记录，按 `process_record_id` 区分；`(process_record_id, result_key)` 组合唯一；`(order_id, process_record_id)` 复合外键引用过程记录，保证同属一张履约单 | 单据产物、结果类型与产出记录 |
 
 排序与判重：过程尝试按 `(order_id, op_id, retry_count)` 排序；结果记录同一 `result_key` 的多行按写入顺序排序，需要稳定分页时在实现阶段为过程/结果记录加表内自增序号（不属于对外业务字段），UUID 主键不承担排序。重复请求仍按业务动作标识判重。
 
@@ -421,7 +424,7 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 
 ### 4.2 版本锁定与解析
 
-- 受理时按 `box_id` + `box_task` 解析当前装配出的 `beebox_id` / `beebox_version` / `beeline_id` / `beeline_version`；写入子项与履约单，作为该单的锁定版本。调用方显式提供的版本必须能在当前注册表解析，否则拒绝受理。
+- 受理时按 `box_id` + `box_task` 解析当前装配出的 `beebox_id` / `beebox_version` / `beeline_id` / `beeline_version`；写入履约单，作为该单的锁定版本（子项只记录承接盒子 `beebox_id`；同一子项重新履约的新履约单重新解析并锁定当时的版本，可不同于原单）。调用方显式提供的版本必须能在当前注册表解析，否则拒绝受理。
 - 开始执行、恢复或等待解除时，重新解析对应版本：与锁定值一致才继续；**不一致或不可解析时不静默升级**，履约单进入 `waiting_external`（待核对）并记录原因，等待人工确认或终止。
 - 第一阶段不建历史版本仓库：版本号记录为事实，无法解析的旧版本不能被自动重放；历史版本快照留待后续发布体系解决。
 
