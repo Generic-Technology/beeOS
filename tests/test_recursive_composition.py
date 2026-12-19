@@ -1,6 +1,6 @@
 """tests.test_recursive_composition - 递归组合（M8）：盒子 → 复合组件 → 作业组件 → 插件
 
-**这一批做的**（docs/recursive-composition.md §2.1）：
+**这一批做的**（docs/component-plugin-model.md §14）：
 
 1. 盒内可以声明**嵌套的复合组件**（复合里装复合）
 2. 插件可以挂在**任意节点**（作业组件 / 复合组件 / 盒子）

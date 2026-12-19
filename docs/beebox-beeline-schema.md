@@ -105,7 +105,7 @@ beeline 是一张**有向图**——operation 是节点，`next` 是边：
 | **汇聚（fan-in）** | 多个 op 的 `next` 指向同一 op |
 
 **当前已注册盒子**的 beeline 均为线性链（无分支、无复合组件）；分支与递归组合由模型与执行器支持，
-复合组件的装配与执行细则见 [`recursive-composition.md`](./recursive-composition.md)。
+复合组件的装配与执行细则见 [`component-plugin-model.md`](./component-plugin-model.md) §14。
 
 ### 3.1 复合组件（递归）
 

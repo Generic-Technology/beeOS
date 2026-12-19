@@ -63,7 +63,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 #: 作业组件的 `op.before` 看的是「这一跳的输入」，
 #: 复合组件的 `op.before` 看的是「**这一整段**的输入」。
 #: 同一个词两套语义 = 读者按名字猜、猜错就按错的找
-#: （docs/recursive-composition.md §6.1）。
+#: （docs/component-plugin-model.md §14.5）。
 HostKind = Literal["op", "composite", "box"]
 
 #: 插件的实现签名：吃**受限视图**（runtime 给的深拷贝）+ **自己的参数**，

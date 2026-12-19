@@ -179,7 +179,7 @@ class CompositeComponent(BaseModel):
     **为什么是第二个类，不给 `Component` 加 `children` 字段**：
     `Component` 这个标识符**不能烧**——仓里的退休机制判在 AST 类名上，
     烧掉它，将来通用组件类就再也叫不了 `Component`。
-    （docs/recursive-composition.md §3.1）
+    （docs/component-plugin-model.md §14.2）
 
     **复合组件没有 `handler` 字段** → 「既有实现又有子组件」
     这种自相矛盾的声明**在模型层就写不出来** ✓

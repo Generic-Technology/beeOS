@@ -186,8 +186,8 @@ flowchart LR
 ### 3.2 组件与插件
 
 - **组件**：`Component`（作业组件，一跳，有 handler）与 `CompositeComponent`（复合组件，含 `children`，
-  无 handler）；递归组合把盒子变成最外层作用域。详见 [`recursive-composition.md`](./recursive-composition.md)。
-- **插件**：宿主只可能是盒子或组件两种；插件类型须在 `core/plugins.py` 登记，声明包含类型 id、
+  无 handler）；递归组合把盒子变成最外层作用域。详见 [`component-plugin-model.md`](./component-plugin-model.md) §14。
+- **插件**：宿主是作业组件 / 复合组件 / 盒子三种；插件类型须在 `core/plugins.py` 登记，声明包含类型 id、
   扩展点与参数，装配后编译成可序列化的 `PluginBinding`。详见 [`component-plugin-model.md`](./component-plugin-model.md)。
 - 当前内置插件类型包括 `queen_escalation`（盒级升级决策）与 `watchdog`（op 级超时看门狗）。
 

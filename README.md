@@ -215,8 +215,7 @@ Python 测试验证服务与数据契约，Playwright 测试使用构建后的�
 以下为维护者导航。判据数量与成熟度来自盒子声明，实际运行质量需结合验收证据判断。
 
 - **`docs/`** — 规格、设计稿与加固计划
-  - `component-plugin-model.md` — **组件与插件**的定稿：core 的两个基本概念、边界语义与迁移批次
-  - `recursive-composition.md` — **递归组合**的设计：复合组件怎么嵌套、怎么装配、怎么跑（模型与不变式在上一份里）
+  - `component-plugin-model.md` — **组件与插件**的定稿：概念、边界语义、递归组合与迁移批次
   - `fulfillment-scope.md` — **协作边界声明**设计与实现边界：盒子之间关系的唯一事实源
   - `stability-plan.md` — 按 SOLID 分批加固组件的顺序与验收标准
   - `agent-integration.md` — **对外接入面**的设计稿：链路分层、对外契约、身份 / 幂等 / 链级编排与分期

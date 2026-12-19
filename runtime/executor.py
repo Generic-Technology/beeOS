@@ -105,7 +105,7 @@ def _child_deadline(
 
     判据是「距截止时刻还剩多久」，不是「这一段自己花了多久」——
     这样父的预算才是**真约束**，而不是一个跟子链各自计时的数字
-    （docs/recursive-composition.md §4.5.1）。
+    （docs/component-plugin-model.md §14.3.2）。
     """
     own_deadline = started_at + own_timeout if own_timeout is not None else None
     if parent_deadline is None:
@@ -675,9 +675,9 @@ class BeelineExecutor:
 
         **递归**：beeline 的根节点是**盒这个作用域**的节点；
         复合节点（`children` 非空）自己是一个**子作用域**，
-        执行器递归跑它（docs/recursive-composition.md §5.1）。
+        执行器递归跑它（docs/component-plugin-model.md §14.4）。
 
-        **状态只由最外层落**（§5.5.1）：子作用域失败 → 一路往上抛 →
+        **状态只由最外层落**（§14.4）：子作用域失败 → 一路往上抛 →
         履约层落一次状态。子作用域自己落状态会跟外层打架
         （内层落完、外层再落一次 → 非法转移）。
 
