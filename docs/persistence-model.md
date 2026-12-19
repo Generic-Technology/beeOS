@@ -110,7 +110,7 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 | `biz_type` | 业务类型 | 任务关联的业务类型，例如商品优化批次、小票识别申请 |
 | `biz_id` | 业务申请编号 | 标识一次独立的业务申请。同一申请重投沿用原编号，新申请使用新编号 |
 | `task_name` | 任务名称 | 用于看板展示与检索 |
-| `task_desc` | 任务描述 | 记录原始诉求、任务范围、具体要求和预期交付物 |
+| `task_content` | 任务内容 | 记录原始诉求、任务范围、具体要求和预期交付物 |
 | `task_status` | 任务状态 | 由任务自身的状态机维护，初始值为 `created` |
 | `version` | 任务版本号 | 乐观锁，初始值为 `0`，任务记录每次成功变更后递增 1 |
 | `task_ext_json` | 任务扩展信息 | 可选的 JSON 对象，保存特定业务的补充属性，避免重复存储已有字段 |
@@ -516,7 +516,7 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 
 | 表（沿用 §3 的简称） | 本例保存的事实 | 等待判定时的行数 |
 | --- | --- | --- |
-| 任务 | T1 的 `task_name` 为「识别餐馆小票」，`task_desc` 为「提取餐品明细并核对实付金额」。假设联合唯一索引取值为 `(human, receipt_capture_request, B1)`，其中 B1 是申请号。等待人工判定时任务仍为 `fulfillment_in_progress`，`completed_at` 为空 | 1 |
+| 任务 | T1 的 `task_name` 为「识别餐馆小票」，`task_content` 为「提取餐品明细并核对实付金额」。假设联合唯一索引取值为 `(human, receipt_capture_request, B1)`，其中 B1 是申请号。等待人工判定时任务仍为 `fulfillment_in_progress`，`completed_at` 为空 | 1 |
 | 子项 | I1 属于 T1，`input` 引用照片，`expected_result` 为一份验收通过的结构化小票 | 1 |
 | 履约单 | O1 属于 I1，沿用 `task_run_id`，状态为 `waiting_external`，版本为当前提交版本 | 1 |
 | 过程记录 | O1 的各 op 尝试，以及 `@finalize_output`、`@acceptance`、`@decision` 等内置操作记录 | 按 op 尝试逐条写入 |
