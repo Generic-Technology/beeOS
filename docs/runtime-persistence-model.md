@@ -340,6 +340,7 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 **写入与流转**
 
 - 每次尝试开始时插入一行（`op_status=running`，`attempt_no` 递增），结束时受控更新同一行的完成字段（`op_status`、`finished_at`、`output`、`checkpoint_at`、`error_kind`、`error_reason`、`plugin_trace`）；终态记录不再修改，重试另起一行，沿用同一履约单与执行代次。
+- **接管遗留尝试**：接管者取得执行权后，先把上一代次遗留的 `op_status=running` 记录置为 `failed`（`error_kind=lease_expired`，`finished_at` 记接管时间，`checkpoint_at` 保持为空）；涉及外部写入的尝试须先核对结果，不能直接重试。随后按最近检查点继续，新尝试以 `attempt_no` +1 建新行。
 - `@acceptance` 等待人工判定时以 `op_status=waiting` 记录；人工决定作为一条新的 `@decision` 操作记录写入：`input` 保存判定结论（`approve` / `reject`）、判定人、理由与所依据的 `result_record_id`，`output` 保存判定后采用的结果引用。`@decision` 不修改结果内容，也不产生新的结果记录。
 - 插件执行事实写在本行的 `plugin_trace`，与本次尝试同事务提交；不放 `process_ext_json`。
 - `@finalize_output` 核对产出后才把结果写入结果记录表（§3.5）。
@@ -389,7 +390,7 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 | 过程记录 | `(order_id, op_id, attempt_no)` 组合唯一；每条记录归属一张履约单 | 按 `op_id`、操作状态、检查点（`checkpoint_at` 非空）查询过程 |
 | 结果记录 | 同单同一 `result_key` 可有多条记录，按 `process_record_id` 区分；`(process_record_id, result_key)` 组合唯一，`process_record_id` 必须指向同一履约单的过程记录 | 单据产物、结果类型与产出记录 |
 
-记录序号解决排序问题，重复请求仍需按业务动作标识判重。
+排序与判重：过程尝试按 `(order_id, op_id, attempt_no)` 排序；结果记录同一 `result_key` 的多行按写入顺序排序，需要稳定分页时在实现阶段为过程/结果记录加表内自增序号（不属于对外业务字段），UUID 主键不承担排序。重复请求仍按业务动作标识判重。
 
 ## 4. 单盒直投入口契约与版本锁定（第一阶段）
 
