@@ -5,7 +5,7 @@
 > **日期**：2026-11-11（2026-11-12 两轮评审后修订）
 > **定位**：core 提供**协议、注册、装配与校验**，runtime 负责**执行**，
 > `boxes/` 提供**业务组件与业务插件**。
-> **前置**：[architecture-upgrade.md](./architecture-upgrade.md)（盒子脚手架化，已上线）
+> **前置**：[beebox-definition-schema.md](./beebox-definition-schema.md)（盒子声明与装配校验）
 
 ---
 
@@ -34,7 +34,7 @@
 | **一次 Queen 决策带四个字段**：`decision` / `reason` / `triggered_rule` / `unusable_rules`，四项一起进 `policy_decision` | `runtime/queen.py`（`QueenDecision`） |
 | **`QueenDef` 当前没有 runtime 消费点**：升级规则已从 `rules.exception_handling.escalation_rules` 退休（写入即报错），改住在盒级插件 `queen_escalation` 的 `params.escalation_rules`；`authorization` 三档与 `rules` 的其余项也没有 runtime 消费点 | `runtime/queen.py` / `core/models.py` |
 | 决策词表唯一（`human_review` / `auto_resolve` / `observe_only`），且**没有决策函数时默认交给人** | `runtime/models.py` / `runtime/acceptance.py` |
-| 「插件」这个词在全部文档里**只出现一次**（`architecture-upgrade.md` 第 2 节第 1 条决策），指的是**盒子** | `docs/architecture-upgrade.md` |
+| 「插件」这个词在早期文档里**只出现一次**，指的是**盒子** | 已随「盒子脚手架化」文档删除（§1.4 保留说明） |
 | 文档层的退休守卫**现成**：标识符判「不许再定义」，中文词判「不许再出现」 | `tests/test_docs_match_code.py` |
 
 ### 0.2 空白在哪
@@ -218,8 +218,8 @@ runtime 拿它改状态机。所以它需要**自己的钩子**，
 
 ### 1.4 「插件」这个词的撞名
 
-`docs/architecture-upgrade.md` 第 2 节第 1 条决策里那处「插件」指的是**盒子**
-（与继承式相对的那套组装方式）。全仓文档里这个词只出现那一次。
+早期「盒子脚手架化」文档的决策里那处「插件」指的是**盒子**
+（与继承式相对的那套组装方式），全仓文档里这个词只出现过那一次。
 
 → 那处改成「**协议式组装**」，把「插件」整个留给新概念。
 （M0 做，并加进退休词名单：文档层与代码层都不许再出现旧义。）
@@ -936,7 +936,7 @@ runtime 是**执行**（真的把它做出来）。通用重试、审计这类�
 
 | 批 | 内容 | 行为变化 | 验收 | 状态 |
 | --- | --- | --- | --- | --- |
-| **M0** | 术语与撞名消解：改 `architecture-upgrade.md` 那处「插件」用词；新增本稿；旧词进退休名单 | 无 | 文档层 + 代码层退休守卫 | ✅ 已落地 |
+| **M0** | 术语与撞名消解：改那处「插件」用词；新增本稿；旧词进退休名单 | 无 | 文档层 + 代码层退休守卫 | ✅ 已落地 |
 | **M1** | core 插件协议 + **开放注册机制** + `PluginType` / `PluginSpec` / `PluginBinding` + 插件类型表（空的）+ 装配期校验（I5–I13） | **无**（没人挂插件） | 全部盒子的声明 JSON + 作业路线 JSON **归一后**逐字节相同（§9.1）+ 每条新校验各配一条**会红**的守卫（喂反例验真红） | ✅ 已落地 |
 | **M2** | runtime **最小插件执行机制**（只支撑**盒级**钩子）：钩子注册表 + 调用接口（受限深拷贝视图、返回契约、失败即中止）+ **失败状态按阶段落**（§4.6.7）+ 失败记录落盘 | 无（没人挂） | 机制自测：受限视图确实改不到宿主数据；**盒级钩子异常 → `completed → failed` 且原因落盘** | ✅ 已落地 |
 | **M3** | **收编 queen 的升级决策**：把 `queen.rules.exception_handling.escalation_rules` 变成升级决策钩子的参数（双写 → runtime 改读 → 退休 `QueenRules.exception_handling` 一格）；钩子返回**完整决策对象** | **行为等价** | `policy_decision` **逐条四项相同**（decision / reason / triggered_rule / unusable_rules）+ **字段搬迁断言**（§9.1） | ✅ 已落地 |

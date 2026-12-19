@@ -53,9 +53,31 @@
 [`beebox-beeline-schema.md`](./beebox-beeline-schema.md)。
 
 **装配**：`assemble(declaration, components, *, schemas, handlers)` 返回 `AssembledBox`
-（`definition` / `beeline` / `runner` / `report`）。声明自相矛盾时一次报齐所有问题并抛 `AssemblyError`。
-装配校验包括：每跳有实现、数据来源自洽、入口与末跳形状匹配、图无环且无孤岛、
-schema 引用存在、判据读得到值、例外条件能触发、业务对象标识拿得到等。
+（`definition` / `beeline` / `handlers` / `plugin_context` / `report`）。
+执行器（`HandlerRunner`）由盒子的 `runner.py` 接到 runtime 上，不在 core 里。
+声明自相矛盾时一次报齐所有问题并抛 `AssemblyError`。
+
+**装配校验（C1–C12，全部在装配期执行，由 `tests/test_scaffold.py` 常驻守卫）**：
+
+| # | 校验 | 不这么做会怎样 |
+|---|---|---|
+| C1 | 每个 op 有 handler | 履约跑到那一跳才炸（`no handler for op_type`） |
+| C2 | `input_from` 指向的 op 存在，且其 `output` 与本 op 的 `input` 形状兼容（允许上游多字段 / 必填性覆盖） | 声明的数据来源落空，产出形状对不上 |
+| C3 | 恰好一个入口 op（`input_from="external"`），且 `task_schema` 与它的 `input` 形状兼容 | 投料的形状跟第一跳期待的形状不是一回事 |
+| C4 | `next` 边指向真实 op，且目标 `input` 与本 op `output` 形状兼容 | runtime 沿 `next` 喂数据，喂的形状不是下一跳声明的形状 |
+| C5 | op 图无环、且没有孤岛 op（都能从入口走到） | 链断在某处，那一跳永远不跑，也不报错 |
+| C6 | op 的 `input`/`output` 都是本盒声明过的 schema | 引用一个不存在的 schema id，没有任何校验会响 |
+| C7 | `task_schema` / `result_schema` 都存在 | 引用落空 |
+| C8 | 每条判据的 metric 都在产出 schema 的字段里 | 判据永远读不到值 → 恒过（假绿灯）或恒红 |
+| C9 | 每条例外条件是 `field op value` 三段式、字段在产出 schema 里 | 规则写在那里，**永远不触发**（安静地没做） |
+| C10 | 末跳（无 `next` 的 op）的 `output` == `result_schema` | 产出的形状跟声明的产出契约不是一回事 |
+| C11 | `maturity="live"` 的盒子至少有一条判据 | 零判据被判成「全过」——「看起来成功，其实什么也没验」的谎 |
+| C12 | `subject_ref_field` 在投料 schema 里；`subject_ref_field` / `subject_ref_from_result` 必配 `subject_kind` | **声明了却拿不到** → 归档时这条履约记录归不到任何工作单元 |
+
+C9 的条件语法用**被验者自己的解析器**（`core/conditions.py`，`runtime/acceptance.py` 从那里取并继续导出，一处定义多处引用），不另写一份。
+
+> 边界级校验（`D1–D15`）由协作边界装配器执行，见 [fulfillment-scope.md](./fulfillment-scope.md) §5；
+> 盒子装配器的实现见 `core/scaffold.py`，声明自洽判定的共享实现见 `core/decl_checks.py`。
 
 ---
 

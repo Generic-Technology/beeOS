@@ -173,7 +173,7 @@ python -m kanban.web
 |---|---|
 | 概念与契约 | [beeBox 设计](docs/beebox-design.md)、[Definition Schema](docs/beebox-definition-schema.md) |
 | 作业路线与执行 | [beeline](docs/beeline.md)、[运行时说明](runtime/README.md) |
-| 盒子装配与协作边界 | [脚手架协议](docs/architecture-upgrade.md)、[协作边界声明](docs/fulfillment-scope.md) |
+| 盒子装配与协作边界 | [Definition Schema](docs/beebox-definition-schema.md)、[协作边界声明](docs/fulfillment-scope.md) |
 | 观察任务与检查声明 | [Kanban](kanban/README.md)、[Workshop](workshop/README.md) |
 | 任务与履约的数据形状 | [持久化模型（讨论稿）](docs/persistence-model.md) |
 | 外部 agent 怎么接进来 | [对外接入面设计](docs/agent-integration.md) |
@@ -216,7 +216,6 @@ Python 测试验证服务与数据契约，Playwright 测试使用构建后的�
 以下为维护者导航。判据数量与成熟度来自盒子声明，实际运行质量需结合验收证据判断。
 
 - **`docs/`** — 规格、设计稿与加固计划
-  - `architecture-upgrade.md` — **盒子脚手架化**的定稿：协议 / 校验清单 / 迁移记录
   - `component-plugin-model.md` — **组件与插件**的定稿：core 的两个基本概念、边界语义与迁移批次
   - `recursive-composition.md` — **递归组合**的设计：复合组件怎么嵌套、怎么装配、怎么跑（模型与不变式在上一份里）
   - `fulfillment-scope.md` — **协作边界声明**设计与实现边界：盒子之间关系的唯一事实源

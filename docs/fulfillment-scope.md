@@ -15,7 +15,7 @@
 > **状态**：v1.0 · 已实现（§7 的迁移步骤 1–6 全部完成；第 3 步已于 2026-11-06 完成）
 > **日期**：2026-11-04 定 · 2026-11-05 实现 · 2026-12-19 对照当前代码校正现状陈述
 > **讨论背景**：BeeBox 标准化讨论（SOLID 分层 / 脚手架化 / 场图归属）
-> **相关**：[architecture-upgrade.md](./architecture-upgrade.md)（盒子脚手架化定稿）·
+> **相关**：[beebox-definition-schema.md](./beebox-definition-schema.md)（盒子声明与装配校验）·
 > [beebox-design.md](./beebox-design.md)（主设计稿）· [beeline.md](./beeline.md)
 >
 > **路径写法约定**：本文里 `core/<...>.py` 这种**尖括号包住名字**的写法是**定稿时**的
@@ -932,7 +932,7 @@ Edge(from_box="receipt_capture", to_box="wms_requirement",
 ## 7. 迁移顺序
 
 > **前置**：等 6 只 WMS 盒子迁到新协议（`BoxDeclaration`）完成。
-> 迁移期两套协议并存是计划内的——控制手段同 `architecture-upgrade.md`：
+> 迁移期两套协议并存是计划内的——控制手段同「盒子脚手架化」：
 > 一只盒子不许混着写 / 走了新路径的必须真的在装配。
 
 | 步 | 做什么 | 守什么 | 状态 |
@@ -1171,14 +1171,14 @@ fulfillment_scopes/wms/
 | **脚手架** | **生成代码**的工具 | `scripts/new_box.py` |
 | **装配器** | 把声明装成产物，**装配期报错** | `core/scaffold.py` |
 
-而 `architecture-upgrade.md` 的标题「盒子脚手架化」指的是**整个改造**
+而「盒子脚手架化」这个词指的是**整个改造**
 （把「复制模板」变成「按协议填组件」），不是某一个文件。
 
 **三个选项**：
 
 | | 命名 | 成本 | 判断 |
 |---|---|---|---|
-| A | `core/<box_scaffold>.py` + `core/<domain_scaffold>.py` | 40 文件 | 与 `architecture-upgrade.md` 用词一致；跟 `scripts/new_box.py` 仍撞 |
+| A | `core/<box_scaffold>.py` + `core/<domain_scaffold>.py` | 40 文件 | 与「盒子脚手架化」用词一致；跟 `scripts/new_box.py` 仍撞 |
 | B | `core/<box_assembler>.py` + `core/<domain_assembler>.py` | 40 文件 | ✅ **彻底分开**：脚手架=生成、装配器=装配 |
 | C | 不改（`core/scaffold.py` + `core/fulfillment_scope.py`）| **0** | 靠类名区分（`assemble` vs `assemble_fulfillment_scope`），已经够 |
 
@@ -1335,7 +1335,7 @@ fulfillment_scopes/wms/
 - **「拿一份样例试一下」不算兼容判定**——
   它只能证明「**存在**一个合规产出能过」，不能证明「**所有**合规产出都能过」（§5.6 的 enum 反例）
 - **「协作边界声明必须真的在装配」**——声明写在文件里没人装 = 没迁移
-  （与 `architecture-upgrade.md` §5 的「新盒子必须真的在装配」同族）
+  （与「新盒子必须真的在装配」同族）
 - **「退休名不得回代码」**——`placement.domain` / `feeds_into` / `feedback_into`
   退休后，不得再被定义（判据：**不许再定义**，不是「字符串里不许有」——
   兼容层与别名表里出现旧名是故意的）

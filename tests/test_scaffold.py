@@ -15,7 +15,7 @@ op 的数据来源指了一个不存在的 op、作业路线成环、末跳吐�
 装回去的东西必须跟原来**一模一样**。这一条是协议完整性的证明：
 新协议表达不了某只盒子，就说明协议漏了东西，而不是那只盒子该改。
 
-见 `docs/architecture-upgrade.md`。
+见 `docs/beebox-definition-schema.md` 的「装配校验（C1–C12）」。
 """
 
 from __future__ import annotations
