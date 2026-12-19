@@ -2082,3 +2082,158 @@ def structure_business_text_with_llm(text: str, *, model: str = "minimax/MiniMax
     不满足就抛（LLMError），不退回规则版。
     """
     return _structure_business_text_llm(text)
+
+
+# ============================================================
+# 新 runtime 持久化入口的盒子解析桥接
+# ============================================================
+#
+# runtime/service.py 只认识「(box_id, box_task) → 履约目标与版本」这个协议；
+# 盒子的注册表住在看板侧（上面这几张表）。这里做两者之间的桥：
+# 注册表、版本、装配快照仍只有一份事实源，不在 runtime 里再抄一份。
+
+def resolve_box_binding(box_id: str, box_task: str):
+    """按 (box_id, box_task) 解析履约目标与当前锁定版本
+
+    解析不到 / 版本对不上 / 没注册 runner → 抛 BoxResolutionError（不猜测）。
+    """
+    from runtime.persistence.errors import BoxResolutionError
+    from runtime.service import BoxBinding
+
+    entry = BOX_REGISTRY.get(box_id)
+    if entry is None:
+        raise BoxResolutionError(
+            f"unknown box_id: {box_id!r} (registered: {sorted(BOX_REGISTRY)})"
+        )
+    get_definition, beeline_loaders = entry
+    definition = get_definition()
+    task = definition.get_task(box_task)
+    if task is None:
+        available = [t.type for t in definition.task]
+        raise BoxResolutionError(
+            f"box {box_id!r} does not accept task type {box_task!r} "
+            f"(available: {available})"
+        )
+    beeline_loader = beeline_loaders.get(task.beeline_id)
+    if beeline_loader is None:
+        raise BoxResolutionError(
+            f"beeline {task.beeline_id!r} not registered for box {box_id!r}"
+        )
+    beeline = beeline_loader()
+    if beeline.id != task.beeline_id:
+        raise BoxResolutionError(
+            f"beeline id mismatch: definition pins {task.beeline_id!r}, "
+            f"registry has {beeline.id!r}"
+        )
+    if beeline.version != task.beeline_version:
+        raise BoxResolutionError(
+            f"beeline version mismatch: definition pins "
+            f"{task.beeline_id}@v{task.beeline_version}, "
+            f"registry has v{beeline.version}"
+        )
+    runner = RUNNER_REGISTRY.get(box_id)
+    if runner is None:
+        raise BoxResolutionError(
+            f"box {box_id!r} has no runner registered in RUNNER_REGISTRY; "
+            "a box must carry its own op implementations "
+            "(boxes/<box>/runner.py) so it stays self-contained"
+        )
+    return BoxBinding(
+        box_id=box_id,
+        beebox_id=definition.id,
+        beebox_version=definition.version,
+        beeline_id=beeline.id,
+        beeline_version=beeline.version,
+        definition=definition,
+        beeline=beeline,
+        runner=runner,
+        plugin_context=PLUGIN_CONTEXT_REGISTRY.get(box_id),
+    )
+
+
+def create_runtime_service(*, database=None, artifact_store=None):
+    """按环境配置构造新的持久化 runtime 服务
+
+    - 数据库连接串来自 `BEEOS_DATABASE_URL`；
+    - 对象存储根目录来自 `BEEOS_ARTIFACT_DIR`（未配置时可选；
+      只有超过内联阈值的内容需要它，缺了会显式报错）。
+    """
+    import os
+    from pathlib import Path
+
+    from runtime.persistence.cas import ARTIFACT_DIR_ENV, ContentAddressedStore
+    from runtime.persistence.database import Database
+    from runtime.service import RuntimeService
+
+    db = database or Database.from_env()
+    if artifact_store is None:
+        root = os.environ.get(ARTIFACT_DIR_ENV, "").strip()
+        if root:
+            artifact_store = ContentAddressedStore(root=Path(root))
+    return RuntimeService(db, resolve_box_binding, artifact_store)
+
+
+def trigger_task_direct(
+    *,
+    biz_source: str,
+    biz_type: str,
+    biz_id: str,
+    task_type: str,
+    task_name: str,
+    task_content: str,
+    box_id: str,
+    box_task: str,
+    payload: Any,
+    item_key: str = "default",
+    item_type: Optional[str] = None,
+    item_name: Optional[str] = None,
+    item_desc: Optional[str] = None,
+    expected_result: Any = None,
+    beebox_version: Optional[int] = None,
+    beeline_version: Optional[int] = None,
+    execute: bool = True,
+    service: Any = None,
+) -> dict[str, Any]:
+    """单盒直投入口：受理（幂等）→ 新受理的单立即执行 → 返回当前完整状态
+
+    同一 `(biz_source, biz_type, biz_id)` 重投时返回已有单据的当前状态，
+    **不新建也不重跑**（docs/runtime-persistence-model.md §4.1）。
+    """
+    from runtime.service import to_jsonable
+
+    svc = service or create_runtime_service()
+    intake = svc.intake_direct(
+        biz_source=biz_source,
+        biz_type=biz_type,
+        biz_id=biz_id,
+        task_type=task_type,
+        task_name=task_name,
+        task_content=task_content,
+        box_id=box_id,
+        box_task=box_task,
+        payload=payload,
+        item_key=item_key,
+        item_type=item_type,
+        item_name=item_name,
+        item_desc=item_desc,
+        expected_result=expected_result,
+        beebox_version=beebox_version,
+        beeline_version=beeline_version,
+    )
+    created = bool(intake.get("created"))
+    order = intake.get("order")
+    if created and execute and order is not None:
+        state = svc.execute_order(order["order_id"])
+    elif order is not None:
+        state = svc.get_state(order["order_id"])
+    else:
+        state = {
+            "task": intake.get("task"),
+            "item": intake.get("item"),
+            "order": None,
+            "process_records": [],
+            "result_records": [],
+        }
+    result = {"created": created}
+    result.update(state)
+    return to_jsonable(result)

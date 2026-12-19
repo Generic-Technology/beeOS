@@ -22,6 +22,12 @@ URL：
   GET /api/data?box=...  → JSON（过滤单个 box）
   POST /api/trigger → 触发 1 次履约（box_id + task_type + payload）
   POST /api/structure → 自然语言业务表述 → TASK IN 结构化表达（text → payload）
+  POST /api/tasks → 单盒直投受理（业务申请号幂等）并执行，返回最新单据状态
+  GET  /api/tasks/{task_id} → 任务 + 子项 + 履约单明细
+  GET  /api/orders/{order_id} → 履约单当前状态（含过程记录与结果记录）
+  POST /api/orders/{order_id}/execute → 执行/接管该履约单
+  POST /api/orders/{order_id}/decision → 人工判定接回（approve / reject）
+  POST /api/tasks/{task_id}/cancel → 取消非终态任务
 """
 
 from __future__ import annotations
@@ -470,6 +476,43 @@ class KanbanRequestHandler(BaseHTTPRequestHandler):
 
     # 注入 store 实例（在 main 时设置）
     store: TaskRunStore = None  # type: ignore[assignment]
+    # 注入新持久化 runtime 服务（测试或进程启动时设置；空则按环境变量构造）
+    runtime_service: Any = None
+
+    def _runtime_service(self):
+        service = type(self).runtime_service
+        if service is None:
+            from kanban.trigger import create_runtime_service
+
+            service = create_runtime_service()
+        return service
+
+    def _send_runtime_error(self, exc: Exception) -> None:
+        from runtime.persistence.errors import (
+            ArtifactStoreError,
+            DatabaseUrlMissing,
+            IntakeError,
+            ItemNotFound,
+            OrderLockBusy,
+            OrderNotFound,
+            StateConflict,
+            TaskNotFound,
+        )
+
+        if isinstance(exc, (OrderNotFound, TaskNotFound, ItemNotFound)):
+            self._send_json(404, {"error": str(exc)})
+        elif isinstance(exc, (StateConflict, OrderLockBusy)):
+            self._send_json(409, {"error": str(exc)})
+        elif isinstance(exc, IntakeError):
+            self._send_json(400, {"error": str(exc), "stage": "intake"})
+        elif isinstance(exc, DatabaseUrlMissing):
+            self._send_json(503, {"error": str(exc)})
+        elif isinstance(exc, ArtifactStoreError):
+            self._send_json(503, {"error": str(exc)})
+        elif isinstance(exc, ValueError):
+            self._send_json(400, {"error": str(exc)})
+        else:
+            self._send_json(500, {"error": f"{type(exc).__name__}: {exc}"})
 
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
@@ -498,6 +541,26 @@ class KanbanRequestHandler(BaseHTTPRequestHandler):
                     box_manifest(b) for b in order_boxes_by_flow(registered_box_ids())
                 ]
             })
+        elif parsed.path.startswith("/api/orders/"):
+            from runtime.service import to_jsonable
+
+            order_id = unquote(parsed.path[len("/api/orders/"):])
+            try:
+                state = self._runtime_service().get_state(order_id)
+            except Exception as exc:
+                self._send_runtime_error(exc)
+                return
+            self._send_json(200, to_jsonable(state))
+        elif parsed.path.startswith("/api/tasks/"):
+            from runtime.service import to_jsonable
+
+            task_id = unquote(parsed.path[len("/api/tasks/"):])
+            try:
+                detail = self._runtime_service().get_task_detail(task_id)
+            except Exception as exc:
+                self._send_runtime_error(exc)
+                return
+            self._send_json(200, to_jsonable(detail))
         elif parsed.path.startswith("/api/runs/"):
             # 单次履约的完整记录（含产出本体）——「引用一次产出」的最小单位。
             # 以前产出只活在 trigger 那一瞬间的响应体里，请求一关就没了；
@@ -584,8 +647,10 @@ class KanbanRequestHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
-        if parsed.path not in ("/api/trigger", "/api/structure") and not (
+        if parsed.path not in ("/api/trigger", "/api/structure", "/api/tasks") and not (
             parsed.path.startswith("/api/runs/") and parsed.path.endswith("/decision")
+        ) and not (
+            parsed.path.startswith("/api/orders/") or parsed.path.startswith("/api/tasks/")
         ):
             self.send_error(404)
             return
@@ -595,6 +660,89 @@ class KanbanRequestHandler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(length) or b"{}")
         except (ValueError, json.JSONDecodeError):
             self._send_json(400, {"error": "invalid JSON body"})
+            return
+
+        if parsed.path == "/api/tasks":
+            required = (
+                "biz_source", "biz_type", "biz_id", "task_type",
+                "task_name", "task_content", "box_id", "box_task", "payload",
+            )
+            missing = [k for k in required if k not in body]
+            if missing:
+                self._send_json(400, {
+                    "error": f"body missing required fields: {missing}",
+                    "stage": "intake",
+                })
+                return
+            try:
+                from kanban.trigger import trigger_task_direct
+
+                result = trigger_task_direct(
+                    biz_source=body.get("biz_source"),
+                    biz_type=body.get("biz_type"),
+                    biz_id=body.get("biz_id"),
+                    task_type=body.get("task_type"),
+                    task_name=body.get("task_name"),
+                    task_content=body.get("task_content"),
+                    box_id=body.get("box_id"),
+                    box_task=body.get("box_task"),
+                    payload=body.get("payload"),
+                    item_key=body.get("item_key") or "default",
+                    item_type=body.get("item_type"),
+                    item_name=body.get("item_name"),
+                    item_desc=body.get("item_desc"),
+                    expected_result=body.get("expected_result"),
+                    beebox_version=body.get("beebox_version"),
+                    beeline_version=body.get("beeline_version"),
+                    execute=bool(body.get("execute", True)),
+                    service=self._runtime_service(),
+                )
+            except Exception as exc:
+                self._send_runtime_error(exc)
+                return
+            self._send_json(200, result)
+            return
+
+        if parsed.path.startswith("/api/orders/"):
+            import runtime.service as runtime_service_module
+
+            rest = parsed.path[len("/api/orders/"):]
+            try:
+                if rest.endswith("/decision"):
+                    order_id = unquote(rest[: -len("/decision")])
+                    state = self._runtime_service().decide_order(
+                        order_id,
+                        str(body.get("decision") or "").strip().lower(),
+                        note=str(body.get("note") or ""),
+                        decided_by=str(body.get("decided_by") or "human"),
+                        result_record_id=body.get("result_record_id"),
+                    )
+                elif rest.endswith("/execute"):
+                    order_id = unquote(rest[: -len("/execute")])
+                    state = self._runtime_service().execute_order(order_id)
+                else:
+                    self.send_error(404)
+                    return
+            except Exception as exc:
+                self._send_runtime_error(exc)
+                return
+            self._send_json(200, runtime_service_module.to_jsonable(state))
+            return
+
+        if parsed.path.startswith("/api/tasks/") and parsed.path.endswith("/cancel"):
+            from runtime.service import to_jsonable
+
+            task_id = unquote(parsed.path[len("/api/tasks/"): -len("/cancel")])
+            try:
+                detail = self._runtime_service().cancel_task(
+                    task_id,
+                    reason=str(body.get("reason") or ""),
+                    cancelled_by=str(body.get("cancelled_by") or "human"),
+                )
+            except Exception as exc:
+                self._send_runtime_error(exc)
+                return
+            self._send_json(200, to_jsonable(detail))
             return
 
         if parsed.path.startswith("/api/runs/") and parsed.path.endswith("/decision"):

@@ -602,3 +602,67 @@ class TestAPluginCanHangOnAComposite:
             e.detail.get("reason", "") for e in task_run.event_log.entries if e.detail
         )
         assert "stage" in reason or "超时" in reason, reason
+
+
+class TestAttemptObserverOnComposite:
+    """过程记录观察者也要覆盖复合组件（持久化层靠它记录每次 op 尝试）"""
+
+    def test_observer_sees_composite_and_leaf_attempts(self):
+        class Observer:
+            def __init__(self):
+                self.started = []
+                self.finished = []
+
+            def on_attempt_started(self, op_id, input_data, started_at):
+                self.started.append(op_id)
+
+            def on_attempt_finished(self, op_id, outcome, **kw):
+                self.finished.append((op_id, outcome))
+
+        observer = Observer()
+        runner = HandlerRunner(
+            {"work": _handler, "finish": _handler}, owner="t"
+        )
+        task_run = create_task_run(
+            "t", "i", "c", "r", "beeline_recursive_v1", 1, "rt", "in"
+        )
+        BeelineExecutor(runner, attempt_observer=observer).execute(
+            task_run, _beeline_with_composite(), {"text": "x"}
+        )
+        assert task_run.status == TaskRunStatus.COMPLETED
+        assert observer.started[0] == "stage"
+        assert set(observer.started) == {"stage", "inner", "work", "finish"}
+        assert all(outcome == "succeeded" for _, outcome in observer.finished)
+        assert observer.finished[-1][0] == "stage"
+
+    def test_resumed_composite_is_skipped_without_a_new_attempt(self):
+        class Observer:
+            def __init__(self):
+                self.started = []
+
+            def on_attempt_started(self, op_id, input_data, started_at):
+                self.started.append(op_id)
+
+            def on_attempt_finished(self, op_id, outcome, **kw):
+                pass
+
+        observer = Observer()
+        calls: list[str] = []
+
+        def handler(payload):
+            calls.append("called")
+            return {"ok": True, "count": 1}
+
+        runner = HandlerRunner({"work": handler, "finish": handler}, owner="t")
+        task_run = create_task_run(
+            "t", "i", "c", "r", "beeline_recursive_v1", 1, "rt", "in"
+        )
+        BeelineExecutor(runner, attempt_observer=observer).execute(
+            task_run,
+            _beeline_with_composite(),
+            {"text": "x"},
+            resume_outputs={"stage": {"ok": True, "count": 1}},
+        )
+        assert task_run.status == TaskRunStatus.COMPLETED
+        assert calls == []
+        assert observer.started == []

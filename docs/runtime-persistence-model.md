@@ -1,6 +1,9 @@
 # Runtime 持久化模型设计
 
-> **设计稿，尚未实现。** 初稿 2026-12-03，本次修订 2026-12-19：补齐开工前必须确定的实现口径
+> **第一阶段已实现（2026-12-20）**：PostgreSQL 迁移与仓储、单盒直投、履约单生命周期、
+> 过程/结果记录、人工判定接回、CAS 对象存储与旧 JSONL 只读视图落在
+> `runtime/persistence/` 与 `runtime/service.py`（见 §4.4）。
+> 初稿 2026-12-03，本次修订 2026-12-19：补齐开工前必须确定的实现口径
 > （PostgreSQL、履约单状态机、执行互斥与恢复、过程记录字段、入口契约与对象存储）。
 > 本稿沿用任务管理与履约执行两层，描述 Runtime 的五张持久化表：字段、关系、约束与状态流转。
 > 数据库已选定 PostgreSQL 11；物理 DDL 与迁移脚本在实现阶段编写。
@@ -434,6 +437,18 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 | --- | --- |
 | 第一阶段 | PostgreSQL 迁移与仓储层（事务、乐观锁、advisory lock 互斥接管）、单盒直投（任务+子项+履约单、按业务申请号幂等受理）、履约单生命周期、过程/结果记录、人工判定接回、对象存储（§7.1）、旧 JSONL 只读历史视图 |
 | 第二阶段（字段与枚举已预留） | 任务拆解器与多子项依赖调度、任务暂停/恢复、取消语义、任务级评测流程、子项改派、逻辑删除保留策略、旧 JSONL 数据导入 |
+
+### 4.4 第一阶段实现落点（2026-12-20）
+
+| 能力 | 实现 | 测试 |
+| --- | --- | --- |
+| 五张表迁移与仓储（事务、乐观锁、执行互斥锁） | [runtime/persistence/](../runtime/persistence/) | [tests/test_runtime_persistence.py](../tests/test_runtime_persistence.py) |
+| 单盒直投、履约单生命周期、过程/结果记录、人工判定接回、接管恢复、取消与重新履约 | [runtime/service.py](../runtime/service.py) | [tests/test_runtime_service.py](../tests/test_runtime_service.py) |
+| 入口接线（看板 HTTP：`POST /api/tasks`、`GET /api/tasks/{id}`、`GET /api/orders/{id}`、`POST /api/orders/{id}/execute`、`POST /api/orders/{id}/decision`、`POST /api/tasks/{id}/cancel`） | [kanban/trigger.py](../kanban/trigger.py)、[kanban/web.py](../kanban/web.py) | [tests/test_runtime_service.py](../tests/test_runtime_service.py) |
+| 旧 JSONL 只读历史视图 | [runtime/persistence/legacy.py](../runtime/persistence/legacy.py) | [tests/test_runtime_persistence.py](../tests/test_runtime_persistence.py) |
+
+测试库通过环境变量 `BEEOS_TEST_DATABASE_URL` 指定；未配置时 PostgreSQL 相关测试整组 skip。
+对象存储根目录通过 `BEEOS_ARTIFACT_DIR` 指定。
 
 ## 5. 小票试点如何落到五张表
 

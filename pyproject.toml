@@ -14,6 +14,9 @@ dependencies = [
     # 只靠 sips 的版本在开发机全绿、到服务端第一次投 HEIC 就履约中止。
     # 声明它，那条路才是所有环境都真跑过的那条。libheif 打包在 wheel 里。
     "pillow-heif>=0.16",
+    # runtime 持久化走 PostgreSQL（docs/runtime-persistence-model.md）。
+    # 不引入 ORM：直接用 psycopg 执行按版本编号的 SQL 迁移与手写查询。
+    "psycopg[binary]>=3.2",
 ]
 
 [project.optional-dependencies]
@@ -46,6 +49,8 @@ packages = [
     "boxes.wms_system",
     "boxes.wms_testing",
     "runtime",
+    # runtime 持久化层（五张表迁移、仓储、CAS、旧 JSONL 只读视图）。
+    "runtime.persistence",
     # **access 也要装**：接入面（对外调用门面）已经是独立的一层，
     # 漏了 → 装出来的环境里没有接入面，外部调用方 import 不到。
     "access",
@@ -71,6 +76,9 @@ packages = [
 # 用通配键而不是逐个包写一遍——逐个写的话，新增一只盒子就多一行，
 # 而漏掉的那一行 = 装出来的 wheel 里那只盒子没有说明书。
 "*" = ["*.md"]
+# 迁移脚本是运行时资产（不是文档）——漏了它，装出来的环境里
+# `Database.apply_migrations()` 找不到任何迁移文件，建不出五张表。
+"runtime.persistence" = ["migrations/*.sql"]
 "boxes.wms_system" = ["baseline/*.json"]
 "kanban" = ["dist/index.html", "dist/workshop.html", "dist/console-assets/*.js", "dist/console-assets/*.css"]
 # 部署脚本：它是**运行产物的一部分**（不是文档）——

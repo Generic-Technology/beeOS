@@ -393,6 +393,7 @@ class BeelineExecutor:
         runner: HandlerRunner,
         plugin_context: Optional[PluginContext] = None,
         schemas: Optional[list[Any]] = None,
+        attempt_observer: Optional[Any] = None,
     ) -> None:
         if runner is None:
             raise ValueError(
@@ -405,6 +406,12 @@ class BeelineExecutor:
         # 没有它就等于没有插件：op 上的插件声明不会被调用。
         # 「装配期验过的那份 = 运行时跑的那份」✓
         self.plugin_context = plugin_context
+        # **尝试观察者**（可选）：每次 op 尝试开始/收口时回调一次，
+        # 由持久化层把「一行一次尝试」的过程记录落盘。
+        # 默认 None：不改变既有执行路径与测试。
+        self.attempt_observer = attempt_observer
+        # 恢复时复用的已成功输出（op_id → output），由 execute(..., resume_outputs=...) 注入
+        self._resume_outputs: dict[str, Any] = {}
         # **业务 schema（用来校验补丁合并后的产出）**——
         # 没有它，**有补丁的那一跳就 fail closed**：
         # 补丁是唯一能改产出内容的东西，它合并完必须重新过形状闸，
@@ -670,6 +677,50 @@ class BeelineExecutor:
         task_run: TaskRun,
         beeline: Beeline,
         input_data: dict[str, Any],
+        *,
+        resume_outputs: Optional[dict[str, Any]] = None,
+    ) -> TaskRun:
+        """执行 beeline；`resume_outputs` 给定时复用其中 op 的已成功输出（恢复用）"""
+        self._resume_outputs = dict(resume_outputs or {})
+        try:
+            return self._execute_inner(task_run, beeline, input_data)
+        finally:
+            self._resume_outputs = {}
+
+    def _notify_attempt_started(
+        self, op_id: str, input_data: dict[str, Any], started_at: datetime,
+    ) -> None:
+        observer = self.attempt_observer
+        if observer is not None:
+            observer.on_attempt_started(op_id, input_data, started_at)
+
+    def _notify_attempt_finished(
+        self,
+        op_id: str,
+        outcome: str,
+        *,
+        output: Any = None,
+        error_code: Optional[str] = None,
+        error_msg: Optional[str] = None,
+        finished_at: Optional[datetime] = None,
+    ) -> None:
+        observer = self.attempt_observer
+        if observer is None:
+            return
+        observer.on_attempt_finished(
+            op_id,
+            outcome,
+            output=output,
+            error_code=error_code,
+            error_msg=error_msg,
+            finished_at=finished_at or datetime.now(timezone.utc),
+        )
+
+    def _execute_inner(
+        self,
+        task_run: TaskRun,
+        beeline: Beeline,
+        input_data: dict[str, Any],
     ) -> TaskRun:
         """执行 beeline（同步，进程内）
 
@@ -844,12 +895,53 @@ class BeelineExecutor:
         这一段是原来 `execute()` 里那个大闭包的**原样搬家**：
         外面套的 around 链、准入闸、重试循环、收尾钩子，都在。
         """
+        if op.op_id in self._resume_outputs:
+            # 恢复：这一跳上次已成功，复用它的输出，不再开新尝试
+            resumed_output = self._resume_outputs[op.op_id]
+            resumed_at = datetime.now(timezone.utc)
+            task_run.operations[op.op_id] = OperationRecord(
+                op_id=op.op_id,
+                status="completed",
+                started_at=resumed_at,
+                finished_at=resumed_at,
+                input=op_input,
+                output=resumed_output,
+                attempts=1,
+                handler_succeeded=True,
+            )
+            task_run.event_log.append(
+                event="op_start", op_id=op.op_id, detail={"resumed": True}
+            )
+            task_run.event_log.append(
+                event="op_finish", op_id=op.op_id,
+                detail={"status": "completed", "resumed": True},
+            )
+            return resumed_output
+
         # ---- 外层：around 链（包住这一整次调用）----
         call_started = time.monotonic()
         node_deadline = _child_deadline(deadline, op.timeout_seconds, call_started)
+        record: Optional[OperationRecord] = None
+        settled: set[int] = set()
+
+        def _settle(
+            outcome: str,
+            *,
+            output: Any = None,
+            error_code: Optional[str] = None,
+            error_msg: Optional[str] = None,
+        ) -> None:
+            if record is None or id(record) in settled:
+                return
+            settled.add(id(record))
+            self._notify_attempt_finished(
+                op.op_id, outcome, output=output, error_code=error_code,
+                error_msg=error_msg, finished_at=datetime.now(timezone.utc),
+            )
 
         def execute_call() -> dict[str, Any]:
             """这一跳的真正执行（around 链包住的就是它）"""
+            nonlocal record
             # ---- 声明了插件却没有上下文 → fail closed ----
             #
             # **不许悄悄跳过那道闸**：声明了准入闸却因为「没给上下文」
@@ -904,6 +996,7 @@ class BeelineExecutor:
                     attempts=(previous.attempts + 1) if previous is not None else 1,
                 )
                 task_run.operations[op.op_id] = record
+                self._notify_attempt_started(op.op_id, op_input, record.started_at)
 
                 try:
                     self._run_op_hooks(
@@ -939,6 +1032,7 @@ class BeelineExecutor:
                         op_id=op.op_id,
                         detail={"status": "failed", "error": str(e), "error_kind": error_kind},
                     )
+                    _settle("failed", error_code=error_kind, error_msg=str(e))
 
                     # ---- 重试（RETRYING）----
                     #
@@ -1022,10 +1116,12 @@ class BeelineExecutor:
                 {"input": dict(op_input)},
                 execute_call,
             )
-        except PluginFailure:
+        except PluginFailure as failure:
             # **插件坏了** → 往上抛（状态由最外层落）✓
+            _settle("failed", error_code="plugin_error", error_msg=str(failure))
             raise
-        except _OpCallFailed:
+        except _OpCallFailed as call_failed:
+            _settle("failed", error_code="op_failed", error_msg=str(call_failed))
             raise
         except Exception as e:
             # **包裹层自己抛了异常** → 这一跳不行。
@@ -1039,9 +1135,12 @@ class BeelineExecutor:
             _mark_op_failed(
                 task_run, op, str(e), error_kind=_classify_error(e)
             )
+            _settle("failed", error_code=_classify_error(e), error_msg=str(e))
             raise _OpCallFailed(
                 f"op '{op.op_id}' 的执行外层插件失败：{e}"
             ) from e
+
+        _settle("succeeded", output=op_output)
 
         # **超预算但成功**：接受产出，但要**看得见**
         #
@@ -1071,6 +1170,29 @@ class BeelineExecutor:
         判据是「距截止时刻还剩多久」，不是「这一段自己花了多久」——
         否则父的预算形同虚设（父 10s、两段各 8s → 总耗时能到 16s）。
         """
+        if node.op_id in self._resume_outputs:
+            # 恢复：整个复合组件上次已成功，复用它的输出，不再重跑其子树
+            resumed_output = self._resume_outputs[node.op_id]
+            resumed_at = datetime.now(timezone.utc)
+            task_run.operations[node.op_id] = OperationRecord(
+                op_id=node.op_id,
+                status="completed",
+                started_at=resumed_at,
+                finished_at=resumed_at,
+                input=node_input,
+                output=resumed_output,
+                attempts=1,
+                handler_succeeded=True,
+            )
+            task_run.event_log.append(
+                event="op_start", op_id=node.op_id, detail={"resumed": True}
+            )
+            task_run.event_log.append(
+                event="op_finish", op_id=node.op_id,
+                detail={"status": "completed", "resumed": True},
+            )
+            return resumed_output
+
         call_started = time.monotonic()
         node_deadline = _child_deadline(deadline, node.timeout_seconds, call_started)
 
@@ -1083,6 +1205,25 @@ class BeelineExecutor:
         )
         task_run.operations[node.op_id] = record
         task_run.event_log.append(event="op_start", op_id=node.op_id)
+        self._notify_attempt_started(node.op_id, node_input, record.started_at)
+
+        settled = False
+
+        def _settle(
+            outcome: str,
+            *,
+            output: Any = None,
+            error_code: Optional[str] = None,
+            error_msg: Optional[str] = None,
+        ) -> None:
+            nonlocal settled
+            if settled:
+                return
+            settled = True
+            self._notify_attempt_finished(
+                node.op_id, outcome, output=output, error_code=error_code,
+                error_msg=error_msg, finished_at=datetime.now(timezone.utc),
+            )
 
         def execute_call() -> dict[str, Any]:
             """跑子作用域（around 链包住的就是它）"""
@@ -1119,19 +1260,22 @@ class BeelineExecutor:
             output = self._run_around(
                 task_run, node, {"input": dict(node_input)}, execute_call,
             )
-        except PluginFailure:
+        except PluginFailure as failure:
+            _settle("failed", error_code="plugin_error", error_msg=str(failure))
             raise
-        except _OpCallFailed:
+        except _OpCallFailed as call_failed:
             # 这一段失败 → 它的记录改成 failed，**再往上抛**
             # （状态只由最外层落：子作用域自己落状态会跟外层打架）
             _mark_op_failed(
                 task_run, node, "复合组件执行失败", error_kind="op_error"
             )
+            _settle("failed", error_code="op_failed", error_msg=str(call_failed))
             raise
         except Exception as e:
             _mark_op_failed(
                 task_run, node, str(e), error_kind=_classify_error(e)
             )
+            _settle("failed", error_code=_classify_error(e), error_msg=str(e))
             raise _OpCallFailed(
                 f"复合组件 '{node.op_id}' 的执行外层插件失败：{e}"
             ) from e
@@ -1144,5 +1288,6 @@ class BeelineExecutor:
         task_run.event_log.append(
             event="op_finish", op_id=node.op_id, detail={"status": "completed"},
         )
+        _settle("succeeded", output=output)
         _note_budget_exceeded(task_run, node, call_started, node_deadline)
         return output

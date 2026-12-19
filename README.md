@@ -120,8 +120,8 @@ flowchart LR
 
 当前 Python 项目版本为 `0.1.0`，接口与声明仍在演进。盒子声明中的 `live` 是项目内部的成熟度标记，不代表生产认证或 SLA 承诺。
 
-- **可本地验证**：契约校验、盒内执行、验收、人工等待与恢复、盒间交接、JSONL 记录、CLI / Web 看板和只读体检台。
-- **生产接入仍需补齐**：Web 看板尚无认证；任务同步执行，本地 JSONL 存储尚不能替代分布式任务与数据基础设施。请仅在可信本地环境启动体验服务。
+- **可本地验证**：契约校验、盒内执行、验收、人工等待与恢复、盒间交接、JSONL 记录、PostgreSQL 五张持久化表（单盒直投、履约单生命周期、过程/结果记录、人工判定接回、故障接管、CAS 对象存储）、CLI / Web 看板和只读体检台。
+- **生产接入仍需补齐**：Web 看板尚无认证；任务同步执行。新持久化入口在 `/api/tasks` 与 `/api/orders/*`，旧看板列表与 `/api/trigger` 仍走 JSONL 存储。请仅在可信本地环境启动体验服务。
 - **尚未完成**：补偿反向操作、独立发布与版本实体、第三方盒子安装与隔离、盒子市场及商业认证体系。
 - **业务验证边界**：WMS 的部分运营指标尚无真实生产流量可验证，链路运行成功与验收通过不能作为商业收益证明。
 
@@ -151,7 +151,7 @@ python -m kanban.web
 | 作业路线与执行 | [beeBox 设计 §3–§5](docs/beebox-design.md)、[运行时说明](runtime/README.md) |
 | 盒子装配与协作边界 | [beeBox 设计](docs/beebox-design.md)、[协作边界声明](docs/fulfillment-scope.md) |
 | 观察任务与检查声明 | [Kanban](kanban/README.md)、[Workshop](workshop/README.md) |
-| 任务与履约的数据形状 | [Runtime 持久化模型（设计稿）](docs/runtime-persistence-model.md) |
+| 任务与履约的数据形状 | [Runtime 持久化模型（第一阶段已实现）](docs/runtime-persistence-model.md) |
 | 外部 agent 怎么接进来 | [对外接入面设计](docs/agent-integration.md) |
 
 设计稿包含未来形态；实现状态以本页、对应代码和可复现的检查结果为准。
@@ -193,7 +193,7 @@ Python 测试验证服务与数据契约，Playwright 测试使用构建后的�
   - `component-plugin-model.md` — **组件与插件**的定稿：概念、边界语义、递归组合与迁移批次
   - `fulfillment-scope.md` — **协作边界声明**设计与实现边界：盒子之间关系的唯一事实源
   - `agent-integration.md` — **对外接入面**的设计稿：链路分层、对外契约、身份 / 幂等 / 链级编排与分期
-  - `runtime-persistence-model.md` — **Runtime 持久化模型**（设计稿，尚未实现）：任务、子项、履约单、过程与结果记录五张表的字段、关系与约束
+  - `runtime-persistence-model.md` — **Runtime 持久化模型**（第一阶段已实现）：任务、子项、履约单、过程与结果记录五张表的字段、关系与约束
   - `beebox-design.md` — **BeeBox 设计总稿**：架构与领域模型、Definition 数据形状、beeline 与内部组件、装配校验、执行语义与实现边界
 
 - **`core/`** — 基础设施内核（只有数据结构，不含业务语义）
@@ -250,7 +250,14 @@ Python 测试验证服务与数据契约，Playwright 测试使用构建后的�
   - `finalize.py` — 产出定案后的统一收口：形状闸 + 盒级核验（执行完、交出去之前必过）
   - `resume.py` — 「等外部」的履约怎么回来（转人工后由人接回去）
   - `images.py` — 图片格式归一（HEIC → JPEG，模型接口才收得下）
-  - `store.py` — TaskRunStore（JSONL 持久化 + 查询）
+  - `store.py` — TaskRunStore（JSONL 持久化 + 查询，旧 runtime 记录）
+  - `service.py` — 新持久化 runtime 服务：单盒直投、履约单执行、人工判定与接管
+  - `database.py` — PostgreSQL 连接、按版本迁移、履约单执行互斥锁
+  - `repository.py` — 五张持久化表的读写与乐观锁受控更新
+  - `statuses.py` — 五张表的枚举与内置操作标识
+  - `errors.py` — 持久化层异常类型
+  - `cas.py` — 内容寻址对象存储（超过 64 KiB 的内容与二进制对象）
+  - `legacy.py` — 旧 JSONL 运行记录的只读历史视图
   - `box_health.py` — 盒子体检台：接受声明作为入参，出每条检查的结论（三态）
   - `llm.py` — LLM 客户端（只管传输与解析，业务提示词由调用方给）
   - `README.md` — 运行时内部机制说明（状态机 / 恢复 / Queen 边界）

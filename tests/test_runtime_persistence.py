@@ -1,0 +1,301 @@
+"""tests.test_runtime_persistence - 五张持久化表、CAS 与旧 JSONL 只读视图
+
+对应 docs/runtime-persistence-model.md §3 / §6 / §7.1。
+"""
+
+from __future__ import annotations
+
+import json
+import uuid
+from pathlib import Path
+
+import psycopg
+import pytest
+
+from runtime.persistence import (
+    ContentAddressedStore,
+    DatabaseUrlMissing,
+    INLINE_LIMIT_BYTES,
+    LegacyJsonlView,
+    MigrationChecksumMismatch,
+    MigrationFileError,
+    OrderLockBusy,
+    RuntimeRepository,
+    StateConflict,
+    discover_migrations,
+    pack_json_value,
+    unpack_json_value,
+    ArtifactCorrupt,
+    ArtifactMissing,
+    ArtifactStoreUnavailable,
+)
+from tests.pg_support import clean_db, pg_database, requires_pg  # noqa: F401
+
+
+pytestmark = requires_pg
+
+
+def _new_order(repo: RuntimeRepository, *, biz_id: str | None = None, item_key: str = "default"):
+    biz_id = biz_id or uuid.uuid4().hex
+    task_id = uuid.uuid4()
+    item_id = uuid.uuid4()
+    order_id = uuid.uuid4()
+    result = repo.accept_direct(
+        task={
+            "task_id": task_id,
+            "task_type": "demo_task",
+            "biz_source": "human",
+            "biz_type": "demo_request",
+            "biz_id": biz_id,
+            "task_name": "演示任务",
+            "task_content": "演示复用任务内容",
+        },
+        item={
+            "task_item_id": item_id,
+            "item_key": item_key,
+            "item_type": "demo_item",
+            "item_name": "演示子项",
+            "beebox_id": "demo_box",
+            "input": {"hello": "world"},
+            "expected_result": {"hello": "world"},
+        },
+        order={
+            "order_id": order_id,
+            "beebox_id": "demo_box",
+            "beebox_version": 1,
+            "beeline_id": "beeline_demo_v1",
+            "beeline_version": 1,
+            "order_ext_json": {"box_task": "demo_task"},
+        },
+    )
+    return result
+
+
+# ============================================================
+# 迁移
+# ============================================================
+
+
+def test_migration_files_follow_versioned_naming():
+    migrations = discover_migrations()
+    assert [m.version for m in migrations] == sorted(m.version for m in migrations)
+    assert migrations[0].version == 1
+    assert migrations[0].checksum and len(migrations[0].checksum) == 64
+
+
+def test_discover_migrations_rejects_bad_name_and_duplicate(tmp_path):
+    (tmp_path / "bad.sql").write_text("SELECT 1;", encoding="utf-8")
+    with pytest.raises(MigrationFileError):
+        discover_migrations(tmp_path)
+
+    other = tmp_path / "dup"
+    other.mkdir()
+    (other / "001_a.sql").write_text("SELECT 1;", encoding="utf-8")
+    (other / "001_b.sql").write_text("SELECT 2;", encoding="utf-8")
+    with pytest.raises(MigrationFileError):
+        discover_migrations(other)
+
+
+def test_apply_migrations_is_idempotent(clean_db):
+    assert clean_db.apply_migrations() == []
+    with clean_db.transaction() as conn:
+        rows = conn.execute("SELECT version, checksum FROM schema_version").fetchall()
+    assert len(rows) == 1 and rows[0]["version"] == 1
+
+
+def test_applied_migration_file_is_read_only(clean_db):
+    with clean_db.transaction() as conn:
+        original = conn.execute(
+            "SELECT checksum FROM schema_version WHERE version = 1"
+        ).fetchone()["checksum"]
+        conn.execute(
+            "UPDATE schema_version SET checksum = %s WHERE version = 1", ("0" * 64,)
+        )
+    try:
+        with pytest.raises(MigrationChecksumMismatch):
+            clean_db.apply_migrations()
+    finally:
+        with clean_db.transaction() as conn:
+            conn.execute(
+                "UPDATE schema_version SET checksum = %s WHERE version = 1",
+                (original,),
+            )
+
+
+def test_database_requires_url(monkeypatch):
+    from runtime.persistence import Database
+
+    with pytest.raises(DatabaseUrlMissing):
+        Database(url="")
+    monkeypatch.delenv("BEEOS_DATABASE_URL", raising=False)
+    with pytest.raises(DatabaseUrlMissing):
+        Database.from_env()
+
+
+# ============================================================
+# 受理与约束
+# ============================================================
+
+
+def test_accept_direct_is_idempotent_by_business_key(clean_db):
+    repo = RuntimeRepository(clean_db)
+    first = _new_order(repo, biz_id="B1")
+    second = _new_order(repo, biz_id="B1")
+    assert first["created"] is True
+    assert second["created"] is False
+    assert second["task"]["task_id"] == first["task"]["task_id"]
+    assert second["item"]["task_item_id"] == first["item"]["task_item_id"]
+    assert second["order"]["order_id"] == first["order"]["order_id"]
+    assert first["task"]["task_status"] == "decomposed"
+    assert first["item"]["item_status"] == "pending"
+    assert first["order"]["order_status"] == "pending"
+
+
+def test_active_order_unique_per_item(clean_db):
+    repo = RuntimeRepository(clean_db)
+    bundle = _new_order(repo, biz_id="B-active")
+    with pytest.raises(psycopg.errors.UniqueViolation):
+        repo.insert_order(
+            {
+                "order_id": uuid.uuid4(),
+                "task_item_id": bundle["item"]["task_item_id"],
+                "task_id": bundle["task"]["task_id"],
+                "beebox_id": "demo_box",
+                "beebox_version": 1,
+                "beeline_id": "beeline_demo_v1",
+                "beeline_version": 1,
+            }
+        )
+
+
+def test_optimistic_lock_rejects_stale_version(clean_db):
+    repo = RuntimeRepository(clean_db)
+    bundle = _new_order(repo, biz_id="B-version")
+    order = bundle["order"]
+    updated = repo.update_order_status(
+        order["order_id"],
+        expected_version=order["version"],
+        from_statuses=("pending",),
+        to_status="running",
+        started_at=order["created_at"],
+    )
+    assert updated["version"] == order["version"] + 1
+    with pytest.raises(StateConflict):
+        repo.update_order_status(
+            order["order_id"],
+            expected_version=order["version"],
+            from_statuses=("pending",),
+            to_status="running",
+        )
+
+
+def test_process_record_attempts_are_numbered(clean_db):
+    repo = RuntimeRepository(clean_db)
+    bundle = _new_order(repo, biz_id="B-process")
+    oid = bundle["order"]["order_id"]
+    first = repo.start_process_record(oid, "op_a", input={"x": 1})
+    assert first["retry_count"] == 0
+    repo.finish_process_record(first["process_record_id"], status="failed", error_code="x")
+    second = repo.start_process_record(oid, "op_a", input={"x": 2})
+    assert second["retry_count"] == 1
+    records = repo.list_process_records(oid)
+    assert [r["retry_count"] for r in records] == [0, 1]
+
+
+def test_result_record_requires_same_order_process_record(clean_db):
+    repo = RuntimeRepository(clean_db)
+    a = _new_order(repo, biz_id="B-result-a")
+    b = _new_order(repo, biz_id="B-result-b")
+    record = repo.start_process_record(a["order"]["order_id"], "@finalize_output")
+    with pytest.raises(psycopg.errors.ForeignKeyViolation):
+        repo.append_result_record(
+            b["order"]["order_id"],
+            record["process_record_id"],
+            result_type="artifact",
+            result_key="x",
+            result_content={"x": 1},
+        )
+
+
+def test_order_lock_is_exclusive_until_released(clean_db):
+    lock = clean_db.order_lock(str(uuid.uuid4()))
+    with lock as held:
+        assert held.order_id
+        with pytest.raises(OrderLockBusy):
+            with clean_db.order_lock(held.order_id):
+                pass
+    # 释放后可再次获得同一把锁
+    with clean_db.order_lock(held.order_id):
+        pass
+
+
+# ============================================================
+# CAS 对象存储
+# ============================================================
+
+
+def test_cas_roundtrip_and_content_addressed(tmp_path):
+    store = ContentAddressedStore(tmp_path)
+    ref1 = store.put_bytes(b"hello", media_type="text/plain")
+    ref2 = store.put_bytes(b"hello", media_type="text/plain")
+    assert ref1 == ref2
+    assert ref1["size"] == 5
+    assert store.get_bytes(ref1) == b"hello"
+    assert len(list((tmp_path / "objects").rglob("*"))) < 5
+
+
+def test_cas_missing_and_corrupt_are_explicit(tmp_path):
+    store = ContentAddressedStore(tmp_path)
+    ref = store.put_bytes(b"abc", media_type="text/plain")
+    path = store.object_path(ref["sha256"])
+    path.write_bytes(b"abd")
+    with pytest.raises(ArtifactCorrupt):
+        store.get_bytes(ref)
+    path.unlink()
+    with pytest.raises(ArtifactMissing):
+        store.get_bytes(ref)
+
+
+def test_inline_threshold_and_large_content_go_to_cas(tmp_path):
+    store = ContentAddressedStore(tmp_path)
+    small = {"a": "b"}
+    assert pack_json_value(small, store) == small
+    large = {"blob": "x" * (INLINE_LIMIT_BYTES + 1)}
+    ref = pack_json_value(large, store)
+    assert ref["kind"] == "cas"
+    assert unpack_json_value(ref, store) == large
+    with pytest.raises(ArtifactStoreUnavailable):
+        pack_json_value(large, None)
+    with pytest.raises(Exception):
+        unpack_json_value(ref, None)
+
+
+# ============================================================
+# 旧 JSONL 只读历史视图
+# ============================================================
+
+
+def test_legacy_view_is_read_only(tmp_path):
+    path = tmp_path / "task_runs.jsonl"
+    records = [
+        {"task_run_id": "r1", "status": "completed", "created_at": "2026-01-01"},
+        {"task_run_id": "r2", "status": "waiting_external", "created_at": "2026-01-02"},
+        {"task_run_id": "r1", "status": "accepted", "created_at": "2026-01-03"},
+    ]
+    path.write_text("\n".join(json.dumps(r) for r in records) + "\nnot-json\n", encoding="utf-8")
+    before = path.read_bytes()
+    view = LegacyJsonlView(path)
+    assert view.read_only is True
+    assert view.corrupt_lines == 1
+    assert len(view) == 3
+    assert view.get_run("r1")["status"] == "accepted"
+    assert view.list_recent(limit=1)[0]["task_run_id"] == "r1"
+    assert view.count_by_status()["completed"] == 1
+    assert path.read_bytes() == before
+
+
+def test_legacy_view_does_not_create_file(tmp_path):
+    path = tmp_path / "missing.jsonl"
+    view = LegacyJsonlView(path)
+    assert len(view) == 0
+    assert not path.exists()
