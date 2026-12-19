@@ -151,7 +151,7 @@ python -m kanban.web
 | 作业路线与执行 | [beeBox 设计 §3–§5](docs/beebox-design.md)、[运行时说明](runtime/README.md) |
 | 盒子装配与协作边界 | [beeBox 设计](docs/beebox-design.md)、[协作边界声明](docs/fulfillment-scope.md) |
 | 观察任务与检查声明 | [Kanban](kanban/README.md)、[Workshop](workshop/README.md) |
-| 任务与履约的数据形状 | [持久化模型（讨论稿）](docs/persistence-model.md) |
+| 任务与履约的数据形状 | [Runtime 持久化模型（讨论稿）](docs/runtime-persistence-model.md) |
 | 外部 agent 怎么接进来 | [对外接入面设计](docs/agent-integration.md) |
 
 设计稿包含未来形态；实现状态以本页、对应代码和可复现的检查结果为准。
@@ -193,7 +193,7 @@ Python 测试验证服务与数据契约，Playwright 测试使用构建后的�
   - `component-plugin-model.md` — **组件与插件**的定稿：概念、边界语义、递归组合与迁移批次
   - `fulfillment-scope.md` — **协作边界声明**设计与实现边界：盒子之间关系的唯一事实源
   - `agent-integration.md` — **对外接入面**的设计稿：链路分层、对外契约、身份 / 幂等 / 链级编排与分期
-  - `persistence-model.md` — **持久化模型**（讨论稿）：任务与履约的五张表字段、关系与约束
+  - `runtime-persistence-model.md` — **Runtime 持久化模型**（讨论稿）：任务与履约的五张表字段、关系与约束
   - `beebox-design.md` — **BeeBox 设计总稿**：架构与领域模型、Definition 数据形状、beeline 与内部组件、装配校验、执行语义与实现边界
 
 - **`core/`** — 基础设施内核（只有数据结构，不含业务语义）

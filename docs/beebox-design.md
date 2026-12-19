@@ -10,7 +10,7 @@
 > [`core/scaffold.py`](../core/scaffold.py)；字段与约束以代码为准，文档与代码不一致时改文档。
 > 机制层详述（组件与插件模型、递归组合）见 [`component-plugin-model.md`](./component-plugin-model.md)；
 > 多盒子协作边界见 [`fulfillment-scope.md`](./fulfillment-scope.md)；
-> 运行时细节见 [`runtime/README.md`](../runtime/README.md)；持久化见 [`persistence-model.md`](./persistence-model.md)；
+> 运行时细节见 [`runtime/README.md`](../runtime/README.md)；持久化见 [`runtime-persistence-model.md`](./runtime-persistence-model.md)；
 > 仓库现状（盒子清单、实现边界）见 [README](../README.md)。
 
 ---
