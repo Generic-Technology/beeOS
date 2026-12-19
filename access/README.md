@@ -1,6 +1,6 @@
 # access — 对外接入面
 
-> **状态：骨架。实现未落地。** 设计稿见 [agent-integration.md](agent-integration.md)。
+> **状态：骨架。实现未落地。** 设计稿见 [agent-integration.md](../docs/agent-integration.md)。
 > 这个目录现在只声明边界，不提供对外能力——**先定契约，再填实现**。
 
 ## 这是什么
@@ -108,5 +108,5 @@
 
 | 文档 | 讲什么 |
 |---|---|
-| [agent-integration.md](agent-integration.md) | 接入面的完整设计：链路分层、六个决策、对外契约、分期 |
+| [agent-integration.md](../docs/agent-integration.md) | 接入面的完整设计：链路分层、六个决策、对外契约、分期 |
 | [component-plugin-model.md](../docs/component-plugin-model.md) | 身份闸挂 `op.before` 的机制落点（§1.3.2）、M9 登记（§12.15） |
