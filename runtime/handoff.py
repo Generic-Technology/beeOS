@@ -136,7 +136,7 @@ def assemble_handoff(
             raise HandoffError(
                 f"{task_schema.id!r} 里的 {field_name!r} 声明 "
                 f"{field.type!r}，但该 schema id 不在本盒的 schemas 里——"
-                f"ref 只能引用本 definition 内（见 docs/beebox-definition-schema.md）"
+                f"ref 只能引用本 definition 内（见 docs/beebox-design.md §2.5）"
             )
 
         errors = validate_payload(artifact, target, schemas=schemas)

@@ -17,7 +17,7 @@ from core.models import FieldDef, SchemaDef
 #
 # 以前这里是 `ref:schema_build_artifact` / `ref:schema_requirement_set_package`
 # ——**两个都指向别的盒子的 schema id**（开发盒 / 需求盒）。
-# 文档（docs/beebox-definition-schema.md §4）：ref 只能引用本 definition 内。
+# 文档（docs/beebox-design.md §2.5）：ref 只能引用本 definition 内。
 #
 # 悬空的后果是**没人校验**：那个 id 在本盒里不存在，于是「制品该长什么样」
 # 「需求集该长什么样」都没定义过，投料里塞什么都行。

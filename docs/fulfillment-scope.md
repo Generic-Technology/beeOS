@@ -15,8 +15,7 @@
 > **状态**：v1.0 · 已实现（§7 的迁移步骤 1–6 全部完成；第 3 步已于 2026-11-06 完成）
 > **日期**：2026-11-04 定 · 2026-11-05 实现 · 2026-12-19 对照当前代码校正现状陈述
 > **讨论背景**：BeeBox 标准化讨论（SOLID 分层 / 脚手架化 / 场图归属）
-> **相关**：[beebox-definition-schema.md](./beebox-definition-schema.md)（盒子声明与装配校验）·
-> [beebox-design.md](./beebox-design.md)（主设计稿）· [beeline.md](./beeline.md)
+> **相关**：[beebox-design.md](./beebox-design.md)（BeeBox 设计总稿：盒子声明、beeline、装配校验与执行语义）
 >
 > **路径写法约定**：本文里 `core/<...>.py` 这种**尖括号包住名字**的写法是**定稿时**的
 > 占位写法，表示「计划中、尚未创建」；这些文件现已落地为

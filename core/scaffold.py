@@ -36,7 +36,7 @@ core 只要求：**每一跳都得说清自己的输入形状、输出形状、�
 
 ## 校验清单
 
-见 [docs/beebox-definition-schema.md] 的「装配校验（C1–C12）」。每一条都在这里实现，
+见 [docs/beebox-design.md] 的「装配校验（C1–C12）」。每一条都在这里实现，
 每一条都配一条会红的守卫（`tests/test_scaffold.py`）。
 
 **这些校验不是凭空定的规则**：写这个模块之前，先拿现有全部已注册盒子

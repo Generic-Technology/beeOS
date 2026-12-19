@@ -23,7 +23,7 @@ from core.models import FieldDef, SchemaDef
 # 开发盒要知道「这次改代码是为了满足什么」，就得拿得到预期。
 # 预期由设计盒产出（它是「可判定」的载体），开发盒是消费方，
 # 所以形状在这里**重新声明**而不是 ref 设计盒的 schema id——
-# ref 只能引用本 definition 内（见 docs/beebox-definition-schema.md §4）。
+# ref 只能引用本 definition 内（见 docs/beebox-design.md §2.5）。
 #
 # 抄一份的代价是「上游改了这里会旧」，但那个代价是**响的**：
 # 交接失败、当场报出来。悬空引用的代价是**哑的**：永远没人发现。

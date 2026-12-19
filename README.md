@@ -171,9 +171,9 @@ python -m kanban.web
 
 | 想了解什么 | 文档 |
 |---|---|
-| 概念与契约 | [beeBox 设计](docs/beebox-design.md)、[Definition Schema](docs/beebox-definition-schema.md) |
-| 作业路线与执行 | [beeline](docs/beeline.md)、[运行时说明](runtime/README.md) |
-| 盒子装配与协作边界 | [Definition Schema](docs/beebox-definition-schema.md)、[协作边界声明](docs/fulfillment-scope.md) |
+| 概念、契约与内部组件 | [beeBox 设计](docs/beebox-design.md)（架构 / Definition Schema / beeline / 执行语义） |
+| 作业路线与执行 | [beeBox 设计 §3–§5](docs/beebox-design.md)、[运行时说明](runtime/README.md) |
+| 盒子装配与协作边界 | [beeBox 设计](docs/beebox-design.md)、[协作边界声明](docs/fulfillment-scope.md) |
 | 观察任务与检查声明 | [Kanban](kanban/README.md)、[Workshop](workshop/README.md) |
 | 任务与履约的数据形状 | [持久化模型（讨论稿）](docs/persistence-model.md) |
 | 外部 agent 怎么接进来 | [对外接入面设计](docs/agent-integration.md) |
@@ -218,10 +218,7 @@ Python 测试验证服务与数据契约，Playwright 测试使用构建后的�
   - `fulfillment-scope.md` — **协作边界声明**设计与实现边界：盒子之间关系的唯一事实源
   - `agent-integration.md` — **对外接入面**的设计稿：链路分层、对外契约、身份 / 幂等 / 链级编排与分期
   - `persistence-model.md` — **持久化模型**（讨论稿）：任务与履约的五张表字段、关系与约束
-  - `beebox-design.md` — 概念与契约（架构宣言 / 核心契约 / 执行语义 / 当前实现）
-  - `beebox-definition-schema.md` — beeBox Definition 数据形状（BoxDeclaration 与装配产物）
-  - `beebox-beeline-schema.md` — beeline / Operation 数据形状（Component 声明与装配产物）
-  - `beeline.md` — beeline 是什么、为什么住在盒子里
+  - `beebox-design.md` — **BeeBox 设计总稿**：架构与领域模型、Definition 数据形状、beeline 与内部组件、装配校验、执行语义与实现边界
 
 - **`core/`** — 基础设施内核（只有数据结构，不含业务语义）
   - `__init__.py` — 内核包入口（一行 docstring 声明边界）
@@ -256,7 +253,7 @@ Python 测试验证服务与数据契约，Playwright 测试使用构建后的�
   且不可分割：它引用的 schema id 全部来自本盒的 `schemas.py`，每个 op 的
   handler 都在本盒的 `runner.py` 里。顶层一个独立的 beeline 目录只会让人
   以为存在一种可复用的跨盒路线，实际上一条都没有。
-  路线细节见 [`docs/beeline.md`](docs/beeline.md)。
+  路线细节见 [`docs/beebox-design.md`](docs/beebox-design.md) §3。
 
   | 目录 | box_id | 协作边界 | 判据 | 例外 | 状态 |
   |---|---|---|---|---|---|

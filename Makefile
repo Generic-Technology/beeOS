@@ -1,9 +1,7 @@
 # BeeOS Makefile
 #
 # 文档：
-#   docs/beebox-design.md            — 概念与契约（按当前实现）
-#   docs/beebox-definition-schema.md — beeBox definition 数据形状
-#   docs/beebox-beeline-schema.md    — beeline / Operation 数据形状
+#   docs/beebox-design.md — BeeBox 设计总稿（定义形状、beeline、执行语义；按当前实现）
 #
 # 命令：
 #   make verify-mermaid  # 校验文档里的 mermaid 块结构合法
@@ -16,5 +14,3 @@ help:  ## 显示所有命令
 
 verify-mermaid:  ## 校验设计稿里的 mermaid 块
 	@python3 scripts/verify_mermaid.py docs/beebox-design.md
-	@python3 scripts/verify_mermaid.py docs/beebox-definition-schema.md
-	@python3 scripts/verify_mermaid.py docs/beebox-beeline-schema.md

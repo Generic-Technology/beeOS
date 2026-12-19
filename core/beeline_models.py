@@ -1,7 +1,7 @@
 """
 core.beeline_models - beeline 顶层数据结构
 
-按 [beebox-beeline-schema.md] 定义：
+按 docs/beebox-design.md 定义：
   beeline = 1 类任务的标准作业路线，本质是 1 张有向图
   operation 是节点，next 字段是节点之间的有向边（顺序 / 并发 / 分支）
 

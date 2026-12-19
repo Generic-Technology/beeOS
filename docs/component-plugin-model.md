@@ -5,7 +5,7 @@
 > **日期**：2026-11-11（2026-11-12 两轮评审后修订）
 > **定位**：core 提供**协议、注册、装配与校验**，runtime 负责**执行**，
 > `boxes/` 提供**业务组件与业务插件**。
-> **前置**：[beebox-definition-schema.md](./beebox-definition-schema.md)（盒子声明与装配校验）
+> **前置**：[beebox-design.md](./beebox-design.md)（BeeBox 设计总稿：盒子声明、beeline 与装配校验）
 
 ---
 

@@ -2,7 +2,7 @@
 
 **背景（这是文档写了、代码从来没实现的一条规则）**
 
-`docs/beebox-definition-schema.md` §4 白纸黑字：
+`docs/beebox-design.md` §2.5 白纸黑字：
 「schema 内 `ref:` 引用必须指向本 definition schemas 块内真实存在的 schema id」。
 
 实测**有 3 处悬空**：
@@ -85,7 +85,7 @@ class TestNoDanglingRefs:
                         dangling.append(f"{bid}: {schema.id}.{field_name} → {target}")
         assert not dangling, (
             "ref: 指向了本盒不存在的 schema id——"
-            "文档（docs/beebox-definition-schema.md §4）要求 ref 只引用本 "
+            "文档（docs/beebox-design.md §2.5）要求 ref 只引用本 "
             "definition 内。悬空引用的后果不是报错，是**没人校验**："
             f"\n  " + "\n  ".join(dangling)
         )
