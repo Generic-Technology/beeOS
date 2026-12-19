@@ -1,6 +1,6 @@
 """kanban.trigger - task 触发入口（trigger handler 的 kanban 侧实现）
 
-按 [beebox-runtime-design.md §6] 的 "task run 触发" 接口落地到看板：
+看板侧的 task 触发入口：
 任何履约盒子都通过接收 task 开始履约——本模块是这条链路的服务端：
 
   POST payload → 校验 box + task_type → create_task_run

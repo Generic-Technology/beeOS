@@ -12,14 +12,16 @@
 > 里面的「现状」「实测」段落记的是**当时**的事实（§1、附录 A 都标了日期），
 > 读的时候按历史记录读，别当成现在的仓库状态。
 >
-> **状态**：v1.0 · 已实现（§7 的迁移步骤 1/2/4/5/6 已做，第 3 步待做）
-> **日期**：2026-11-04 定 · 2026-11-05 实现
+> **状态**：v1.0 · 已实现（§7 的迁移步骤 1–6 全部完成；第 3 步已于 2026-11-06 完成）
+> **日期**：2026-11-04 定 · 2026-11-05 实现 · 2026-12-19 对照当前代码校正现状陈述
 > **讨论背景**：BeeBox 标准化讨论（SOLID 分层 / 脚手架化 / 场图归属）
 > **相关**：[architecture-upgrade.md](./architecture-upgrade.md)（盒子脚手架化定稿）·
 > [beebox-design.md](./beebox-design.md)（主设计稿）· [beeline.md](./beeline.md)
 >
-> **路径写法约定**：本文里 `core/<fulfillment_scope>.py` 这种**尖括号包住名字**的写法，
-> 表示**计划中、尚未创建**的文件；不带尖括号的都是**真实存在**的路径。
+> **路径写法约定**：本文里 `core/<...>.py` 这种**尖括号包住名字**的写法是**定稿时**的
+> 占位写法，表示「计划中、尚未创建」；这些文件现已落地为
+> `core/fulfillment_scope.py`、`core/wiring.py`、`core/contract.py`、`core/decl_checks.py`。
+> 不带尖括号的都是**真实存在**的路径。
 > 「改名对照表」里的旧名（`core/field_map.py` 等）是**历史记录**——
 > 仓库里已经没有了，文档守卫对此有专门豁免（且要求它**确实**不在仓库里）。
 
@@ -41,7 +43,7 @@
 | 层 | 产物 | 它**证明**什么 | 它**不**证明什么 |
 |---|---|---|---|
 | **协作边界声明** | `fulfillment_scopes/<边界>/` | **业务上**这些盒子怎么连 | 不证明连得上 |
-| **装配器** | `AssembledFulfillmentScope` + `report` | 声明**自洽**（通道明确、端点存在、规则读数）| 不证明**产物**合规 |
+| **装配器** | `AssembledFulfillmentScope`（`declaration` / `wiring` / `rules_reading` / `problems` / `ok`） | 声明**自洽**（通道明确、端点存在、规则读数）| 不证明**产物**合规 |
 | **编排层** | `scripts/run_chain.py` | 按边界里的边**发起**交接 | 不证明交接**成功** |
 | **运行记录** | `task_run` / `subject_ref` / `handoff` | **实际发生了什么** | 不证明当时接线长什么样（→ 待定第 16 条） |
 
@@ -225,13 +227,14 @@ learning_growth  → []
 | | 住哪 | 为什么 |
 |---|---|---|
 | **边**（`Edge`）| **`fulfillment_scopes/<边界>/`** | 含业务断言（「开发盒」「系统档案盒」是业务词）|
-| **接线算法**（`derive_wiring`）| **`core/`** | 零业务词；12 个协作边界共用一份，放业务侧就是 12 份拷贝，必然漂 |
+| **接线算法**（`derive_wiring`）| **`core/`** | 零业务词；各协作边界共用一份（当前注册 3 个边界），放业务侧就是每个边界一份拷贝，必然漂 |
 
 **这正是「域」这个实体存在的意义**——它让「领域怎么流转」这个断言有了归属。
 
 ### 2.4 场图（接线视图）是派生层，不是事实源
 
-`BeeBoxMap` 的 12 个字段**全部**从各盒子的 `placement` 派生，
+`WiringView` 的字段**全部**从协作边界声明的 `boxes + edges` 经 `derive_wiring` 派生
+（`PlacementDef` / `BeeBoxMap` / `PlacementView` 已退休），
 **没有一个字段只属于它自己**。
 
 所以它**不需要被管理**（没有需要协调的变更），也**不需要脚手架**（没有声明可装配）。
@@ -247,7 +250,7 @@ runtime 执行的是**一次履约**：一只盒子自己的 beeline + handler �
 
 - 协作边界描述的是**盒子之间**的关系，那是**两次履约之间**的事
 - runtime 不认识注册表（见 `runtime/` 的 import 清单：只依赖 `core.beeline_models` /
-  `core.conditions` / `core.models`）
+  `core.conditions` / `core.models` / `core.plugins` / `core.decl_checks` / `core.metrics`）
 - 协作边界的形状（ring / star）对 runtime 无意义——一次履约只跑一只盒子
 
 **依赖方向允许 ≠ 必须使用。** `core/wiring.py` 现在就在 core 里，runtime 一样不碰它。
@@ -259,7 +262,7 @@ runtime 执行的是**一次履约**：一只盒子自己的 beeline + handler �
 ### 3.1 协作边界声明（core，形状）
 
 ```python
-# core/<domain>.py（新建）
+# core/fulfillment_scope.py（已实现）
 class EdgeKind(str, Enum):
     handoff = "handoff"   # 数据交接：产出交出去给下游验
     archive = "archive"   # 归档归属：这一环的产物进档案（不走通道）
@@ -289,7 +292,7 @@ class RuleKind(str, Enum):
     # 「**应该被声明、但可能还没被声明**的东西」。
     # 计数期望（盒子数 == N）**不做**——它数的是规则自己，永远绿（§5.3）。
     all_archived = "all_archived"                 # 每只盒子都有 archive 边指向汇点（除豁免）
-    all_handoff = "all_handoff"                   # 环上每只非汇点盒子都接到下一环
+    all_handoff = "all_handoff"                   # 每只非汇点成员至少有一条 handoff 边（入或出）
     each_handoff_has_channel = "each_handoff_has_channel"  # 每条 handoff 边都有通道
 
 class RuleExemption(BaseModel):
@@ -321,9 +324,12 @@ class FulfillmentScopeDeclaration(BaseModel):
 class AssembledFulfillmentScope(BaseModel):
     """装好的协作边界——与 ``AssembledBox`` 对称"""
     declaration: FulfillmentScopeDeclaration   # 装好的协作边界声明
-    wiring: WiringView               # 拓扑投影（派生，见 core/<wiring>.py）
-    rules_reading: list[Any] = []    # 边界级规则读数（第二阶段才有）
-    report: AssemblyReport           # 装配期结论：装好了没、有什么问题
+    wiring: WiringView               # 拓扑投影（派生，见 core/wiring.py）
+    rules_reading: tuple[RuleReading, ...] = ()  # 边界级规则读数（已实现）
+    problems: tuple[DomainProblem, ...] = ()     # 装配期问题清单
+
+    @property
+    def ok(self) -> bool: ...        # 声明检查与规则读数全部通过
 ```
 
 **core 只定形状，不含业务词。** 具体值（`"wms_system"`、`"via=design_package_ref"`）
@@ -351,12 +357,12 @@ core/models.py                ← SchemaDef（形状）
 runtime/contract.py           ← 校验算法（机制）
 
 fulfillment_scopes/<边界>/<scope>.py      ← Edge(...) / FulfillmentScopeDeclaration（业务事实）
-core/<domain>.py                ← FulfillmentScopeDeclaration 的形状 + assemble_domain（机制）
-core/<wiring>.py              ← 接线算法（机制）
+core/fulfillment_scope.py       ← FulfillmentScopeDeclaration 的形状 + assemble_fulfillment_scope（机制）
+core/wiring.py                  ← 接线算法（机制）
 ```
 
-**若接线算法住 `fulfillment_scopes/`**，12 个协作边界就要 12 份拷贝——必然漂。
-现在它在 `core/wiring.py` 已经是这个位置，改名只是让它更准。
+**若接线算法住 `fulfillment_scopes/`**，每个协作边界都要一份拷贝——必然漂。
+现在它在 `core/wiring.py` 已经是这个位置。
 
 ### 3.2 协作边界声明（业务侧，一份样例）
 
@@ -431,7 +437,7 @@ DOMAIN = FulfillmentScopeDeclaration(
 | `field_map_of_scope()` | `wiring_of_scope()` |
 | `BeeBoxMap` | `WiringView` |
 | `PlacementView` | `BoxFacts`（盒子归属搬走后，它抄的就是「这只盒子的事实」）|
-| 前端 label `<范围> · BeeBox Map` | `BeeBox Map`（**2026-11-07**：去掉范围名，产品名不动，见下）→ 框角那个又改成 `Scope`（**2026-11-29**：见下）|
+| 前端 label `<范围> · BeeBox Map` | 已随界面改版移除：当前是「协作范围选择器 + 拓扑/平铺切换」，`Topology.tsx` 不再渲染框角角标 |
 | 协作边界声明（新） | **协作边界**（Domain）——唯一的事实源 |
 
 > **⚠️ 前端 label 这一行当初写错了（2026-11-05 实现时发现）**：
@@ -486,8 +492,12 @@ DOMAIN = FulfillmentScopeDeclaration(
 > 当初它守的是「别用自造词」，`Scope` 不是自造词
 > （它是这套系统自己的词：fulfillment scope / 协作边界）✓。
 > 但「产品名 BeeBox Map 一个字没动」这句已经不成立了，
-> 守卫（`tests/test_wiring.py`）也跟着改了：
-> 现在守的是「角标写 Scope、不写 BeeBox Map、不写范围名」。
+> 守卫（`tests/test_wiring.py`）当时也跟着改了：
+> 守的是「角标写 Scope、不写 BeeBox Map、不写范围名」。
+>
+> **后续改版（2026-12 实测）**：履约区头部改成「协作范围选择器 + 拓扑/平铺切换」，
+> `frontend/src/Topology.tsx` 不再渲染框角角标，`tests/test_wiring.py` 也不再守角标文案。
+> 上面这段保留为决策记录。
 >
 > **教训补一条**：上一条说「改名的清单不能照着『新概念更准确』一路推」——
 > 这条依然成立，但**反过来也成立**：**已拍板的东西也会被推翻**，
@@ -509,11 +519,11 @@ DOMAIN = FulfillmentScopeDeclaration(
 
 ## 5. 装配期校验（边界级）
 
-与 `core/scaffold.py` 的 C1–C12 同构，边界级校验同样在装配期报错。
+与 `core/scaffold.py` 的 C1–C12 同构，边界级校验（D1–D15）同样在装配期报错。
 
-**判定机制共用一份**：这些校验应加成 `core/<decl_checks>.py` 里的
-`check_domain_*` 系列（那儿已经是「声明自洽判定的唯一真源，装配器与体检台共用一份」），
-**不在 `core/<fulfillment_scope>.py` 里另写一套判定**。
+**判定机制共用一份**：这些校验在 `core/decl_checks.py` 里的
+`check_domain_*` 系列（「声明自洽判定的唯一真源，装配器与体检台共用一份」），
+**不在 `core/fulfillment_scope.py` 里另写一套判定**。
 
 | # | 校验 | 不这么做会怎样 |
 |---|---|---|
@@ -536,7 +546,7 @@ DOMAIN = FulfillmentScopeDeclaration(
 
 **D11 是这套校验里最有价值的一条**——它把「声明了交接但没有通道」从**静默**变成**装配期就拒**。
 
-**D1–D12 与 C1–C12 的分工**：C* 验「一只盒子自不自洽」（core 不认识注册表，只查自己）；
+**D1–D15 与 C1–C12 的分工**：C* 验「一只盒子自不自洽」（core 不认识注册表，只查自己）；
 D* 验「一个协作边界的结构对不对」（需要盒子信息，由调用方从注册表收集后传入）。
 
 ### 5.1 D3 为什么必须拆成三级（实测逼出来的）
@@ -587,8 +597,8 @@ D* 验「一个协作边界的结构对不对」（需要盒子信息，由调�
 > → 所以待定第 6 条要改口径：**不是把 `validate_payload` 整个下沉，
 > 而是下沉「类型兼容规则」那一份**，让两个操作共用它。
 
-**→ 倾向：把类型兼容规则下沉到 `core/<contract>.py`，
-`runtime/contract.py` 从 core import。**
+**→ 现状：`core/contract.py` 已实现 `check_schema_compatibility`（`core/decl_checks.py` 已引用）；
+`runtime/contract.py` 仍保留自有 `_check_scalar`，两边共享类型规则尚未完全收口。**
 
 依据同 `core/conditions.py`：**它是协议，不是执行**。
 现在它住在 `runtime/` 只因为 runtime 是第一个用它的人；协作边界装配期也要用它，且必须是同一份。
@@ -697,7 +707,8 @@ rules=[
 
 **「为什么需求盒不归档」这句话，从此住在边界级声明里，而不是某只盒子的注释里。**
 而且它是**结构化的**（`box_id` + `reason` + `mode`），不是散文——
-体检台（`workshop/`）才能把它显示出来。
+（当前 `workshop/views.py` 的 payload 只有盒级字段，尚未展示边界规则/豁免；
+结构化的价值是将来要展示时不用再从散文里解析。）
 
 **规则的表达原则**（与 §3.3 同源）：
 
@@ -803,6 +814,11 @@ Learning 协作边界（4 只盒子：math / chinese / english → growth）是*
 上游**声明**允许任意字符串，下游只收 4 个值 →
 **静态判不出**上游会不会产出下游不接的值。
 
+> **2026-12-19 校正**：上表是 2026-11-05 的实测记录。当前
+> `boxes/wms_testing/schemas.py` 已把 `observations[].outcome`（以及
+> `TEST_OBSERVATION_SCHEMA`）声明为四值 `enum`，这一具体缺口已补上；
+> 「上游没声明值集 → `unknown`」这条规则本身不变。
+
 **所以要两个不同的操作**：
 
 | 操作 | 判什么 | 住在哪 | 结果 |
@@ -825,8 +841,8 @@ Learning 协作边界（4 只盒子：math / chinese / english → growth）是*
 「产物符合上游声明」是**上游自己的责任**，不是 runtime 保证的。
 
 **→ 更根本的修法：把上游的声明改精确。**
-`schema_test_report.observations[].outcome` 现在声明成 `string`（实际只产 4 个值）——
-**改成 `enum` + values，静态判定立刻成立**。
+`schema_test_report.observations[].outcome` 当时声明成 `string`（实际只产 4 个值）——
+**改成 `enum` + values，静态判定立刻成立**（当前已改，见上）。
 **上游声明越精确，能静态判的越多；`unknown` 的地盘就越来越小。**
 
 ### 5.7 三层分离：**声明合法性 / 边界业务规则 / 展示适用性**
@@ -871,7 +887,8 @@ Edge(from_box="receipt_capture", to_box="wms_requirement",
      kind=EdgeKind.handoff, via="receipt_ref", external=True)
 ```
 
-这比现在 `scope_field_map` 的「跨边界整体无图，给一句原因」更细：
+这比旧 `scope_field_map`（当前是 `wiring_of_scope` / `scope_wiring`）的
+「跨边界整体无图，给一句原因」更细：
 **不是「跨边界整体无图」，而是「跨边界的那一条边挂在接收方边界里」。**
 
 ### 6.2 「未归范围」的盒子（`receipt` 现在就是）
@@ -920,12 +937,12 @@ Edge(from_box="receipt_capture", to_box="wms_requirement",
 
 | 步 | 做什么 | 守什么 | 状态 |
 |---|---|---|---|
-| 1 | `core/<fulfillment_scope>.py`：`FulfillmentScopeDeclaration` / `Edge` / `assemble_domain` | 新协议只有形状，零业务词 | ✅ `core/fulfillment_scope.py` + `core/models.py` |
+| 1 | `core/fulfillment_scope.py`：`FulfillmentScopeDeclaration` / `Edge` / `assemble_fulfillment_scope` | 新协议只有形状，零业务词 | ✅ `core/fulfillment_scope.py` + `core/models.py` |
 | 2 | 建 `fulfillment_scopes/<wms>/` `fulfillment_scopes/<learning>/`（协作边界声明 + 盒子 + 边） | 边**按完整数据依赖图**搬（8 条，**不是 `feeds_into` 那 5 条**）——见 §1.6；并按 `kind` 分类 | ✅ WMS 14 条边 + Learning 3 条 |
-| 3 | 盒子上摘掉 `domain` / `feeds_into` / `feedback_into` | 一只盒子不许同时留两套 | ✅ 12 只盒子全摘（守卫：`tests/test_docs_match_code.py` 的「退休字段不得回代码」+ `tests/test_fulfillment_scope.py`）|
+| 3 | 盒子上摘掉 `domain` / `feeds_into` / `feedback_into` | 一只盒子不许同时留两套 | ✅ 当时 12 只盒子全摘（当前注册 17 只；守卫：`tests/test_docs_match_code.py` 的「退休字段不得回代码」+ `tests/test_fulfillment_scope.py`）|
 | 4 | `core/wiring.py` 改成吃协作边界声明 | 派生层仍然不拥有事实 | ✅ `core/wiring.py` |
 | 5 | 看板改读新来源 | 画布上的虚线边界只是它的一张照片 | ✅ `kanban/trigger.py` |
-| 6 | 补 D1–D12 守卫 + 「协作边界声明必须真的在装配」守卫 | 声明了却没人装 = 没迁移 | ✅ `core/decl_checks.py` + `tests/test_fulfillment_scope.py` |
+| 6 | 补 D1–D15 守卫 + 「协作边界声明必须真的在装配」守卫 | 声明了却没人装 = 没迁移 | ✅ `core/decl_checks.py` + `tests/test_fulfillment_scope.py` |
 
 > **第 3 步做完了**（2026-11-06）：12 只盒子的旧接线字段全摘干净，
 > `PlacementDef` 那个壳也整体退休——它当年存在的理由
@@ -961,8 +978,8 @@ Edge(from_box="receipt_capture", to_box="wms_requirement",
 > 正确做法是**先补齐、再分类**。
 
 **③ 编排层要引用边界里的边。**
-`scripts/run_chain.py` 现在自己填「来源 + 目标字段」（第 491–553 行）。
-迁完之后，**它应该从协作边界声明里读边**（`via` 就是它要填的那个字段名），
+`scripts/run_chain.py` 初版自己填「来源 + 目标字段」；
+**现已改为从协作边界声明读边**（`handoff_payload`，`via` 就是它要填的字段名），
 不再自己抄一份。**否则协作边界声明和脚本又是两份事实。**
 
 **第 3 步会抓出来的东西**：那 5 条 `archive` 边搬完之后，
@@ -1140,7 +1157,8 @@ fulfillment_scopes/wms/
 | 协作边界声明的字段 | **`boxes`** | 本边界有哪些**盒子**（部署 / 接线单位）|
 | WMS 领域本体 | **`entities`**（实体）| 这个领域有哪些**概念**（业务对象）|
 
-**改名成本为零**：`member` / `members` 在整个代码仓里**零出现**，只存在于本文档。
+**声明字段名已定为 `boxes`**：`member` / `members` 不再作为声明字段出现
+（只在 `core/fulfillment_scope.py` / `kanban/trigger.py` / 测试里作为局部变量名出现）。
 
 
 
@@ -1162,20 +1180,18 @@ fulfillment_scopes/wms/
 |---|---|---|---|
 | A | `core/<box_scaffold>.py` + `core/<domain_scaffold>.py` | 40 文件 | 与 `architecture-upgrade.md` 用词一致；跟 `scripts/new_box.py` 仍撞 |
 | B | `core/<box_assembler>.py` + `core/<domain_assembler>.py` | 40 文件 | ✅ **彻底分开**：脚手架=生成、装配器=装配 |
-| C | 不改（`core/scaffold.py` + `core/<fulfillment_scope>.py`）| **0** | 靠类名区分（`assemble` vs `assemble_domain`），已经够 |
+| C | 不改（`core/scaffold.py` + `core/fulfillment_scope.py`）| **0** | 靠类名区分（`assemble` vs `assemble_fulfillment_scope`），已经够 |
 
 **倾向 B**：消掉的是贯穿全仓的术语歧义，而不只是文件名好看。
 `assembler` 也更准——`assemble()` 干的事就是装配，而 `scaffold` 在编程里
 通常指「项目脚手架/生成器」，正好是 `scripts/new_box.py` 的事。
 
-**但 `core/models.py` 不跟着改**——它现在装的是**新旧两套盒子协议**
-（`BeeBoxDefinition` + `PlacementDef` 即将退休）。等 12 只盒子迁完，
-它瘦成「盒子和协作边界共用的公共类型」，**那时 `models.py` 这个名字恰好合适**。
-现在改是替未来还债。
+**但 `core/models.py` 不跟着改**——它现在装的是**盒子和协作边界共用的公共类型**
+（`PlacementDef` 已退休，`BeeBoxDefinition` 是新协议定义）。17 只盒子已迁完，
+**`models.py` 这个名字现在恰好合适**。
 
-**执行时机**：**等 12 只盒子迁完再一次性改**。改名的 40 个文件里，
-36 个是 `boxes/<盒>/{__init__,beeline,definition}.py`——正在被迁移改着，
-现在动会撞车。
+**执行时机**：盒子迁移已完成（17 只已注册盒子全部 `BoxDeclaration` + `assemble`）；
+`core/scaffold.py` → `assembler` 的改名**尚未实施**（倾向 B 仍为待办）。
 
 **参照**：`core/field_map.py` → `core/<wiring>.py` 只牵 5 个文件 + 1 个测试文件，
 可以在同一批里顺手改掉。
@@ -1192,7 +1208,9 @@ fulfillment_scopes/wms/
    协作边界声明几乎全是业务事实（盒子名单 + 边 + 规则），手写更直接；
    而盒子有大量机制样板（7 个文件 + 协议结构 + handler 骨架），才值得生成。
    **协作边界需要的是装配器（机制），不一定是生成器。**
-3. **`standalone` 标记放哪？** 盒子自己的字段（`BoxDeclaration`），还是独立清单？
+3. ~~**`standalone` 标记放哪？**~~ → **已定：独立清单 `STANDALONE_BOXES`**
+   （`fulfillment_scopes/__init__.py`，当前为 `("receipt_capture_box",)`），
+   并由 `tests/test_fulfillment_scope.py` 守卫（盒子不得同时在边界与独立清单里）。
 4. **WMS 词表升格不升格？** 现在只被设计盒自己用 → 留在盒子里；
    一旦开发盒/测试盒也要读，就升格到 `fulfillment_scopes/<wms>/`。
 5. ~~**旧协议的 `PlacementDef` 怎么退休？**~~ → **2026-11-06 已定：整体退休**
@@ -1204,7 +1222,10 @@ fulfillment_scopes/wms/
      不留空壳，也不留 deprecated 别名（能写但没人读的字段 = 两套接线并存）
    - 接线读取的**唯一入口**放 `fulfillment_scopes/`（业务层）：
      `core` 与 `runtime` 都不再碰接线（runtime 里的接线校验移交协作边界装配器 D2）
-6. **（新增，口径 2026-11-05 已改）类型兼容规则下沉到 `core/<contract>.py`？**
+6. **（新增，口径 2026-11-05 已改）类型兼容规则下沉到 `core/contract.py`？**
+   - **现状（2026-12-19）**：`core/contract.py` 已实现 `check_schema_compatibility`，
+     `core/decl_checks.py` 已引用；`runtime/contract.py` 仍保留自有 `_check_scalar`，
+     两边共享类型规则尚未完全收口。
    - **原口径是「把 `validate_payload` 整个下沉」——已改**：
      D3c 要用的是 **`check_schema_compatibility`**（声明层），
      它和 `validate_payload`（产物层）**共享类型规则、但不是同一个操作**（§5.6）
@@ -1216,7 +1237,7 @@ fulfillment_scopes/wms/
    - **不做会怎样**：core 里的兼容判定只能自己抄一套类型规则 →
      **装配期判定与运行时判定会给出不同答案**
 7. **（新增，2026-11-05 实测）规则按形状分派怎么写？** Learning 协作边界是**放射**，
-   `all_archived` / `all_handoff` 在它身上**都不适用**（§5.5）。
+   `all_archived` 在它身上不适用；`all_handoff` / `each_handoff_has_channel` 适用（3/3）（§5.5）。
    三个选项：
    - (a) 规则自己声明适用范围（`applies_to: ring | star`）——**判据自己管自己**，最笨但最直白
    - (b) 按 `kind` 分派规则（规则不认形状，只认边）——**推荐**：
@@ -1224,11 +1245,14 @@ fulfillment_scopes/wms/
    - (c) 两套规则集（环的规则 / 放射的规则）——**两份规则 = 两份事实**，不推荐
    > **倾向 (b)**：§5.5 已经证明「汇点/非汇点」不是判据，**`kind` 才是**。
    > 规则挂在 `kind` 上之后，环和放射不需要两套——放射协作边界的 `handoff` 边本来就该有通道。
+   > **现状**：Learning 边界已声明 `all_handoff` 与 `each_handoff_has_channel`，
+   > 装配实测读数均为 `3/3`。
 8. **（新增，2026-11-05 实测）多边界下同一对盒子的边，要不要写两遍？**
    §3.3 ③ 说「一只盒子属于 N 个协作边界，就带着它的边在 N 个边界里各出现一次」。
    **那是同一对盒子的边写 N 份 = N 份事实 = 会漂。**
-   而现在**没有任何盒子属于多个域**（`placement.domain` 是单个字符串，实测），
-   所以多边界是**纯未来能力**，**设计时极易忽略**。
+   初版实测时没有任何盒子属于多个域（`placement.domain` 是单个字符串）；
+   **`placement` 已退休**，当前多归属接口是 `fulfillment_scopes_of(...)`（返回 list，见
+   `fulfillment_scopes/__init__.py`）。
    要不要规定：**跨边界边只在一处声明，另一处引用**？引用怎么表达？
 9. ~~**协作边界声明要不要版本化？**~~ → **已由第 16 条回答：第一版不做，但留钩子。**
    （原始问题：附录 A4 实测 `release_id` 只固定**单只盒子**，**不固定协作边界的盒子清单**；
@@ -1258,6 +1282,8 @@ fulfillment_scopes/wms/
         「加进协作边界忘了接边」照样红（因为没点名），「它就是独立的」也能表达（显式点名）
       - (c) **完全不管**——孤岛就孤岛。**不行**：「加进协作边界忘了接边」会静默通过
     > **倾向 (b)**：孤岛不是错，**孤岛没被说出来才是错**。
+    > **现状**：已按 (b) 实现——无任何边的成员必须在规则豁免中显式点名，否则报「孤岛」
+    > （`core/decl_checks.py` 的孤岛检查）。
 14. ~~**豁免怎么表达「禁止」？**~~ → **2026-11-05 已定：`RuleExemption(box_id, reason, mode)`**
     - `mode="may"`（允许不做）/ `mode="must"`（**不得做**）
     - 「需求盒不得归档」是 **`must`**——写成 `may` **拦不住**有人给它补一条归档边
@@ -1277,7 +1303,7 @@ fulfillment_scopes/wms/
       ② 记录履约时**把当时的协作边界 id 记进去**（一行），将来能按协作边界聚合
     - **不建完整发布系统**
 17. **（新增，2026-11-07）协作边界的 `id` 该是什么？** —— **待拍板**
-    - 现在两个 id 用的是**业务领域名**：`WMS` / `Learning`。
+    - 当前注册表有 3 个 id（**业务领域名**）：`WMS` / `Learning` / `shopify_store`。
     - 而 `value_stream` 是**另一个维度**（`Software Delivery` / `Learning`）——
       **不是重复事实，不该合并**，但命名撞车造成展示噪音。
     - Learning 这一组尤其糟：协作边界 id 和它 4 只盒子的 `value_stream`
@@ -1297,9 +1323,12 @@ fulfillment_scopes/wms/
 
 ## 14. 实现时必须同时补的守卫
 
-**这份稿子实现完成前，它描述的一切都还不存在。** 实现时必须同时上：
+**已落地（2026-12-19 核对）**：本节列出的守卫与校验现已实现并常驻
+（`core/fulfillment_scope.py`、`core/decl_checks.py`、`core/wiring.py`、
+`fulfillment_scopes/`、`tests/test_fulfillment_scope.py` 等）。
+以下保留为实现时约定的守卫清单：
 
-- **D1–D12**（§5）——边界级装配期校验
+- **D1–D15**（§5）——边界级装配期校验
 - **D3c 的兼容判定不许自己写一套类型规则**——
   它必须和运行时的 `validate_payload` **共用同一份「什么类型算兼容」**（§5.6）。
   守卫也不许自己抄一份形状比较（那会是第二份事实）

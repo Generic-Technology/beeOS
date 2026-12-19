@@ -1,7 +1,7 @@
 # BeeOS GTM（Go-To-Market）
 
-> **这是商业定位稿，产品形态已经往前走。** 目录里的盒子已经从两只长到八只，
-> 商业叙述以本文为准，**产品现状**以 [仓库 README](../README.md) 为准。
+> **这是商业定位稿，产品形态已经往前走。** 目录里的盒子已从两只长到 **17 只**
+> （2026-12-19 核对），商业叙述以本文为准，**产品现状**以 [仓库 README](../README.md) 为准。
 > **状态**：v0.1 草稿 · 修订中
 > **日期**：2026-09-18
 > **对应**：[beebox-design.md §0.5 产品语言](./beebox-design.md#05-产品语言与商业叙事) · [§1.1 第一性定义](./beebox-design.md#11-第一性定义)（bounded Business Fulfillment Unit）
@@ -29,7 +29,7 @@ BeeOS 的商业定位、履约盒子 Catalog 设计、成熟度 Certification、
 |---|---|---|---|
 | **履约盒子**（beeBox）| 客户真正购买的东西——"帮我完成 X" | 企业客户（业务负责人）| 产品层 |
 | **履约盒子市场**（Catalog）| 成熟盒子的集合，按行业 / 业务价值流分类 | 企业客户挑选 + 安装 + 配置 | 产品层 |
-| **BeeOS 基础设施**（platform）| Contract / Policy / Queen / BeeLine / Runtime / Release / Instance / Evidence / Metrics | BeeOS 团队 | 平台层 |
+| **BeeOS 基础设施**（platform）| Contract / Policy / Queen / BeeLine / Runtime / Evidence / Metrics（**Release / Instance 不在当前实现中**——只在商业叙述里作为目标形态）| BeeOS 团队 | 平台层 |
 
 **关系图**：
 
@@ -95,10 +95,10 @@ BeeOS Catalog 覆盖**两类业务履约**——业务运营履约（Operations 
 | 履约盒子 | 输入 | 输出 | 核心指标 | SLA |
 |---|---|---|---|---|
 | **业务设计履约盒** | 结构化业务需求集 | 业务设计包（实体 / 规则 / 流程 / 指标 + 验证证据）| 覆盖率 / 一致性 / 复用率 | < 1 hour |
-| **业务系统开发履约盒** | 业务设计包 + 技术约束 | 可运行软件 Release | 模型契约满足率 / 测试通过率 / 缺陷密度 | < 1 day |
-| **软件验收履约盒** | 软件 Release + 模型契约 | 已验收 Release | 验收一次通过率 / 业务规则覆盖率 | < 4 hour |
-| **软件部署履约盒** | 已验收 Release + 目标环境 | 运行中的实例 | 部署成功率 / 回滚率 / MTTR | < 30 min |
-| **软件运营履约盒** | 运行实例 + SLA 承诺 | SLA 履约报告 | 可用性 / 错误率 / MTTR | 持续 |
+| **业务系统开发履约盒** | 业务设计包 + 技术约束 | 构建制品（`schema_build_artifact`）| 模型契约满足率 / 测试通过率 / 缺陷密度 | < 1 day |
+| **软件验收履约盒** | 构建制品 + 模型契约 | 测试报告（`schema_test_report`）| 验收一次通过率 / 业务规则覆盖率 | < 4 hour |
+| **软件部署履约盒** | 测试报告 + 目标环境 | 运维记录（`schema_ops_record`）| 部署成功率 / 回滚率 / MTTR | < 30 min |
+| **软件运营履约盒** | 运维记录 + SLA 承诺 | 分析记录（`schema_analysis_record`）| 可用性 / 错误率 / MTTR | 持续 |
 
 **关键区分**：
 
@@ -120,18 +120,20 @@ BeeOS Catalog 覆盖**两类业务履约**——业务运营履约（Operations 
   ↓
 业务系统开发履约盒
   │
-  │  Software Release
+  │  `schema_build_artifact`（构建制品）
   ↓
 软件验收履约盒
   │
-  │  Accepted Release
+  │  `schema_test_report`（测试报告）
   ↓
 软件部署履约盒
   │
-  │  Running Instance
+  │  `schema_ops_record`（运维记录）
   ↓
 软件运营履约盒
   │
+  │  `schema_analysis_record`（分析记录）
+  ↓
   └─────→ 反馈给业务建模（持续改进）
 ```
 
@@ -194,7 +196,7 @@ SLA                       ✓ 99.5%（30 min 内闭环）
 Quality                   ✓ 98.7%（一次解决率）
 Exception Coverage        ✓ 94%（6% 升级人工）
 Human Escalation          ✓ 支持（按异常类型路由到对应队列）
-Evidence                  ✓ 完整（每次履约 12 字段记录 + step log）
+Evidence                  ✓ 完整（每次履约的 TaskRun 事实记录 + step log）
 Rollback                  ✓ 支持（30s 内回滚到老版本）
 Observability             ✓ 完整（kanban 看板实时）
 Production Runs           ✓ 1,200,000
@@ -356,12 +358,12 @@ GTM / Catalog / Certification 都跟技术架构一一对应——**业务语言
 | 产品语言 | 技术语言 | design 章节 |
 |---|---|---|
 | 履约盒子 | beeBox | §1.1 第一性定义（bounded BFU）|
-| "成熟" | Certification 9 项 + 履约事实 12 字段 | §2.4 / §3.4.6 |
+| "成熟" | Certification 9 项 + 履约事实记录（`TaskRun` / `TaskRunIdentity`） | §2.4 / §3.4.6 |
 | "可验证" | task run 是 durable object | §3.4.1 |
 | "业务结果" | Acceptance 阶段 + result 字段 | §3.4.6 |
 | "契约" | Contract（result.acceptance + exceptions）| §2.1 / §3.1.2 |
 | "自动升级" | queen decision trace + escalate | §3.4.7 |
-| "平台能力" | Contract / Queen / BeeLine / Runtime / Release / Instance | §1.4 机制层 |
+| "平台能力" | Contract / Queen / BeeLine / Runtime（Release / Instance 尚未实现）| §1.4 机制层 |
 | "解决方案" | Solution-first / Fulfillment-first | §0 / §1 |
 
 **关键点**：
@@ -392,6 +394,6 @@ GTM / Catalog / Certification 都跟技术架构一一对应——**业务语言
 |---|---|---|
 | **三层产品** | beeBox / Catalog / BeeOS | §0.5 / §1.4 |
 | **履约盒子 Catalog** | beeBox definition + beeline + queen + schemas 完整定义 | §3.1 / [beebox-definition-schema.md](./beebox-definition-schema.md) |
-| **Certification 9 项** | 12 字段履约事实 + Acceptance 阶段 + Evidence | §2.4 / §3.4.6 |
+| **Certification 9 项** | 履约事实记录（`TaskRun` / `TaskRunIdentity`）+ Acceptance 阶段 + Evidence | §2.4 / §3.4.6 |
 | **商业飞轮** | 数据驱动持续改进（queen.rules.continuous_improvement）| §1.3 / §3.4.7 |
 | **单行业起步** | Solution-first / Fulfillment-first | §0 / §1 |

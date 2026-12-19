@@ -8,7 +8,7 @@
 
 把「加一只盒子 = 复制一份模板再改」变成「按协议填组件，**装配期就报错**」。
 
-## 1. 现状（2026-11-03 实测）
+## 1. 做之前的状态（2026-11-03 实测）
 
 | 事实 | 证据 |
 | --- | --- |
@@ -28,7 +28,7 @@
    盒子之间的差异是**形状**（几跳、什么契约），不是**行为**（怎么做）。
    继承式会让「基类一改，全跟着改」——12 只盒子同时被一次重构掀翻。
 2. **core 只定协议，不定跳数。**
-   票据盒 2 跳、学习盒 4 跳、设计盒 7 跳，形状本就不同。
+   票据盒 3 跳、学习盒 3–5 跳、设计盒 7 跳，形状本就不同。
    core 若内置一个「默认三跳形状」，就等于把最多数盒子的形状硬塞给少数盒子。
 3. **保留 `boxes/` 下的 7 文件分区**（内容变薄，不压扁）。
    schemas（契约）/ definition（声明）/ beeline（op 链）/ runner（实现）/
@@ -46,29 +46,33 @@
 
 盒子提供**数据**，不继承任何东西。
 
-- **`Component`** —— 一跳。声明 `op_id` / `input_from` / `input` / `output` /
-  `next` / `handler` / `idempotency` / `leaves_artifact`。
-- **`BoxDeclaration`** —— 这只盒子是什么。声明 id / 归属（协作边界、价值流、角色、接线）/
-  投料入口 / 产出契约（schema、判据、例外、形态、成熟度）/ 作业路线标识 / 政策 / 度量。
+- **`Component`** —— 一跳。声明 `op_id` / `type` / `input_from` / `input` / `output` /
+  `next` / `handler` / `idempotency` / `leaves_artifact` / `timeout_seconds` / `plugins`。
+  复合组件用 `CompositeComponent`（含 `children`，无 handler）。
+- **`BoxDeclaration`** —— 这只盒子是什么。声明 id / version / description、展示位
+  （`display_name` / `value_stream` / `role`）、投料入口（含 `accepts_free_text` 与业务对象标识）/
+  产出契约（schema、判据、例外、形态、成熟度）/ 作业路线标识 / 政策 / 度量 / 盒级插件。
+  盒子之间怎么连不在这里，归协作边界声明（见 `fulfillment-scope.md`）。
 
 ### 3.2 core 提供什么
 
 - **`assemble(declaration, components, *, schemas, handlers=None)`** —— 组装 + 校验。
-- **`AssembledBox`** —— 装好的四件套：`definition` / `beeline` / `runner` / `report`。
+- **`AssembledBox`** —— 装好的产物：`definition` / `beeline` / `handlers` / `plugin_context` / `report`。
+  执行器（`HandlerRunner`）由盒子的 `runner.py` 接到 runtime 上，不在 core 里。
 - **`AssemblyError`** —— 装配没过。**每一条问题都带能修它的材料**
   （是哪个 op、哪个 schema、现在是什么、应该是什么）。
 
 ### 3.3 校验清单
 
-这些校验**今天**是靠 `tests/test_box_standard.py` 事后发现的。
-它们要搬进装配期——同一批检查，一个在运行时，一个在写代码时。
+以下校验**现在都在装配期执行**（`core/scaffold.py::assemble`，并由 `tests/test_scaffold.py` 常驻守卫），
+不再只靠 `tests/test_box_standard.py` 事后发现。
 
 | # | 校验 | 不这么做会怎样 |
 | --- | --- | --- |
 | C1 | 每个 op 有 handler | 履约跑到那一跳才炸（`no handler for op_type`） |
-| C2 | `input_from` 指向的 op 存在，且它的 `output` == 本 op 的 `input` | 声明的数据来源落空，产出形状对不上 |
-| C3 | 恰好一个入口 op（`input_from="external"`），且它的 `input` == `task_schema` | 投料的形状跟第一跳期待的形状不是一回事 |
-| C4 | `next` 边指向真实 op，且目标 `input` == 本 op `output` | runtime 沿 `next` 喂数据，喂的形状不是下一跳声明的形状 |
+| C2 | `input_from` 指向的 op 存在，且其 `output` 与本 op 的 `input` 形状兼容（允许上游多字段 / 必填性覆盖） | 声明的数据来源落空，产出形状对不上 |
+| C3 | 恰好一个入口 op（`input_from="external"`），且 `task_schema` 与它的 `input` 形状兼容 | 投料的形状跟第一跳期待的形状不是一回事 |
+| C4 | `next` 边指向真实 op，且目标 `input` 与本 op `output` 形状兼容 | runtime 沿 `next` 喂数据，喂的形状不是下一跳声明的形状 |
 | C5 | op 图无环、且没有孤岛 op（都能从入口走到） | 链断在某处，那一跳永远不跑，也不报错 |
 | C6 | op 的 `input`/`output` 都是本盒声明过的 schema | 引用一个不存在的 schema id，没有任何校验会响 |
 | C7 | `task_schema` / `result_schema` 都存在 | 引用落空 |
@@ -76,7 +80,7 @@
 | C9 | 每条例外条件是 `field op value` 三段式、字段在产出 schema 里 | 规则写在那里，**永远不触发**（安静地没做） |
 | C10 | 末跳（无 `next` 的 op）的 `output` == `result_schema` | 产出的形状跟声明的产出契约不是一回事 |
 | C11 | `maturity="live"` 的盒子至少有一条判据 | 零判据被判成「全过」——「看起来成功，其实什么也没验」的谎 |
-| C12 | `subject_ref_field` 在投料 schema 里；`subject_ref_*` 必配 `subject_kind` | **声明了却拿不到** → 归档时这条履约记录归不到任何工作单元 |
+| C12 | `subject_ref_field` 在投料 schema 里；`subject_ref_field` / `subject_ref_from_result` 必配 `subject_kind` | **声明了却拿不到** → 归档时这条履约记录归不到任何工作单元 |
 
 C1–C12 全部在现有全部已注册盒子上成立（见 §3.5）。
 **它们不是凭空定的规则，是这批盒子的真实形状。**
@@ -116,7 +120,7 @@ C9 用**被验者自己的解析器**（`runtime/acceptance.py` 的 `condition_p
 | `beeline.py` | `Component` 列表 | 不用手写 `Operation` / `NextRef` / `Bee` 的样板 |
 | `runner.py` | handler 实现 + handler 表 | 不用手写 `HandlerRunner` 装配 |
 | `schemas.py` | 业务 schema | **基本不变**（契约是业务真） |
-| `measure.py` | 指标采集 | 没有指标就不建这个文件 |
+| `measure.py` | 指标采集 | 没有指标就不建这个文件（当前为可选，部分盒子没有）|
 | `README.md` | 这只盒子是什么 | 内容变薄 |
 | `__init__.py` | **装配 + 导出** | 见下 |
 
@@ -146,6 +150,10 @@ RUNNER = HandlerRunner(MODEL_HANDLERS, owner="wms_design_box")
 压成一行 = 静默复制，比现在更糟——那些注释是踩坑记录，不是装饰。
 
 ## 5. 迁移计划
+
+> **迁移已完成（2026-11-04 台账清空）**：全部已注册盒子走新协议装配；
+> `tests/test_scaffold.py` 的 `LEGACY_BOX_MODULES` 为空元组，仓库里没有盒子还在旧写法。
+> 下面的步骤与守卫描述保留为迁移过程的记录。
 
 **顺序：先拿最难的一只探路。**
 

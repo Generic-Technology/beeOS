@@ -175,7 +175,7 @@ python -m kanban.web
 | 作业路线与执行 | [beeline](docs/beeline.md)、[运行时说明](runtime/README.md) |
 | 盒子装配与协作边界 | [脚手架协议](docs/architecture-upgrade.md)、[协作边界声明](docs/fulfillment-scope.md) |
 | 观察任务与检查声明 | [Kanban](kanban/README.md)、[Workshop](workshop/README.md) |
-| 任务与履约的数据形状 | [持久化模型](docs/persistence-model.md) |
+| 任务与履约的数据形状 | [持久化模型（讨论稿）](docs/persistence-model.md) |
 | 外部 agent 怎么接进来 | [对外接入面设计](docs/agent-integration.md) |
 | WMS 链路的验证依据 | [闭环计划与实测记录](docs/wms-closure-plan.md) |
 | 产品与商业方向 | [GTM 草稿](docs/beeos-gtm.md) |
@@ -216,22 +216,19 @@ Python 测试验证服务与数据契约，Playwright 测试使用构建后的�
 以下为维护者导航。判据数量与成熟度来自盒子声明，实际运行质量需结合验收证据判断。
 
 - **`docs/`** — 规格、设计稿与加固计划
-  - `architecture-upgrade.md` — **盒子脚手架化**的定稿：协议 / 校验清单 / 迁移计划
+  - `architecture-upgrade.md` — **盒子脚手架化**的定稿：协议 / 校验清单 / 迁移记录
   - `component-plugin-model.md` — **组件与插件**的定稿：core 的两个基本概念、边界语义与迁移批次
   - `recursive-composition.md` — **递归组合**的设计：复合组件怎么嵌套、怎么装配、怎么跑（模型与不变式在上一份里）
   - `fulfillment-scope.md` — **协作边界声明**设计与实现边界：盒子之间关系的唯一事实源
   - `stability-plan.md` — 按 SOLID 分批加固组件的顺序与验收标准
   - `agent-integration.md` — **对外接入面**的设计稿：链路分层、对外契约、身份 / 幂等 / 链级编排与分期
-  - `persistence-model.md` — **持久化模型**：任务与履约分两块、五张表的关系型形状、幂等台账与读回接口的地基
-  - `beebox-design.md` — 主设计稿（架构宣言 / 核心契约 / 执行语义 / 实现设计）
-  - `beebox-definition-schema.md` — beeBox Definition 数据形状
-  - `beebox-beeline-schema.md` — beeline / Operation 数据形状
-  - `beebox-runtime-design.md` — Runtime 设计
-  - `beebox-runtime-schema.md` — Runtime 数据形状
+  - `persistence-model.md` — **持久化模型**（讨论稿）：任务与履约的五张表字段、关系与约束
+  - `beebox-design.md` — 概念与契约（架构宣言 / 核心契约 / 执行语义 / 当前实现）
+  - `beebox-definition-schema.md` — beeBox Definition 数据形状（BoxDeclaration 与装配产物）
+  - `beebox-beeline-schema.md` — beeline / Operation 数据形状（Component 声明与装配产物）
   - `beeline.md` — beeline 是什么、为什么住在盒子里
   - `beeos-gtm.md` — 商业定位 / Catalog / Certification / 飞轮
   - `wms-closure-plan.md` — WMS 协作边界「一个需求走完全链」的补齐计划与实测记录
-  - `examples/order-exception-box.md` — 订单异常履约盒完整示例
 
 - **`core/`** — 基础设施内核（只有数据结构，不含业务语义）
   - `__init__.py` — 内核包入口（一行 docstring 声明边界）

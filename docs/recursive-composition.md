@@ -435,8 +435,9 @@ HostKind = "op" | "composite" | "box"
 ## 10. 还没定的
 
 - **M8-C 的盒子与分组**：业务判断（§7）
-- **复合组件的 `requires_plugins`**：盒级有「必需插件」，
-  复合组件要不要有？倾向**要**（同一个机制），但要等 M8-A 的递归校验成形后确认
+- ~~**复合组件的 `requires_plugins`**：盒级有「必需插件」，复合组件要不要有？~~
+  → **已实现**：`CompositeComponent.requires_plugins`（`core/scaffold.py`），
+  装配期按宿主检查（`core/scaffold.py:1035-1036`）
 - **「统一上下文」的形态**：M8.2 的前提，本批只把「它不存在」写清楚（§2.2）
 
 ---
@@ -490,12 +491,15 @@ HostKind = "op" | "composite" | "box"
   看门狗这类**机制级**插件的 `allowed_hosts` 也加上了 `composite`
   （它盯的是「这一段花了多久」，一段同样会超时）✓
 
-- **看板能显示层级了**：组件清单变成**树**（带 `children` / `composite`），
-  复合组件在右栏那张卡里**缩进**显示并标一个「段」✓
+- ~~**看板能显示层级了**：组件清单变成**树**（带 `children` / `composite`），
+  复合组件在右栏那张卡里**缩进**显示并标一个「段」~~
+  （**当前前端尚未消费 `components`/`children`/`composite`**：
+  `kanban/web.py` 已返回 `components`，但右栏 `frontend/src/Evaluation.tsx`
+  仍只平铺渲染 `op_trace` 与 `plugin_trace`，层级显示待做）
 
 ### 12.3 守卫
 
-`tests/test_recursive_composition.py`（18 条）：
+`tests/test_recursive_composition.py`（19 条）：
 
 - 两个角色**结构性地互斥**（模型层就写不出来）
 - 递归校验：子链里的**孤岛 / 环 / 形状对不上**都在**装配期**被拒

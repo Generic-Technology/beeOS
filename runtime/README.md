@@ -1,6 +1,6 @@
 # runtime - 进程内 executor + TaskRun + Acceptance
 
-> 按 [beebox-design.md §3.4] 实现的业务履约运行时。
+> 业务履约运行时（概念与契约见 [beebox-design.md](../docs/beebox-design.md)）。
 > **业务语义是真的，基础设施可以是假的**——PoC 2 在进程内跑通完整 task run 闭环。
 
 ## 模块
@@ -9,13 +9,19 @@
 runtime/
   __init__.py            # 统一导出
   models.py              # TaskRun durable object + 9 状态机 + Acceptance 4 状态
-  executor.py            # BeelineExecutor（顺序 / 分支推进 + when 评估）
+  executor.py            # BeelineExecutor（顺序 / 分支推进 + when 评估 + 递归子链）
   runner.py              # HandlerRunner（按 op.type 找 handler，纯机制）
   contract.py            # 投料结构契约闸（履约前第一道闸）
   handoff.py             # 盒间接力：上游产出 → 下游 ref 字段
   acceptance.py          # Acceptance 评估器（4 状态转移）
-  queen.py               # Queen escalation hook
+  finalize.py            # 产出定案：形状闸 + 盒级核验
+  plugins.py             # 插件执行机制：扩展点钩子 + 失败按阶段落状态
+  queen.py               # Queen 升级决策插件（queen_escalation）
+  watchdog.py            # 通用看门狗插件（op.around 整跳超时）
+  resume.py              # 等待恢复：人工判定接回等待中的履约
   store.py               # TaskRunStore（JSONL 持久化 + 查询）
+  images.py              # 图片格式归一（HEIC → JPEG）
+  box_health.py          # 盒子体检台判定（三态）
   llm.py                 # LLM 客户端（只管传输与解析）
 ```
 
@@ -97,7 +103,7 @@ flowchart TB
 | 环节 | 谁说了算 | 规矩 |
 |---|---|---|
 | **什么时候升级** | **盒子** | 例外里写 `action="escalate"`（这只盒子的事）|
-| **升级之后怎么办** | **Queen** | 在盒子声明的 `queen.rules.exception_handling.escalation_rules` 上求值 |
+| **升级之后怎么办** | **Queen** | 在盒级插件 `queen_escalation` 的参数 `params.escalation_rules` 上求值（`queen.rules.exception_handling.escalation_rules` 已退休，写入会报错）|
 | **决策词** | **runtime**（唯一真源 `runtime/models.py`）| 只有三个：`human_review` / `auto_resolve` / `observe_only` |
 | **盒子的 action → 决策词** | runtime 映射 | `escalate_to_human` → `human_review`；不认识的 action → `human_review` + 说清 |
 
@@ -188,12 +194,12 @@ executor **不许自己猜 runner**——`BeelineExecutor(None)` 直接报错
 
 ## Queen 自治边界
 
-PoC 2 实现 escalation decision hook：
+escalation decision 已收编成盒级插件 `queen_escalation`：
 - 触发场景：acceptance 失败 + exception.action=escalate
-- 决策依据：`queen.rules.exception_handling.escalation_rules`
-- 默认返回 `auto_resolve` 或 `queen.<action>`
+- 决策依据：盒子声明的 `queen_escalation` 插件参数 `params.escalation_rules`
+- 默认返回 `human_review`（交给人）；规则命中时按盒子声明的 action 映射到 `human_review` / `auto_resolve` / `observe_only`
 
-Queen 不可改：contract / acceptance / release / policy（bounded autonomy）。
+Queen 不可改：contract / acceptance / policy（bounded autonomy）。
 
 ## PoC 2 时期暴露的真实问题（历史记录）
 

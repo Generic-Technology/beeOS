@@ -52,7 +52,7 @@ boxes/
     baseline/                # 盒子自带的基线资产
 ```
 
-其余 6 只盒子同构：每只一个 `beeline.py`，目录清单见仓库根 README 的盒子表。
+其余盒子同构：每只一个 `beeline.py`，目录清单见仓库根 README 的盒子表。
 
 ## 举例：beeline_wms_requirement_v1 (v1)
 
@@ -79,11 +79,14 @@ flowchart TB
 
 | operation | mode | key | 原因 |
 |---|---|---|---|
-| `split_source_sentences` | required | set_id | 同一批需求重复切句必须同结果 |
-| `extract_requirements` | required | set_id | 重复抽取不产生第二份需求 |
-| `build_requirement_set` | required | set_id | 同一需求集只有一份结构 |
-| `verify_graph_fidelity` | required | set_id | 忠实度校验结果稳定 |
-| `package_requirement_set` | required | set_id | 重复打包产出同一份需求集 |
+| `split_source_sentences` | optional | — | 未声明跨履约去重；当前允许按重试策略重放 |
+| `extract_requirements` | optional | — | LLM 抽取有采样，不能声称重复执行必同结果 |
+| `build_requirement_set` | optional | — | 同上 |
+| `verify_graph_fidelity` | optional | — | 同上 |
+| `package_requirement_set` | optional | — | 同上 |
+
+> `mode=required` 的语义是 runtime 按 key 跨履约去重；去重台账尚未实现，
+> 所以当前没有盒子声明 `required`（声明了也只是一句空承诺）。见 `boxes/wms_requirement/beeline.py`。
 
 **`forbidden` 的用法**：不可重复的动作（发通知、扣库存）声明成
 `mode=forbidden`，而不是 `required`——两者语义不同：
@@ -101,11 +104,14 @@ b.get_start_operations()                         # 入口 ops
 
 ## 入口校验
 
-`Beeline` model_validator 强制：
-- `op_id` 唯一
+`Beeline` 与 `Operation` 的 model_validator 强制：
+- `op_id` 在整棵 beeline 树内唯一（复合组件的子节点也计入）
 - `next.op_id` 引用必须真实存在
 - `input_from` 必须 `external` 或真实 op_id
-- 每 op 至少 1 个 bee / external_system
-- 有向无环（DAG）——拓扑排序校验
+- 每 op 至少有 1 个 `bee` / `external_system`，或作为复合组件有 `children`；两者互斥
+- 每个作用域独立做有向无环（DAG）校验
+- `idempotency.mode=required` 时必须给出 `key`；`timeout_seconds` 若给出必须大于 0
+
+op 还可声明 `plugins`（插件绑定）、`children`（子组件）、`leaves_artifact`（是否留下产物/副作用）与 `timeout_seconds`（整跳预算）。
 
 完整数据形状参考 [`docs/beebox-beeline-schema.md`](../docs/beebox-beeline-schema.md)。

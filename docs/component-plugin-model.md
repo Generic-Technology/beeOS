@@ -32,7 +32,7 @@
 | **每只盒子在 import 时就装配**（`ASSEMBLED = assemble(...)` 写在 `boxes/*/__init__.py` 里） | `boxes/*/__init__.py` |
 | **queen 已经是「盒级横切」的完整形态**：挂在盒子上、盒子声明规则、runtime 通用求值、决策记进 task run（`policy_decision`）、有守卫守「runtime 不许出现业务词」 | `runtime/queen.py` / `runtime/acceptance.py` / `tests/test_queen_decision.py` |
 | **一次 Queen 决策带四个字段**：`decision` / `reason` / `triggered_rule` / `unusable_rules`，四项一起进 `policy_decision` | `runtime/queen.py`（`QueenDecision`） |
-| **`QueenDef` 里 runtime 真正消费的只有一处**：`rules.exception_handling.escalation_rules`。`authorization` 三档与 `rules` 的另外两档**没有 runtime 消费点** | `runtime/queen.py` / `core/models.py` |
+| **`QueenDef` 当前没有 runtime 消费点**：升级规则已从 `rules.exception_handling.escalation_rules` 退休（写入即报错），改住在盒级插件 `queen_escalation` 的 `params.escalation_rules`；`authorization` 三档与 `rules` 的其余项也没有 runtime 消费点 | `runtime/queen.py` / `core/models.py` |
 | 决策词表唯一（`human_review` / `auto_resolve` / `observe_only`），且**没有决策函数时默认交给人** | `runtime/models.py` / `runtime/acceptance.py` |
 | 「插件」这个词在全部文档里**只出现一次**（`architecture-upgrade.md` 第 2 节第 1 条决策），指的是**盒子** | `docs/architecture-upgrade.md` |
 | 文档层的退休守卫**现成**：标识符判「不许再定义」，中文词判「不许再出现」 | `tests/test_docs_match_code.py` |
@@ -94,19 +94,16 @@ BeeBox
 一个普通复合组件被另一个组件引用、装配、执行；插件可以挂在**任意节点**上
 （包括中间的复合组件 A）。
 
-**但本期只支持两层**（盒子 → 作业组件）：
+**递归组合（M8）已落地**（2026-12-02，M8-A core 侧 + M8-B runtime 侧）：
 
-| 层 | 本期状态 |
+| 层 | 当前状态 |
 | --- | --- |
 | 盒子 → 作业组件 | ✅ 已支持（盒子内部是一条线性链） |
-| 复合组件 → 复合组件 | ❌ **未支持**——M8（**设计已定稿，见 [recursive-composition.md](recursive-composition.md)**；待实现） |
-| 插件挂在中间复合组件上 | ❌ 随上一条一起（M8） |
+| 复合组件 → 复合组件 | ✅ 已支持——`CompositeComponent.children` 可递归嵌套（[recursive-composition.md](recursive-composition.md)） |
+| 插件挂在中间复合组件上 | ✅ 已支持——`CompositeComponent.plugins`，宿主 kind 含 `composite` |
 
-**为什么要写清楚**：仓库里现在**确实只有两层**。
-说成「组件可以包含组件已经是事实」是夸大——
-**事实是「盒子包含作业组件」**，不是「组件可以包含组件」。
-一般复合组件要能被别人引用、装配、执行，需要**共同协议 + 递归装配规则**
-（§3.1 给了规则草案，递归那部分在 [recursive-composition.md](recursive-composition.md)）。
+**边界**：递归组合的**机制**已实现并有守卫；**M8-C**（把某只真盒子真的拆成两层）
+是业务判断，尚未落地（[recursive-composition.md](recursive-composition.md) §12）。
 
 #### 1.1.3 命名
 
@@ -198,8 +195,8 @@ runtime 拿它改状态机。所以它需要**自己的钩子**，
 #### 1.3.3 五条纪律
 
 1. **必有宿主** —— **结构上保证**，不是靠校验：
-   插件只可能出现在 `Component.plugins`（挂某一跳）或 `BoxDeclaration.plugins`（挂整盒）
-   两个列表里，**没有第三种放法** → 插件不可能悬空。
+   插件只可能出现在 `Component.plugins`（挂某一跳）、`CompositeComponent.plugins`（挂复合组件）
+   或 `BoxDeclaration.plugins`（挂整盒）三个列表里，**没有第四种放法** → 插件不可能悬空。
    *「算了却看不见」「声明了却拿不到」那族病的入口，就是悬空。*
 2. **不承载形状** —— 插件不改宿主的 `input` / `output`。
    改形状是组件自己的事（那不是横切，是改内容）。
@@ -215,8 +212,9 @@ runtime 拿它改状态机。所以它需要**自己的钩子**，
    `requires_plugins: list[str]`（插件类型 id）。
    缺了就**装配期报错**，不等到运行时才发现。
 5. **不登记没人能执行的插件类型** —— 类型表里只放**当场能被强制**的类型。
-   *前例就在仓里：`idempotency.mode=required` 全仓没人声明，
-   因为跨履约的去重台账还没做 —— 声明一个没人兑现的承诺，比不声明更坏。*
+   *前例就在仓里：`idempotency.mode=required` 现有 5 只盒子声明（4 只 learning + shopify_archive），
+   但跨履约去重台账还没做（`boxes/wms_requirement` 等仍是 `optional`）——
+   声明一个没人兑现的承诺，比不声明更坏。*
 
 ### 1.4 「插件」这个词的撞名
 
@@ -245,8 +243,8 @@ runtime 拿它改状态机。所以它需要**自己的钩子**，
 **烧了就回不来**。
 
 所以：**通用组件概念今天只活在文档层，不落成类。**
-`Component`（作业组件）与 `BoxDeclaration`（复合组件）两个具体类型，
-已经把「组件」的两种形态都覆盖了。
+`Component`（作业组件）、`CompositeComponent`（复合组件）与 `BoxDeclaration`（盒子声明）
+三个具体类型，已经把「组件」的三种形态都覆盖了。
 
 **什么时候改**：等通用组件真的要成为代码里的类时，**一次性做完**——
 改名 + 退休旧名 + 引入通用类，三件事落在**同一批**里，
@@ -261,16 +259,16 @@ runtime 拿它改状态机。所以它需要**自己的钩子**，
 
 ```text
         插件（宿主约束 + 扩展点契约 + 实现绑定）
-                    │  挂载（只有两个位置）
+                    │  挂载（三个位置：作业组件 / 复合组件 / 整盒）
                     ▼
         组件（接口契约：input / output，可嵌套）
                     │
      ┌──────────────┴──────────────┐
      ▼                             ▼
 作业组件（一跳）              复合组件（盒子）
-`Component`                  `BoxDeclaration` + `components`
-                                 │
-                                 └─ 子组件：若干作业组件
+`Component`                  `CompositeComponent`（递归 children）
+                                 │                    或 `BoxDeclaration`
+                                 └─ 子组件：若干作业组件 / 复合组件
 ```
 
 **不变式（core 装配期必须验）**
@@ -298,9 +296,9 @@ runtime 拿它改状态机。所以它需要**自己的钩子**，
 | I19 | **插件失败 → 履约中止，不降级**；落哪个状态**按失败发生在哪一段**（§4.6.7） | 机制保证（runtime 的调用点） |
 | I20 | **around 包住执行**：至多调一次 `call()`、返回值必须等于 `call()` 的返回值、必须调过（§4.6.8） | 机制保证（runtime 的调用点） |
 | I21 | **预算耗尽后不再开新尝试**（超时不打断已开始的尝试——**已知边界**，§4.6.9） | 机制保证（runtime 的调用点） |
-| I22 | **复合组件的「留下东西 / 幂等档 / 预算」由子节点推导**（父不能比子宽松） | 🆕 **M8 待实现**（[recursive-composition.md](recursive-composition.md) §4.5） |
-| I23 | **op_id 全树唯一**（子链里的 op_id 不许与外层撞） | 🆕 **M8 待实现**（同上 §4.6） |
-| I24 | **每个作用域各自唯一入口、唯一末跳、无孤岛、无环** | 🆕 **M8 待实现**（同上 §4.2） |
+| I22 | **复合组件的「留下东西 / 幂等档 / 预算」由子节点推导**（父不能比子宽松） | ✅ 已实现（`core/scaffold.py` `_derive_composite`，[recursive-composition.md](recursive-composition.md) §4.5） |
+| I23 | **op_id 全树唯一**（子链里的 op_id 不许与外层撞） | ✅ 已实现（`core/scaffold.py`，同上 §4.6） |
+| I24 | **每个作用域各自唯一入口、唯一末跳、无孤岛、无环** | ✅ 已实现（`core/scaffold.py` 递归 `_check_scope`，同上 §4.2） |
 
 **I14 为什么单独一条**：「能挂上去」不等于「会被调用」——
 扩展点只在它声明的宿主上触发。挂到不触发它的宿主上，
@@ -410,7 +408,7 @@ runtime 拿它改状态机。所以它需要**自己的钩子**，
 # core 的插件协议模块（M1 新建，模块路径 `core.plugins`）
 
 #: 宿主种类
-HostKind = Literal["op", "box"]
+HostKind = Literal["op", "composite", "box"]
 
 
 class PluginSpec(BaseModel):
@@ -573,9 +571,9 @@ core 校验每一次登记：参数模型给了吗、宿主约束写了吗、
 └── 多次执行尝试（attempt）   ← 重试在这一层
 ```
 
-**现在的代码不是这样**：重试循环和 op 调用是同一层
-（`runtime/executor.py` 的 `while` 循环体就是一次尝试）。
-要支持 per_call 的**op 级**插件，**执行器要把这两层拆开**。
+**执行器已按「一次调用 / 多次尝试」分层**（M6/M7 落地）：
+`runtime/executor.py` 的 `_run_leaf` 用 `around` + `per_call` 的 `before`/`after`
+包裹整次调用，内部的 `while True` 才是尝试循环。
 
 **这一拆分属于 M5，不属于 M2**：
 
@@ -924,7 +922,9 @@ runtime 是**执行**（真的把它做出来）。通用重试、审计这类�
 12. **不改 `Component` 的标识符。** 改名会**烧掉**这个标识符
     （退休机制：旧名不许再定义），而通用组件概念将来要用的正是它——
     等通用组件真要落成代码里的类的那一批，一次性改（§1.5）。
-13. **不在本期做递归组合。** 本期两层（§1.1.2），递归是下一阶段。
+13. ~~**不在本期做递归组合。** 本期两层（§1.1.2），递归是下一阶段。~~
+    → **M8 已落地**（2026-12-02，M8-A 声明与递归装配 + M8-B 执行器递归；
+    见 §1.1.2 与 [recursive-composition.md](recursive-composition.md)）。
 14. **不把插件实现塞进 `Operation`。** `Operation` 必须可序列化
     （落盘 + 导出 JSON 做差分）；实现跟 handler 一样走盒子给的表（§4.5）。
 15. **不把「插件不能改宿主数据」说成绝对保证。**
@@ -948,7 +948,7 @@ runtime 是**执行**（真的把它做出来）。通用重试、审计这类�
 | **M7.1** | **around 的第一个业务用户**：通用插件 `op_watchdog`（看门狗，整跳超时就算没成，**只对没有副作用的跳**）+ 视图加 `op`（宿主声明，插件自己看得见有没有副作用）+ 票据盒读图腿挂上（预算 300s / 看门狗 180s） | 新能力（票据盒在正常路径上零影响） | 票据盒逐字相同 + 全量回归 + 13 条新守卫 |
 | **M7.2** | **CR 十洞 + 同族一处**：around 的返回值比**快照**（就地改产出原来漏过去了）+ **逐层比类型**（`True`→`1` 漏过去了）+ **空白名单 = 一个都不许追加** + **缺插件上下文 fail closed**（声明的闸不许被悄悄跳过）+ 插件崩了/契约违反记 `plugin_failure` + **补丁合并后先过形状闸**（赶在下游副作用之前）+ 预算判在整次调用之后 + 看门狗拒绝后 op 记录写失败 + 有副作用的看门狗超限**留观测** + 视图加 `observe` + **决策钩子没声明词表 = 契约错误** | 行为变化（**闸开始真的执行**：没有上下文的运行一律中止） | 10 个反例在旧树上**全红**、新树上**全绿** + 16 只盒子归一后逐字相同 + 设计盒与票据盒逐字相同 + 11 条新守卫 || **M7.2** | **CR 十洞 + 同族一处**：around 的返回值比**快照**（就地改产出原来漏过去了）+ **逐层比类型**（`True`→`1` 漏过去了）+ **空白名单 = 一个都不许追加** + **缺插件上下文 fail closed**（声明的闸不许被悄悄跳过）+ 插件崩了/契约违反记 `plugin_failure` + **补丁合并后先过形状闸**（赶在下游副作用之前）+ 预算判在整次调用之后 + 看门狗拒绝后 op 记录写失败 + 有副作用的看门狗超限**留观测** + 视图加 `observe` + **决策钩子没声明词表 = 契约错误** | 行为变化（**闸开始真的执行**：没有上下文的运行一律中止） | 10 个反例在旧树上**全红**、新树上**全绿** + 16 只盒子归一后逐字相同 + 设计盒与票据盒逐字相同 + 11 条新守卫 |
 | **M7.3** | **第二轮 CR 四项**：`handler_succeeded`（**结论与事实分开**：handler 跑成了没有，单独记）+ 逐次准入的 `PluginFailure` 透传 + **只有真合并了补丁才校验形状** + `observe` 详情**深拷贝** | 行为变化（**残留判据改按 handler 事实判**） | 5 个新反例在旧树**全红**、新树**全绿** + 16 只盒子归一后逐字相同 + 5 条新守卫 |
-| **M8** | **递归组合**：一般复合组件（复合里装复合）+ 插件挂在任意节点 | 新能力 | **设计已定稿**（[recursive-composition.md](recursive-composition.md)）：M8-A 声明与递归装配 / M8-B 执行器递归 / M8-C 真用上（分组待拍板） |
+| **M8** | **递归组合**：一般复合组件（复合里装复合）+ 插件挂在任意节点 | 新能力 | ✅ M8-A（`core/scaffold.py`）/ M8-B（`runtime/executor.py`）已落地；M8-C（把某只真盒子拆成两层）待业务拍板（[recursive-composition.md](recursive-composition.md)） |
 
 **取消的两批**（原方案里的）：把每一跳的 `idempotency` / `leaves_artifact`
 双写成插件、再把它们退休——**不迁**（§3.3）。
@@ -961,10 +961,13 @@ runtime 是**执行**（真的把它做出来）。通用重试、审计这类�
 
 ### 7.1 收编 queen：范围比想象的小
 
-查证结果：**`QueenDef` 里 runtime 真正消费的只有 `rules.exception_handling.escalation_rules` 一处**
-（`runtime/queen.py` 里 `queen_rules.get("exception_handling")` → `escalation_rules`）。
+**收编前的查证结果**（2026-11-12 M3 落地前）：`QueenDef` 里 runtime 真正消费的只有
+`rules.exception_handling.escalation_rules` 一处（`runtime/queen.py` 里
+`queen_rules.get("exception_handling")` → `escalation_rules`）。
 
-其余配置**当前没有 runtime 消费点**：
+M3 落地后：该规则已搬到盒级插件 `queen_escalation` 的 `params.escalation_rules` 并成为唯一真源，
+`queen.rules.exception_handling.escalation_rules` 已退休（再写入会在 `QueenRules` 校验时报错）；
+**`QueenDef` 当前没有 runtime 消费点**，其余配置同样如此：
 
 | 配置 | 有没有 runtime 消费点 |
 | --- | --- |
@@ -1416,7 +1419,7 @@ M7 把第三种形状补上，并给「这一跳最多花多久」一个答案�
   盒内可以声明嵌套的复合组件、插件可以挂在任意节点、装配期按「作用域」递归校验。
   详见 [recursive-composition.md](recursive-composition.md) §12。
   **M8-C**（把某只真盒子真的拆成两层）是**业务判断**，还没做
-- **还没落地的插件能力**：`op.after` 的 **per_attempt 形态**（要「一次尝试也能看到错误」的视图设计——`op.after` 的视图键现在只有 `input` / `output`，失败那次尝试没有产出可看）；around 的**第一个业务用户**（机制已落地，暂无盒子挂它）
+- **还没落地的插件能力**：`op.after` 的 **per_attempt 形态**（要「一次尝试也能看到错误」的视图设计——`op.after` 的视图键现在只有 `input` / `output`，失败那次尝试没有产出可看）；~~around 的第一个业务用户~~（**已落地**：票据盒读图腿挂着看门狗 `op.around`，`boxes/receipt/beeline.py:61`）
 - **M9 对外接入面**：把 BeeOS 开放给通用外部 agent（Codex / Claude Code / 豆包 / 千问办公 …）——**设计稿见 [agent-integration.md](agent-integration.md)**。机制侧要动的**只有三处**：
   1. **身份与授权挂 `op.before` 准入钩子**（§1.3.2）——落点唯一；
   2. **跨履约的去重台账**（§1.3.3 第 5 条说它「还没做」）——那是 `idempotency.mode=required` 兑现不了的原因，**接 agent 之前必须补上**，否则调用方一重试就重复写目标对象；
@@ -1457,11 +1460,11 @@ M7 把第三种形状补上，并给「这一跳最多花多久」一个答案�
 | 准入**拒绝**（verdict 有问题）→ `PluginRejected` → 履约中止，**不进重试**（重试只会再拒一次） | `runtime/executor.py:407-425, 640-660` |
 | **事件流不落盘**：store 只在内存里读它算 `error_kind` / `error_reason` | `runtime/store.py:100-118` |
 | 落盘的 `op_trace` 只有 op_id / status / error / error_kind / started_at / finished_at | `runtime/store.py:132-143` |
-| 落盘的记录里**没有任何插件字段**（声明面、执行面都没有） | `runtime/store.py:145-180` |
-| 看板拿到的 `op_trails` 只有 ops / declared_ops / subject_ref / subject_kind / has_trace | `kanban/web.py:381-405` |
+| 落盘的记录里**现已包含 `plugin_trace`**（执行事实：这次真的跑了哪些插件，平铺、每条带 `op_id`，`op_id=null` 为盒级） | `runtime/store.py:170-174`、`runtime/models.py:432` |
+| 看板拿到的 `op_trails` 除 ops / declared_ops / subject_ref / subject_kind / has_trace 外，还返回 `components` / `plugins` / `has_plugin_trace` | `kanban/web.py:396-408` |
 | `declared_beeline_ops` 给的是**声明的 op 链**（一串 op_id），从盒子自己的 beeline 读，不从落盘轨迹反推 | `kanban/trigger.py:419-433` |
 | 生产代码里登记了 **5 个插件类型**（watchdog、queen、wms_design ×2、receipt ×1） | `runtime/watchdog.py:137`、`runtime/queen.py:262`、`boxes/wms_design/plugins.py:186,265`、`boxes/receipt/plugins.py:153` |
-| **17 只盒子声明了盒级插件**（共 20 条 `PluginSpec`），绝大多数是 `queen_escalation`（`box.escalate`） | `boxes/*/definition.py` |
+| **17 只盒子声明了盒级插件**（共 19 条 `PluginSpec`：17 条 `queen_escalation` + 2 条 `box.verify`，后者在 wms_design 与 receipt） | `boxes/*/definition.py` |
 | **跳级插件只有 2 处**（receipt 的 watchdog → `op.around`；wms_design 的一个 → `op.after`） | `boxes/receipt/beeline.py:61`、`boxes/wms_design/beeline.py:159` |
 | 落盘纪律的老规矩：op_trace **只存事实，不存 output**（产出本体里已经有了，抄两份就是两份事实） | `runtime/store.py:130` |
 | **op 记录是在重试循环里创建的**，而 `per_call` 的准入闸跑在循环**外面** → **被闸拦下的那一跳压根没有 op 记录** | `runtime/executor.py:640`（闸）vs `:680`（建记录） |
@@ -1475,7 +1478,8 @@ M7 把第三种形状补上，并给「这一跳最多花多久」一个答案�
 
 **这一批不做**：
 
-- **不做递归组合（M8）**——复合组件还不存在，链路暂时只有两层
+- ~~**不做递归组合（M8）**——复合组件还不存在，链路暂时只有两层~~
+  （**现已落地**：M8-A/`CompositeComponent` + M8-B 递归执行；这条保留为当时那一批的边界）
 - **不落插件的产出**——插件返回的补丁 / 裁决结果不进记录（老规矩）
 - **不动 op_trace 既有字段的语义**——op_id / status / error / error_kind / 时间，一个字不改
 - **不在 runtime 里加业务词**——插件 id 是**数据**，不是代码里的业务判断

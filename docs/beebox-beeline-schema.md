@@ -1,54 +1,99 @@
 # BeeBox beeline schema
 
-> **这是接口规格，实现已经往前走。** 字段形状仍然有效，
-> 但仓库现状见 [README](../README.md)。
-> **状态**：v0.1 草稿 · 修订中
-> **日期**：2026-09-13
-> **对应**：[beebox-design.md §1.4 边界关系](./beebox-design.md#14-边界关系) · [beebox-definition-schema.md](./beebox-definition-schema.md)
-
-beeline 的结构化 schema 定义。**beeline 是 1 类任务的标准作业路线，本质是 1 张有向图**——节点是 operation（由 1...N 个组成），`next` 字段是节点之间的有向边（支持顺序 / 并发 / 分支）；每个 operation 各自调用 bee / 外部系统完成具体动作。
-
-beeline 独立维护，**不归 beeBox definition 管**——definition 只引用 beeline_id + version；operation 内部用谁、怎么编排都是 beeline 自己的事。
+> 本文描述**当前实现**的数据形状，代码真源是 [`core/beeline_models.py`](../core/beeline_models.py) 与 [`core/scaffold.py`](../core/scaffold.py)。
+> beeline **住在盒子里**（`boxes/<box>/beeline.py`），与盒子 1:1；盒子在 `definition.py` 里通过
+> `task[].beeline_id` + `beeline_version` 引用它。当前实现没有独立 beeline 仓库，也不跨盒共享。
 
 ---
 
-## 1. 顶层结构
+## 1. 两份形状：声明用的 `Component` 与运行时的 `Operation`
+
+| 层 | 类 | 文件 | 用途 |
+|---|---|---|---|
+| 盒子声明 | `Component` / `CompositeComponent` | `core/scaffold.py` | 盒子只写「这一跳/这一段是什么」|
+| 装配产物 | `Operation` / `Beeline` | `core/beeline_models.py` | 装配器编译出的可序列化作业路线，运行时与落盘使用 |
+
+`assemble()` 把 `Component` 列表编译成 `Operation` 树：
+
+| 声明（`Component`） | 编译后（`Operation`） |
+|---|---|
+| `op_id` | `op_id` |
+| `type`（留空用 `op_id`） | `type` |
+| `input_from` / `input` / `output` | 同名字段 |
+| `next: list[str]` | `next: list[NextRef]`（无条件边）|
+| `bee_type`（留空用 `op_id`） | `bee: Bee(type=...)` |
+| `external_system` | `external_system` |
+| `idempotency` | `idempotency` |
+| `leaves_artifact` | `leaves_artifact` |
+| `timeout_seconds` | `timeout_seconds` |
+| `plugins` / `requires_plugins` | `plugins`（`PluginBinding` 列表）|
+| `handler` | 不进 `Operation`（实现走盒子的 handler 表）|
+| `CompositeComponent.children` | `Operation.children`（递归）|
+
+`CompositeComponent` 没有 `handler` 字段，`Component` 没有 `children` 字段——
+「既有实现又有子组件」在声明层就写不出来。装配后 `Operation.children` 非空即复合组件。
+
+---
+
+## 2. 顶层结构（`Beeline`）
 
 ```yaml
 beeline:
-  # ---- 基础元信息 ----
   id: string                 # beeline 唯一标识
   version: integer           # 递增序列号
-  description: string       # 人类可读说明
-
-  # ---- operation 编排 ----
-  operations:                # 1...N 个 operation（按 next 链连接）
-    - op_id: string         # operation 在该 beeline 内唯一
-      type: string          # operation 类型（业务化标识，如 "validate_input" / "transform" / "db_write"）
-      input_from: string     # 数据来源：external = task 输入；或上一个 op_id
-      input: string         # input 数据结构引用（schema id）
-      output: string        # output 数据结构引用（schema id）
-      next:                 # 下一个 operation（1 个=顺序；多=并发+条件）
+  description: string        # 人类可读说明
+  operations:                # 1...N 个根节点（最小 1）
+    - op_id: string
+      type: string
+      input_from: string     # external = task 输入；或某个 op_id
+      input: string          # 输入态 schema id
+      output: string         # 输出态 schema id
+      next:
         - op_id: string
-          when: string      # 条件表达式（可选，无 = 无条件顺序）
-
-      # 幂等性（可选，默认 optional）
-      idempotency:          # 同一 task run 重复执行该 op 是否安全
-        mode: enum          # required / optional / forbidden
-        key: string         # 幂等键路径（如 "order.id"，从 input 里取；重复 key 直接复用结果）
-
-      # operation 内部资源（可选）
-      bee:                  # operation 用的 bee
+          when: string       # 条件表达式（可选；无条件边为 None）
+      idempotency:           # 可选
+        mode: enum           # required / optional / forbidden
+        key: string          # mode=required 时必填
+      bee:                   # 叶子节点必有其一（bee 或 external_system）
         type: string
         params: object
-      external_system:      # operation 调用的外部系统
+      external_system:       # 可选
         id: string
         interface: string
+      timeout_seconds: number # 可选，> 0；这一跳的总时间预算
+      plugins:               # 装配后的插件绑定
+        - id: string
+          extension_point: string
+          params: object
+          implementation_key: string
+      children:              # 非空 = 复合组件（递归的 Operation 集合）
+        - ...                # 同上结构
+      leaves_artifact: boolean  # 默认 false
 ```
+
+### 2.1 声明层 `Component` 形状
+
+```python
+Component(
+    op_id="read_receipt",
+    type="read_receipt",
+    input_from="external",
+    input="schema_receipt_input",
+    output="schema_receipt_parsed",
+    next=["verify_receipt"],
+    idempotency=Idempotency(mode="optional"),
+    leaves_artifact=False,
+    timeout_seconds=60.0,
+    plugins=[PluginSpec(id="...", extension_point="op.after", params={})],
+)
+```
+
+`CompositeComponent` 与 `Component` 的字段基本相同，但**必须有 `children`（至少 1 个）**，
+没有 `handler`；`idempotency` / `leaves_artifact` 可留空，由子节点推导，声明了就必须与推导一致。
 
 ---
 
-## 2. 编排关系
+## 3. 编排关系
 
 beeline 是一张**有向图**——operation 是节点，`next` 是边：
 
@@ -56,81 +101,53 @@ beeline 是一张**有向图**——operation 是节点，`next` 是边：
 |---|---|
 | **顺序** | 1 个 `next` 元素，无 `when` |
 | **并发（fan-out）** | 多个 `next` 元素，无 `when` |
-| **分支** | 多个 `next` 元素，每个带 `when`（互斥）|
-| **汇聚（fan-in）** | 多个 op 都有 `next` 指向同一 op |
+| **分支** | 多个 `next` 元素，各自带 `when`（互斥）|
+| **汇聚（fan-in）** | 多个 op 的 `next` 指向同一 op |
 
-**示例**（"订单接收"：校验 + 转换 + 入库，校验失败走错误处理）：
+**当前已注册盒子**的 beeline 均为线性链（无分支、无复合组件）；分支与递归组合由模型与执行器支持，
+复合组件的装配与执行细则见 [`recursive-composition.md`](./recursive-composition.md)。
 
-```yaml
-operations:
-  - op_id: validate
-    type: validate_input
-    input_from: external
-    input: schema_order_request
-    output: schema_validate_result
-    next:
-      - op_id: transform
-        when: "result == ok"
-      - op_id: error_handler
-        when: "result == fail"
-    bee:
-      type: order_validator
+### 3.1 复合组件（递归）
 
-  - op_id: transform
-    type: data_transform
-    input_from: validate
-    input: schema_validate_result
-    output: schema_transformed_order
-    next:
-      - op_id: persist
-    bee:
-      type: order_transformer
-
-  - op_id: persist
-    type: db_write
-    input_from: transform
-    input: schema_transformed_order
-    output: schema_persisted_order
-    bee:
-      type: db_writer
-      params:
-        table: orders
-
-  - op_id: error_handler
-    type: notify
-    input_from: validate
-    input: schema_validate_result
-    bee:
-      type: notifier
-```
+- 复合组件是一段独立作用域：它有自己的输入/输出与内部入口、末跳。
+- `op_id` 在**整棵树**内唯一（运行时执行记录按 `op_id` 平铺索引，撞名会互相覆盖）。
+- 每个作用域单独做无环校验；跨作用域的 `next` 由装配期拒绝。
+- 复合组件的 `leaves_artifact` / `idempotency` / `timeout_seconds` 由子节点推导：
+  - `leaves_artifact`：任一叶子声明了就是；
+  - `idempotency`：任一叶子 `forbidden` → `forbidden`；全部 `required` → `required`；否则 `optional`；
+  - `timeout_seconds`：父声明的预算不得小于任一子节点的预算（子预算大于父 = 永远不会触发）。
 
 ---
 
-## 3. 字段约束
+## 4. 字段约束
 
-- **必填字段**：`id`, `version`, `operations` 不可省略
-- **至少 1 个 operation**：`operations` 至少 1 条
-- **op_id 唯一**：`operations` 列表内 `op_id` 唯一
-- **next 引用存在**：每个 `next.op_id` 必须指向 `operations` 列表里真实存在的 op
-- **无环**：operation 之间的 `next` 链不能形成环（必须是有向无环图）
-- **input_from 合法**：`external` 或 op_id（必须在 operations 列表里）
-- **每 op 至少 1 资源**：`bee` / `external_system` 至少填 1 个（否则 operation 没东西可调）
-- **idempotency 合法**：`mode` 只能是 `required` / `optional` / `forbidden` 之一；`mode=required` 时必填 `key`（key 路径必须能从 input 中取到）
-- **幂等性语义**：
-  - `required` —— 重复执行同 task run 必须产生同结果（runtime 用 key 去重，重复执行直接复用结果）
-  - `optional` —— 不强制幂等，runtime 允许重试（默认）
-  - `forbidden` —— 明确禁止重试（如通知类 op 重复执行会重复发邮件）
-- **beeline 引用一致性**：beeline_id 唯一（不重复注册）
+- **模型 `extra="forbid"`**：不认识的字段当场报错。
+- **必填字段**：`id` / `version` / `description` / `operations`；`operations` 至少 1 条。
+- **op_id 全树唯一**：整棵 beeline 树内不能重复。
+- **资源互斥**：每个 `Operation` 必须有 `bee` / `external_system` / `children` 之一；有实现与有子组件互斥。
+- **next 引用存在**：每个 `next.op_id` 必须指向树内真实存在的 op。
+- **无环**：每个作用域内的 `next` 不能成环（DAG）。
+- **input_from 合法**：`external` 或树内真实存在的 `op_id`。
+- **idempotency 合法**：`mode` 只能是 `required` / `optional` / `forbidden`；
+  `mode=required` 时必填 `key`。
+- **timeout 合法**：`timeout_seconds` 必须大于 0，留空表示不限。
+- **插件合法**：`plugins[].id` 必须是已登记的插件类型，且允许挂在当前宿主与扩展点上。
 
----
+### 4.1 两个运行时读取的 op 级声明
 
-## 4. 跟设计稿的对照
-
-| beeline 字段 | design 章节 |
+| 声明 | runtime 如何使用 |
 |---|---|
-| `id` / `version` | §1.4 beeline 概念（procedure） |
-| `operations[].next` | §1.4 beeline "1...N 个 operation 组成的有向图（支持顺序 / 并发 / 分支）" |
-| `operations[].bee` | §1.4 operation "input / output / type 已声明" |
-| `operations[].external_system` | beeline 内部实现细节（无对应设计稿章节，beeline 自己管）|
-| `operations[].idempotency` | operation 幂等性（required/optional/forbidden）—— 用于 retry / 重入安全 |
-| `next` 编排 | 跟 §2.2 task run "按 beeline 路线执行对应的 operation 步骤" 对应 |
+| `idempotency.mode` | 决定这一跳传输类失败后能否重放：`forbidden` 不许重试；`optional` / `required` 可重试（有上限）。有副作用的 op 必须声明 `forbidden` |
+| `leaves_artifact` | 链没走完时决定落 `partially_completed`（现场有残留）还是 `failed`（什么都没留下）|
+
+`idempotency.mode=required` 目前没有盒子声明：跨履约去重台账尚未实现，声明了只是空承诺。
+
+---
+
+## 5. 入口校验摘要（代码位置）
+
+- `Operation.validate_resource`：资源互斥与必需性、`required` 必须有 `key`。
+- `Beeline.validate_graph`：`op_id` 唯一、`next` 与 `input_from` 引用存在、每个作用域无环。
+- `core/scaffold.py::assemble`：装配期检查（C1–C12，含形状兼容、判据可达、例外可触发、业务对象标识可得）。
+- 运行时入口：`BeelineExecutor` 从入口 op 开始执行；handler 由盒子 `runner.py` 提供，
+  runtime 只按 `op.type` 分派，不含业务知识。

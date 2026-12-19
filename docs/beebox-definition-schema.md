@@ -1,186 +1,199 @@
 # BeeBox definition schema
 
-> **这是接口规格，实现已经往前走。** 字段形状仍然有效，
-> 但仓库现状见 [README](../README.md)。
-> **状态**：v0.1 草稿 · 修订中
-> **日期**：2026-09-13
-> **对应**：[beebox-design.md §3.1 BeeBox definition](./beebox-design.md#31-beeBox-definition)
-
-beeBox definition 的结构化 schema 定义。**这是接口规格，不是设计稿**——讲"字段长什么样、怎么校验、怎么引用"，不讲"为什么这样设计"。设计原理见 `beebox-design.md` §3.1。
+> 本文描述**当前实现**的数据形状，代码真源是 [`core/models.py`](../core/models.py) 与 [`core/scaffold.py`](../core/scaffold.py)。
+> 盒子在 `boxes/<box>/definition.py` 里用 `BoxDeclaration` 声明，在 `boxes/<box>/beeline.py` 里用 `Component` 列表声明作业路线，
+> 由 `boxes/<box>/__init__.py` 的 `assemble(...)` 校验并编译出运行时的 `BeeBoxDefinition` 与 `Beeline`。
+> 字段与约束以代码为准；文档与代码不一致时改文档。
 
 ---
 
 ## 1. 顶层结构
 
-definition 顶层包含**基础元信息 + 数据形状 + Fulfillment 5 维度 + 度量 + 机制层**：
+`BeeBoxDefinition` 按 **Fulfillment 5 维度 + 度量 + 展示位 + 插件绑定** 组织：
 
-**Fulfillment 5 维度**（definition 顶层块，定义 1 类业务履约）：
-
-| 块 | Fulfillment 维度 | 含义 | 字段 |
+| 块 | 维度 | 含义 | 字段 |
 |---|---|---|---|
-| **基础元信息** | — | beeBox 基础标识 | `id` / `version` / `description` |
+| **基础元信息** | — | 盒子基础标识 | `id` / `version` / `description` |
+| **展示位** | — | 给人看的定位 | `display_name` / `value_stream` / `role` |
 | **数据形状** | — | definition 自带的 schema 列表 | `schemas` |
-| **履约意图** | Intent | beeBox 接收什么 task | `task` |
-| **履约合同** | Contract | beeBox 交付什么业务结果（业务定义 + 验收标准 + 例外条款）| `result` |
-| **履约政策** | Policy | beeBox 的 queen 自治运营配置（authorization / rules）| `queen` |
-| **履约度量** | Metrics | 质量 / 时效 / 成本 度量方式 + 目标值 | `metrics` |
+| **履约意图** | Intent | 盒子接收什么 task | `task` |
+| **履约合同** | Contract | 盒子交付什么业务结果（业务定义 + 验收标准 + 例外条款）| `result` |
+| **履约政策** | Policy | 盒子的 queen 自治配置 | `queen` |
+| **履约度量** | Metrics | 质量 / 时效 / 成本度量方式 + 目标值 | `metrics` |
+| **插件** | — | 挂在整盒上的横切插件绑定 | `plugins` |
 
-**机制层**（不属于 Fulfillment 维度，是实现 Fulfillment 的方式）：
+**机制层**：`task[].beeline_id` + `beeline_version` 引用本盒的作业路线。
+当前实现里 beeline **住在盒子里**（`boxes/<box>/beeline.py`），与盒子 1:1，不跨盒共享。
+`schema` / `queen` / `metrics` 都是 definition 自身内容，不引用外部对象。
 
-| 块 | 角色 | 含义 | 字段 |
-|---|---|---|---|
-| **履约程序** | Procedure（机制层）| 每类 task 1:1 绑定 1 条 beeline 作为 procedure 实现 | `task[].beeline_id` + `beeline_version`（task 块内）|
-
-**queen / schemas 都是 definition 自身内容**——不引用外部对象，跟着 definition 走、跟着 release 打包。
-
-beeline 是独立维护的对象（id + version），definition 通过 `beeline_id` + `beeline_version` 引用。
+**盒子之间怎么连不在 definition 里**：关系归协作边界声明（`fulfillment_scopes/<边界>/`），
+由 [`fulfillment-scope.md`](./fulfillment-scope.md) 描述。
 
 ---
 
-## 2. schema 形状
+## 2. 声明源：`BoxDeclaration` + `Component`
+
+盒子的声明源是 `BoxDeclaration`（`core/scaffold.py`），不是手写 `BeeBoxDefinition`。
+
+| 字段组 | 字段 | 含义 |
+|---|---|---|
+| 基础 | `id` / `version` / `description` | 盒子标识、版本（默认 1）、说明 |
+| 展示 | `display_name` / `value_stream` / `role` | 显示名、所属企业价值流、业务职责 |
+| 投料入口 | `task_type` / `task_schema` / `task_trigger` | task 类型、输入 schema id、触发条件描述 |
+| 投料属性 | `accepts_free_text` | 是否接收业务自然语言输入（默认 `false`）|
+| 业务对象 | `subject_ref_field` / `subject_ref_from_result` / `subject_ref_subfield` / `subject_kind` | 本次履约处理或产生的业务对象标识及其种类 |
+| 产出契约 | `result_type` / `result_schema` / `result_description` | 结果类型、产出 schema id、产出说明 |
+| 验收与例外 | `acceptance` / `exceptions` | 判据列表与例外条款列表（见 §3.4）|
+| 契约属性 | `maturity` / `artifact_view` / `empty_input_metric` | 成熟度（`live` / `skeleton`）、展示形态、投料条数指标名 |
+| 作业路线 | `beeline_id` / `beeline_version` / `beeline_description` | 绑定的作业路线标识与版本 |
+| 政策与度量 | `queen` / `metrics` | 自治配置与度量定义 |
+| 插件 | `plugins` / `requires_plugins` | 盒级插件声明与必需插件类型 id 列表 |
+
+`Component`（作业组件 = 一跳）与 `CompositeComponent`（复合组件，含 `children`）的字段见
+[`beebox-beeline-schema.md`](./beebox-beeline-schema.md)。
+
+**装配**：`assemble(declaration, components, *, schemas, handlers)` 返回 `AssembledBox`
+（`definition` / `beeline` / `runner` / `report`）。声明自相矛盾时一次报齐所有问题并抛 `AssemblyError`。
+装配校验包括：每跳有实现、数据来源自洽、入口与末跳形状匹配、图无环且无孤岛、
+schema 引用存在、判据读得到值、例外条件能触发、业务对象标识拿得到等。
+
+---
+
+## 3. 数据形状
 
 ```yaml
 beeBox_definition:
   # ---- 基础元信息 ----
-  id: string                 # definition 唯一标识
-  version: integer           # definition 版本（递增序列号）
-  description: string       # 人类可读说明
+  id: string
+  version: integer
+  description: string
 
-  # ---- 数据形状：definition 自带的 schema 列表 ----
+  # ---- 展示位 ----
+  display_name: string
+  value_stream: string
+  role: string
+
+  # ---- 数据形状：盒子自带的 schema 列表 ----
   schemas:                  # 0...N 个 schema（按 id 定位，无 version）
-    - id: string             # schema 唯一标识（在 definition 内唯一）
-      description: string    # 人类可读说明
+    - id: string
+      description: string    # 可选
       fields:                # 1...N 个字段
         - name: string
-          type: string        # type 取值见下
+          type: string        # 取值见 §3.1
           required: boolean   # 默认 true
           description: string # 可选
+          # object / array / enum / media 字段的属性见 §3.1
 
-  # ---- 履约意图（Intent）：beeBox 接收什么 task ----
+  # ---- 履约意图（Intent）----
   task:                      # 1...N 类 task
-    - type: string           # task 类型标识
-      task_schema: string    # 引用 schemas 块内的 schema id
-      beeline_id: string     # 1:1 绑定的 beeline（履约程序 Procedure 的实现）
-      beeline_version: integer  # 绑定的 beeline 的具体 version
-      trigger: string        # 触发条件描述
+    - type: string
+      task_schema: string
+      beeline_id: string
+      beeline_version: integer
+      trigger: string        # 可选
+      accepts_free_text: boolean        # 默认 false
+      subject_ref_field: string         # 可选
+      subject_ref_from_result: string   # 可选
+      subject_ref_subfield: string      # 可选
+      subject_kind: string              # 声明前两项任一时必须声明
 
-  # ---- 履约合同（Contract）：交付什么业务结果 ----
+  # ---- 履约合同（Contract）----
   result:
-    type: string             # 业务结果类型标识
-    result_schema: string    # 引用 schemas 块内的 schema id
-    acceptance:              # 验收标准（单次判据）
+    type: string
+    result_schema: string
+    description: string                  # 默认空串
+    acceptance:
       - metric: string
-        op: enum             # gte / lte / eq / in / match
+        op: enum                         # gte / lte / eq / in / match
         value: any
-      ...
-    exceptions:              # 例外条款
+    exceptions:
       - condition: string
-        action: enum         # no_deliver / rollback / escalate
+        action: enum                     # no_deliver / rollback / escalate
+        reason: string                   # 默认空串
+    maturity: enum                       # live / skeleton（默认 live）
+    view: string                         # 默认 generic
+    empty_input_metric: string           # 可选
 
-  # ---- 履约度量（Metrics）：质量 / 时效 / 成本 持续统计 ----
+  # ---- 履约度量（Metrics）----
   metrics:
-    quality:                 # 履约质量
-      - name: string
-        definition: string
-        target: number       # 目标值
-      ...
-    latency:                 # 履约时效
-      - name: string
-        definition: string
-        target: number
-      ...
-    cost:                    # 履约成本
-      - name: string
-        definition: string
-      ...
+    quality: [MetricDef, ...]
+    latency: [MetricDef, ...]
+    cost: [MetricDef, ...]
+  # MetricDef: name / definition / target / unit / direction
 
-  # ---- 履约政策（Policy）：beeBox 的 queen 自治运营配置 ----
-  queen:                     # 履约政策——由 runtime 平台 queen engine 执行
-    authorization:           # 授权策略（每类自治能力允许档位）
-      task_routing: enum          # 任务流动：allow / observe_only / off
-      exception_handling: enum    # 运行异常：allow / observe_only / off
-      continuous_improvement: enum # 持续改善：allow / observe_only / off
-    rules:                   # 自治规则（业务化规则描述，可选）
-      task_routing: object        # 任务流动规则（路由策略 / WIP 限制 / backpressure）
-      exception_handling: object  # 运行异常规则（检测条件 / 处理动作）
-      continuous_improvement: object  # 持续改善规则（监控指标 / 改进触发 / 改进动作）
+  # ---- 履约政策（Policy）----
+  queen:
+    authorization:
+      task_routing: enum                 # allow / observe_only / off（默认 allow）
+      exception_handling: enum           # allow / observe_only / off（默认 allow）
+      continuous_improvement: enum       # allow / observe_only / off（默认 observe_only）
+    rules:                               # 各项均为可选对象
+      task_routing: object
+      exception_handling: object
+      continuous_improvement: object
 
-  # Queen 自治边界（不可配置、queen 默认遵守）：
-  # 可以：调整并发量 / 选择 procedure / retry 决策 / route 决策 / escalate / pause
-  # 不能：修改 contract / 修改 acceptance / 修改 release / 修改 policy
-  # 详见 design.md §3.4.7
+  # ---- 盒级插件绑定（由 BoxDeclaration.plugins 编译而来）----
+  plugins:
+    - id: string                         # 插件类型 id
+      extension_point: string            # 作用钩子，如 box.escalate
+      params: object
+      implementation_key: string         # 实现在哪张表里（装配产物）
 ```
 
-### schema type 取值（4 类）
+### 3.1 字段类型（`FieldDef`）
 
-| 类型 | 写法 | 备注 |
+`FieldDef.type` 的取值：
+
+| 类型 | 写法 | 附加字段 |
 |---|---|---|
-| **基础类型** | `string` / `number` / `boolean` / `integer` | 直接用类型名 |
-| **对象类型** | `object` | 复杂结构用 `properties` 嵌套描述 |
-| **数组类型** | `array` | `items` 描述元素 |
-| **schema 引用** | `ref:<schema_id>` | 引用本 definition 的 schemas 块内的 schema id |
+| **基础类型** | `string` / `number` / `boolean` / `integer` | — |
+| **对象类型** | `object` | 必填 `properties`（嵌套 `FieldDef` 列表）|
+| **数组类型** | `array` | 必填 `items`（元素 `FieldDef`）|
+| **枚举类型** | `enum` | `values` 声明合法取值表 |
+| **schema 引用** | `ref:<schema_id>` | 引用本 definition `schemas` 块内的 schema id |
+| **媒体字段** | 任意基础类型 + `media: image` | 可选 `media_accept`（接受的 MIME 类型列表，未声明用默认集）|
 
-### 示例（订单请求）
+`object` 缺 `properties` 或 `array` 缺 `items` 时在模型校验阶段报错。
 
-```yaml
-- id: schema_order_request
-  description: 订单请求
-  fields:
-    - name: order_id
-      type: string
-      required: true
-    - name: amount
-      type: number
-      required: true
-    - name: items
-      type: array
-      items:
-        type: ref:schema_order_item
-    - name: shipping_address
-      type: ref:schema_address
-```
+### 3.2 task / result / metrics 的取值约束
 
----
+- `acceptance[].op` 只能是 `gte` / `lte` / `eq` / `in` / `match`；
+  判据的 `metric` 必须是结果 schema 能读到的字段。
+- `exceptions[].action` 只能是 `no_deliver` / `rollback` / `escalate`；
+  `condition` 是能对产出求值的条件表达式（语法真源在 [`core/conditions.py`](../core/conditions.py)）。
+- `maturity="skeleton"` 表示结构已立、判据已声明、实现腿未完成；看板不把它的读数计入验收率。
+- `MetricDef`：`name` / `definition` / `target` / `unit`（`pct` / `s` / `count`，默认 `pct`）/
+  `direction`（`higher_is_better` / `lower_is_better`，默认 `higher_is_better`）。
 
-## 3. 引用机制
+### 3.3 queen 配置
 
-definition 只对**独立维护的对象**做引用——beeline 等。引用按被引用对象自身的字段形式——被引用对象是什么字段，引用就用什么字段；definition 不持有被引用对象的实现。
-
-| 引用类型 | 必填字段 | 选填字段 | 备注 |
-|---|---|---|---|
-| **beeline 引用** | `id`, `version` | — | beeline 有 id + version（递增序列号）；引用发生在 task 块（task 1:1 绑定 1 条 beeline）|
-
-**queen / schemas 是 definition 自身内容**——不引用外部对象，跟着 definition 走、跟着 release 打包。
-
-引用校验（保存 definition 时）：
-- beeline 引用：`id` + `version` 必须真实存在
-- schema 引用：definition 内 schemas 块的所有引用（task_schema / result_schema / schema 内 ref）必须指向 schemas 块内真实存在的 schema id
+- `authorization` 三档与 `rules` 三项均为声明；runtime **不消费** `rules` 里的升级规则。
+- **升级规则（`escalation_rules`）已退休，不再放在 `queen.rules.exception_handling`**：
+  写入该键会在模型校验时报错。升级决策已收编成盒级插件 `queen_escalation`，
+  规则的唯一真源是 `BoxDeclaration.plugins` 里该插件的 `params.escalation_rules`。
+  详见 [`component-plugin-model.md`](./component-plugin-model.md)。
 
 ---
 
-## 4. 字段约束
+## 4. 引用机制
 
-- **必填字段**：`id`, `version`, `task`, `result`, `queen` 不可省略（`schemas` 可选；引用 task_schema / result_schema 时必填 schemas）
-- **schemas id 唯一**：definition 内 schemas 列表的 id 唯一
-- **schema 引用存在**：`task_schema` / `result_schema` / schema 内 `ref:` 引用必须指向本 definition schemas 块内真实存在的 schema id
-- **task 必填 beeline**：`task` 列表每条都必填 `beeline_id` + `beeline_version`（1:1 绑定履约程序 Procedure）
-- **beeline 引用存在**：`task.beeline_id` + `beeline_version` 必须在 beeline 仓库里真实存在
-- **authorization 合法**：每类授权只能是 `allow` / `observe_only` / `off` 之一
-- **queen rules 可选**：每类 rules 字段可选（不填 = 该类无具体规则，按平台默认行为）
-- **metric 命名**：`quality` / `latency` / `cost` 三类分别命名，命名空间隔离
-- **version 演进**：definition version 是递增序列号——修改 definition 不影响已发布 release（详见 beebox-design.md §3.1.5）
-
----
-
-## 5. 跟设计稿的对照
-
-| schema 字段 | Fulfillment 维度 | design 章节 |
+| 引用类型 | 必填字段 | 说明 |
 |---|---|---|
-| `schemas` | — | §3.1.2 数据形状（definition 自带 schema 列表）|
-| `task` | Intent | §3.1.2 履约意图 |
-| `result` | Contract | §3.1.2 履约合同（对应 §2.1 单次履约）|
-| `queen` | Policy | §3.1.2 履约政策 |
-| `metrics` | Metrics | §3.1.2 履约度量（对应 §2.1 履约指标）|
-| `task[].beeline_id` / `beeline_version` | Procedure（机制层）| §3.1.2 履约程序（beeline 是 procedure 实现）|
-| 引用机制（按被引用对象字段形式） | — | §3.1.3 引用机制 |
-| `version` / 序列号 | — | §3.1.5 与 release 的关系（definition 修改不影响已发布 release）|
+| **beeline 引用** | `beeline_id` + `beeline_version` | 位于 task 块内；指向本盒的作业路线（1:1）|
+| **schema 引用** | `task_schema` / `result_schema` / `ref:<schema_id>` | 必须指向本 definition `schemas` 块内真实存在的 schema id |
+| **插件类型** | `plugins[].id` | 必须是已在 `core/plugins.py` 登记实现的插件类型；装配期校验宿主与扩展点 |
+
+`queen` / `schemas` / `metrics` 是 definition 自身内容，不引用外部对象。
+
+---
+
+## 5. 字段约束
+
+- **模型一律 `extra="forbid"`**：写了不认识的字段当场报错，不静默丢弃。
+- **必填字段**：`id` / `version` / `task` / `result` / `queen` / `metrics` 不可省略（`schemas` 可为空）。
+- **schemas id 唯一**：definition 内 `schemas` 列表的 `id` 唯一。
+- **schema 引用存在**：所有 schema 引用必须指向本 definition 的真实 schema id。
+- **task 必填 beeline**：每条 task 必填 `beeline_id` + `beeline_version`。
+- **业务对象标识**：声明了 `subject_ref_field` 或 `subject_ref_from_result` 就必须声明 `subject_kind`。
+- **authorization 合法**：每类授权只能是 `allow` / `observe_only` / `off` 之一。
+- **version 演进**：`version` 为递增序列号；当前实现没有独立的 release / instance 实体。

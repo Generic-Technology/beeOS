@@ -7,6 +7,8 @@
 > 运维盒真腿（`ef52b61`）、WMS 侧效期修复（WMS 仓 `c0a7aa2`，62 条单测绿）。
 > 本文其余部分保持当时的原始判断，**未按今天的实现重写**——这是一份带日期的实测记录，
 > 不是活文档；现状看仓库根 README 与各盒子 README。
+> **2026-12-19 核对**：在几处与当前实现相反的「现状」旁补了「2026-12-19 核对」标注
+> （testing/analysis 真腿已落地、ops 真腿已完成、盒间通道 `feeds_into` 已退休等）。
 
 ---
 
@@ -200,6 +202,10 @@ WMS_ENTITIES = {
 2. `dev_build` — 跑构建命令（`dev_build_command` 可配置）+ 跑测试套件
 3. `build_packager` — 组装构建记录
 
+> **2026-12-19 核对**：实现已扩展为 **4 跳**
+> `dev_intake → dev_code → dev_build → build_packager`
+> （`boxes/wms_development/beeline.py:59,73,87,101`；见本文「阶段 2」）。
+
 **4 条判据怎么变成机械可判**：
 | 判据 | 机械口径 |
 |---|---|
@@ -215,6 +221,9 @@ WMS_ENTITIES = {
 ### 3.4 testing —— 仓储现场规则守没守住（业务价值的第一现场）
 
 **现状**：runner 里三个桩，刻意不产出判据 metric。
+
+> **2026-12-19 核对**：已改为真腿——`boxes/wms_testing/runner.py` 已实现
+> `test_intake` / `test_execute` / `test_packager`，`definition.py` 的 `maturity="live"`。
 
 **腿**（真跑，已验证路径可行）：
 1. `test_intake` — 起隔离验证实例（独立库 + 随机端口 + 本次制品）
@@ -237,6 +246,9 @@ inventory_ledger_conservation  收货 = 上架 + 在库            实测 1.0
 - `no_blocking_defect` — 无红断言
 - `case_pass_rate >= 0.99`
 
+> **2026-12-19 核对**：当前实现声明的是 **6 条判据**，除上面 4 条外还有
+> `verification_determined` / `artifact_identified`（`boxes/wms_testing/definition.py:87-119`）。
+
 **⚠️ 这条链路第一次跑会红**——因为需求是真的坏的（§1.3）。
 **这是正确行为**：测试盒发现缺陷 → 不放行 → 开发盒修 → 重测。
 「1 个需求完成交付」= 该需求的 testing 判据**全绿的那一次**履约，不是第一次。
@@ -256,9 +268,15 @@ inventory_ledger_conservation  收货 = 上架 + 在库            实测 1.0
 | `incident_documented` | 每条告警都有处置记录（处置人 + 动作 + 时间） |
 | `runtime_state_recorded` | 线上真实状态已回写进档案，且带 `source_task_run_id` |
 
+> **2026-12-19 核对**：当前实现声明 **5 条判据**，另有 `ops_determined`
+> （`boxes/wms_ops/definition.py:93-110`）；`definition.py` 的 `maturity="live"`。
+
 ### 3.6 analysis —— 业务价值判定（终点）
 
 **现状**：runner 三个桩。**这是唯一对业务价值负责的盒。**
+
+> **2026-12-19 核对**：已改为真腿——`boxes/wms_analysis/runner.py` 三个 handler
+> 均有真实逻辑，`definition.py` 的 `maturity="live"`。
 
 **腿**：
 1. `analysis_intake` — 取需求预期（`expectations`）+ 实测（testing 报告 / ops 回写的线上状态）
@@ -297,6 +315,10 @@ ops 的 `subject_ref_field="ops_task_id"` 是运维事件号，不是需求号�
 ### 4.3 盒间交接通道（当前完全没有）
 6 只盒子之间**没有任何数据通道**——`feeds_into` 只是看板上的箭头，
 投料要人手工把上一只盒的产出 copy 进下一只盒的 payload。
+
+> **2026-12-19 核对**：`feeds_into` / `domain` / `feedback_into` 已退休并被守卫禁止；
+> 盒间交接由 `runtime/handoff.py` 实现，并由协作边界声明（`fulfillment_scopes/`）的
+> `Edge`/`via` 驱动（本文「阶段 0 已完成」的 handoff 声明）。
 `runtime/contract.py:60` 对 `ref:` 类型**不做深校验**（注释原话：
 「`ref:<schema_id>` 等暂不做深校验，放行」）→ 传什么都过。
 
@@ -367,7 +389,7 @@ curl -X POST localhost:8765/api/trigger -d '{
   - **「已实现」也得有证据**：源码里没有那个概念的标识符 → 机械判为「待实现」，
     模型交白卷会被回喂重做（上一轮真跑就撞上：模型说「看板已经实现了」，
     而源码里连 `pickAccuracy` 都没有）
-- ⬜ ops 真腿（变更核对 + 回写档案）
+- ✅ ops 真腿（变更核对 + 回写档案）
   → **已完成**（`ef52b61`）：3 跳 `ops_intake → ops_handle → ops_packager`，
   真读线上状态并回写系统档案；5 条判据含 `ops_determined`
 - **验收**：一条真需求 → dev 盒在隔离工作区里真写出代码 → 编译过 + 单测绿 +
