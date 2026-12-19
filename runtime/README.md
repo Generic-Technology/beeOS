@@ -61,7 +61,7 @@ flowchart TB
 | `retrying` | ✅ | 这一跳传输类失败，正在重试（只有 LLM 调用会重试；op 声明 `idempotency.mode=forbidden` 就不许重试；上限 3 次，每次都落盘）|
 | `partially_completed` | ✅ | 链没走完，但**已经有 op 声明留下了产物/副作用**——东西留在现场，读者得知道「有残留」（终态）|
 | `waiting_external` | ✅ | 等外部给个说法（人的判定）。`pending_external` 里记着**等谁、等什么、哪条判据没过** |
-| `compensating` | ⏳ 未实现 | 触发补偿（等反向 op 的设计定下来，见 `docs/beebox-design.md` §3.4.4）|
+| `compensating` | ⏳ 未实现 | 触发补偿（等反向 op 的设计定下来，见 `docs/beebox-design.md` §4.4）|
 | `rejected` | ✅ | 合同例外触发，**明确不交付**（终态）|
 | `completed` | ✅ | beeline 走完 **且** 验收通过 = **交付了** |
 | `failed` | ✅ | 没成，**且没人接**（判据没过又没有匹配的合同例外 / 重试耗尽 / op 失败且没有残留）|
@@ -118,7 +118,7 @@ flowchart TB
 而全系统**一次都没传过** `queen_decision_fn` → `waiting_external` 一次都没走到过。
 
 **决策可追溯**：Queen 每次决策都记进 `task_run.policy_decision`
-（设计文档 §3.4.7），落盘在记录里：
+（见 `docs/beebox-design.md` §5.5），落盘在记录里：
 
 ```python
 {"decision": "human_review", "reason": "规则「x > 1」命中（escalate_to_human）",
