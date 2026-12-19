@@ -1,7 +1,7 @@
 # Runtime 持久化模型设计
 
 > **设计稿，尚未实现。** 初稿 2026-12-03，本次修订 2026-12-19：补齐开工前必须确定的实现口径
-> （PostgreSQL、履约单状态机、执行权与检查点、过程记录字段、入口契约与对象存储）。
+> （PostgreSQL、履约单状态机、执行互斥与检查点、过程记录字段、入口契约与对象存储）。
 > 本稿沿用任务管理与履约执行两层，描述 Runtime 的五张持久化表：字段、关系、约束与状态流转。
 > 数据库已选定 PostgreSQL 11；物理 DDL 与迁移脚本在实现阶段编写。
 
@@ -19,7 +19,7 @@
 | 需要回答的问题 | 主要事实来源 |
 | --- | --- |
 | 任务来自哪类来源、要做什么、哪些部分还没交付？ | 任务、子项及其完成条件 |
-| 哪一次履约仍然有效，谁能推进？ | 履约单的当前状态、版本及执行权 |
+| 哪一次履约仍然有效，谁能推进？ | 履约单的当前状态、版本，以及存储层对同一履约单的互斥执行锁 |
 | 能从哪里继续，下一步需要什么输入？ | 过程记录中的已提交检查点和路由决定 |
 | 已经产生了哪些资产，外部系统实际发生了什么？ | 结果记录及其关联的过程证据 |
 | 看板应该统计多少次履约？ | 按履约单统计，单独展示过程记录数和操作尝试次数 |
@@ -35,19 +35,19 @@
 | 连接配置 | 连接串由环境变量 `BEEOS_DATABASE_URL` 提供，不写入代码仓库或日志 |
 | 驱动与迁移 | `psycopg` 驱动；按版本编号的 SQL 迁移文件 + `schema_version` 表，迁移在单事务中执行；不引入 ORM |
 | ID 与时间 | 主键由应用生成 UUID v4（存 PostgreSQL `uuid`）；所有时间字段用 `timestamptz`，存 UTC |
-| 事务与并发 | 隔离级别 `READ COMMITTED`；一次状态变更与对应过程/结果记录在同一事务提交；履约单用 `version` 乐观锁做条件更新；故障接管用「执行代次 + 租约」（§3.3），不靠进程内状态推断 |
-| 与旧 runtime 的关系 | 新 runtime 只写 PostgreSQL，不再写 JSONL；旧 JSONL 退为只读历史（§6）。**不沿用旧 `TaskRunStatus` 9 状态**，新模型状态以本文枚举为准 |
+| 事务与并发 | 隔离级别 `READ COMMITTED`；一次状态变更与对应过程/结果记录在同一事务提交；履约单用 `version` 乐观锁做条件更新；同一履约单的互斥执行由 PostgreSQL 会话级 advisory lock 保证，不写入表字段（§3.3） |
+| 与旧 runtime 的关系 | 新 runtime 只写 PostgreSQL，不再写 JSONL；旧 JSONL 退为只读历史（§6）。**不沿用旧 runtime 的 9 状态枚举**，新模型状态以本文枚举为准 |
 
 ## 1. 当前实现与缺口
 
 | 现状 | 对恢复的影响 |
 | --- | --- |
-| [触发入口](../kanban/trigger.py) 在内存中创建 TaskRun，执行和验收后才调用存储 | 进程提前退出，可能找不到已开始的履约 |
+| [触发入口](../kanban/trigger.py) 在内存中创建运行对象，执行和验收后才调用存储 | 进程提前退出，可能找不到已开始的履约 |
 | [执行器](../runtime/executor.py) 在内存中维护当前操作、尝试次数、事件和中间输出 | 下一步依赖上一步的实际输出，重新调用模型可能得到不同结果 |
 | [存储](../runtime/store.py) 追加 JSONL 摘要，未完整保留投料与事件流，超限产物只留截断说明 | 历史摘要可以展示，不能保证恢复和交接所需数据齐全 |
 | [人工判定](../runtime/resume.py) 先查询等待状态，再追加同一运行号的新记录 | 并发判定缺少原子条件，按日志行统计会重复计算同一履约 |
 | [看板](../kanban/web.py) 依据链或业务对象归组并推断标题 | 没有业务对象编号的投料可能缺席，无法知道哪些子项尚未开始 |
-| [本地缓存](../runtime/store.py) 依据文件大小刷新，[部署合并](../scripts/_merge_run_history.py) 处理多份历史 | 两个写入者可能暂时看不到彼此的记录，合并历史无法协调在线执行权 |
+| [本地缓存](../runtime/store.py) 依据文件大小刷新，[部署合并](../scripts/_merge_run_history.py) 处理多份历史 | 两个写入者可能暂时看不到彼此的记录，合并历史无法协调同一履约的在线执行互斥 |
 
 ## 2. E-R 关系与实体边界
 
@@ -90,7 +90,7 @@ O3 沿用 I2，保留 O2 的失败证据。I4 等待判定期间 I5 可以单独
 | 动作 | 身份变化 | 约束 |
 | --- | --- | --- |
 | 操作重试 | 沿用履约单和操作实例，增加尝试号 | 操作允许重试，预算未耗尽。涉及外部写入时还须先核对结果，再决定是否重试 |
-| 故障恢复 | 沿用履约单，接管时增加执行代次 | 校验执行权、版本和检查点，接管本身不消耗操作尝试次数 |
+| 故障恢复 | 沿用履约单，接管时按存储层互斥锁取得执行互斥 | 校验版本和检查点，接管本身不消耗操作尝试次数 |
 | 业务重新履约 | 同一子项下新建履约单 | 由新的业务决定发起，保留原单结论并检查遗留影响 |
 
 ## 3. 五张表的逻辑设计
@@ -225,12 +225,12 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 
 ### 3.3 `beeos_task_fulfillment_order`（任务履约单表）
 
-已定：一张单对应一只 BeeBox 的一次 TaskRun，沿用 `task_run_id` 作为 `order_id`。
+已定：一张履约单对应一只 BeeBox 对某个 `task_item` 的一次履约（同一子项可因业务重新履约产生多张履约单）。`order_id` 由应用生成 UUID v4，不复用任何旧运行号。
 **一单一行，当前状态受控更新；历史事实由过程/结果记录只追加。** 每次状态变更与相应事件在同一本地事务中提交。
 
 | 字段 | 中文名称 | 含义与约束 |
 | --- | --- | --- |
-| `order_id` | 履约单 ID | 主键，沿用 `task_run_id` |
+| `order_id` | 履约单 ID | 主键，标识该 `task_item` 的一次履约；应用生成 UUID v4 |
 | `task_item_id` | 任务子项 ID | 必填外键，引用 `beeos_task_item.task_item_id` |
 | `task_id` | 任务 ID | 冗余存储所属任务，与所属子项的 `task_id` 保持一致，便于按任务查询 |
 | `beebox_id` | 承接盒子 | 承接该履约单的 BeeBox |
@@ -239,9 +239,6 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 | `beeline_version` | 作业路线版本 | 锁定该 Beeline 的版本，解析规则见 §4.2 |
 | `order_status` | 履约状态 | 由履约单自身状态机维护，取值见下方枚举（已定，7 项） |
 | `version` | 并发版本 | 乐观锁，受控更新时递增 |
-| `execution_generation` | 执行代次 | 整数，初始 `0`；首次领取执行权 +1，每次故障接管再 +1；操作重试不增加 |
-| `execution_owner` | 执行持有者 | 当前持有执行权的 runtime 实例标识；仅 `running` 时非空 |
-| `lease_expires_at` | 租约到期时间 | 持有者续租的截止时间；仅 `running` 时非空，过期后可被接管 |
 | `order_ext_json` | 履约单扩展信息 | 可选的 JSON 对象，保存特定业务的补充属性，避免重复存储已有字段 |
 | `created_at` | 创建时间 | 履约单受理时间 |
 | `updated_at` | 更新时间 | 最近一次变更的时间，创建时与 `created_at` 相同 |
@@ -255,9 +252,9 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 
 | `order_status` | 中文含义 | 说明 |
 | --- | --- | --- |
-| `pending` | 待执行 | 已受理，尚未开始首跳；`execution_owner` / `lease_expires_at` 为空 |
-| `running` | 执行中 | 正在执行、操作重试中或故障待接管；持有执行权时 `execution_owner` / `lease_expires_at` 非空 |
-| `waiting_external` | 等待外部处理 | 等待人工判定或外部核对；执行权已释放，`execution_owner` / `lease_expires_at` 为空 |
+| `pending` | 待执行 | 已受理，尚未开始首跳 |
+| `running` | 执行中 | 正在执行、操作重试中或故障待接管 |
+| `waiting_external` | 等待外部处理 | 等待人工判定或外部核对；不持有执行互斥锁 |
 | `completed` | 履约完成 | 终态：验收通过，产出可交付 |
 | `rejected` | 验收拒绝 | 终态：业务验收拒绝，不交付 |
 | `failed` | 履约失败 | 终态：执行、核验或恢复失败，无法形成有效交付 |
@@ -268,7 +265,7 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 | 当前状态 | 触发 | 目标状态 |
 | --- | --- | --- |
 | （新单） | 受理，任务 + 子项 + 履约单同事务提交 | `pending` |
-| `pending` | 领取执行权并开始首跳 | `running` |
+| `pending` | 开始首跳 | `running` |
 | `running` | `@acceptance` 判为等待人工判定，或等待外部核对 | `waiting_external` |
 | `waiting_external` | 等待解除，仍需继续执行 | `running` |
 | `running` / `waiting_external` | 验收通过（`@acceptance` 通过或人工放行） | `completed` |
@@ -282,20 +279,19 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 验收拒绝 → `rejected`，待人工判定或外部核对 → `waiting_external`，执行/核验/恢复失败 → `failed`。
 看板读履约单的 `order_status` 与子项的 `item_status`，不再自行推断。
 
-**执行权、重试与接管（已定）**
+**并发与恢复（已定）**
 
-- **首次领取 / 等待解除**：`pending` → `running` 或 `waiting_external` → `running` 时，在同一受控更新里把 `execution_generation` +1，并写入 `execution_owner` 和 `lease_expires_at`。
-- **租约续期**：持有者执行期间周期更新 `lease_expires_at`（续租不改变业务状态）；进入 `waiting_external` 或终态时清空 `execution_owner` / `lease_expires_at`。
-- **故障接管**：只对 `running` 且租约已过期（或持有者缺失）的履约单进行。接管者在行锁与版本校验下把 `execution_generation` +1、替换 `execution_owner` 并重设租约，本身不消耗操作尝试次数。
-- **过期持有者**：任何写入都必须带 `order_id + version + execution_generation` 条件；代次已变时更新 0 行，旧持有者立即停止推进并交还控制。
-- **操作重试**：沿用同一履约单、同一执行代次，只在过程记录中新增一条 `attempt_no` 递增的尝试行；`order_status` 仍为 `running`。
+- **单写互斥**：同一履约单同一时刻只能有一个执行者推进。执行者在存储层按 `order_id` 获取 PostgreSQL 会话级 advisory lock；连接断开锁自动释放。互斥状态不写入履约单字段。
+- **受控更新**：状态或字段变更必须带 `order_id + version` 条件并递增 `version`；更新 0 行时重读当前状态再决定是否继续，禁止覆盖已提交事实。
+- **故障接管**：恢复扫描器对 `running` 履约单尝试获取同一把 advisory lock；获取成功说明原执行连接已断开，先按 §3.4 处理遗留的 `running` 过程记录，再从最近检查点继续；接管本身不消耗操作尝试次数。
+- **操作重试**：沿用同一履约单，只在过程记录中新增 `attempt_no` 递增的尝试行；`order_status` 仍为 `running`。
 
 旧稿倾向同号多行。拆开当前状态与历史事件后，看板计数有唯一的履约单作为依据。
 
 ### 3.4 `beeos_task_fulfillment_order_process_record`（任务履约单过程记录表）
 
 **已定**。一行代表履约单内一次操作（op）的一次尝试，过程记录只围绕 op：
-履约单受理、领取、接管、等待和终态由履约单表的 `order_status`、`version` 与时间字段表达，不单独记过程行。
+履约单受理、开始、接管、等待和终态由履约单表的 `order_status`、`version` 与时间字段表达，不单独记过程行。
 产出核验、验收与人工判定也视为操作，使用内置保留路径 `@finalize_output`、`@acceptance`、`@decision`，与普通 op 共用同一套字段。
 同一 op 的多次尝试各占一行，按需从记录中汇总操作耗时与重试次数。
 
@@ -338,8 +334,8 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 
 **写入与流转**
 
-- 每次尝试开始时插入一行（`op_status=running`，`attempt_no` 递增），结束时受控更新同一行的完成字段（`op_status`、`finished_at`、`output`、`checkpoint_at`、`error_kind`、`error_reason`、`plugin_trace`）；终态记录不再修改，重试另起一行，沿用同一履约单与执行代次。
-- **接管遗留尝试**：接管者取得执行权后，先把上一代次遗留的 `op_status=running` 记录置为 `failed`（`error_kind=lease_expired`，`finished_at` 记接管时间，`checkpoint_at` 保持为空）；涉及外部写入的尝试须先核对结果，不能直接重试。随后按最近检查点继续，新尝试以 `attempt_no` +1 建新行。
+- 每次尝试开始时插入一行（`op_status=running`，`attempt_no` 递增），结束时受控更新同一行的完成字段（`op_status`、`finished_at`、`output`、`checkpoint_at`、`error_kind`、`error_reason`、`plugin_trace`）；终态记录不再修改，重试另起一行，沿用同一履约单。
+- **接管遗留尝试**：接管者取得履约单的执行互斥锁后，先把遗留的 `op_status=running` 记录置为 `failed`（`error_kind=interrupted`，`finished_at` 记接管时间，`checkpoint_at` 保持为空）；涉及外部写入的尝试须先核对结果，不能直接重试。随后按最近检查点继续，新尝试以 `attempt_no` +1 建新行。
 - `@acceptance` 等待人工判定时以 `op_status=waiting` 记录；人工决定作为一条新的 `@decision` 操作记录写入：`input` 保存判定结论（`approve` / `reject`）、判定人、理由与所依据的 `result_record_id`，`output` 保存判定后采用的结果引用。`@decision` 不修改结果内容，也不产生新的结果记录。
 - 插件执行事实写在本行的 `plugin_trace`，与本次尝试同事务提交；不放 `process_ext_json`。
 - `@finalize_output` 核对产出后才把结果写入结果记录表（§3.5）。
@@ -385,7 +381,7 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 | --- | --- | --- |
 | 任务 | 主键 `task_id`，联合唯一索引 `(biz_source, biz_type, biz_id)` 覆盖逻辑删除记录 | 业务申请编号、业务类型、来源、任务类型、任务状态、创建时间 |
 | 子项 | 所属任务与 `item_key` 组合唯一 | 任务下全部子项，含未开单子项 |
-| 履约单 | 主键 `order_id` 唯一，关联有效子项；受控更新以 `order_id + version`（执行期再加 `execution_generation`）为条件 | 子项历史、状态、盒子、租约过期扫描 `(order_status, lease_expires_at)` |
+| 履约单 | 主键 `order_id` 唯一，关联有效子项；受控更新以 `order_id + version` 为条件 | 子项历史、状态、盒子、待恢复扫描（`order_status=running`） |
 | 过程记录 | `(order_id, op_id, attempt_no)` 组合唯一；每条记录归属一张履约单 | 按 `op_id`、操作状态、检查点（`checkpoint_at` 非空）查询过程 |
 | 结果记录 | 同单同一 `result_key` 可有多条记录，按 `process_record_id` 区分；`(process_record_id, result_key)` 组合唯一，`process_record_id` 必须指向同一履约单的过程记录 | 单据产物、结果类型与产出记录 |
 
@@ -420,7 +416,7 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 
 **受理规则**
 
-- **一次事务**：同一事务内插入任务（`task_status=decomposed`；直投跳过 `created`）、唯一子项（`item_key` 可由调用方给出，缺省为 `"default"`；`item_status=pending`）与履约单（`order_status=pending`，`order_id` 沿用 `task_run_id`）。任务在首张履约单开始执行时转 `fulfillment_in_progress`。
+- **一次事务**：同一事务内插入任务（`task_status=decomposed`；直投跳过 `created`）、唯一子项（`item_key` 可由调用方给出，缺省为 `"default"`；`item_status=pending`）与履约单（`order_status=pending`，`order_id` 由应用生成 UUID v4）。任务在首张履约单开始执行时转 `fulfillment_in_progress`。
 - **重投判重**：先按 `(biz_source, biz_type, biz_id)` 查任务（含逻辑删除）。找到 → 直接返回已有任务/子项/履约单的当前状态，不新建也不重跑；同一申请号再次提交的内容不会修改已有任务，要发起新申请必须使用新的 `biz_id`。不能仅凭照片相同合并两次独立申请（不同 `biz_id` 必须各建任务）。
 - **并发受理**：依赖联合唯一索引兜底；两个请求同时插入同一业务申请时，只有一方提交成功，另一方按上述判重返回已有或冲突。
 - **拆解后置**：`item_key` 在任务内唯一；多子项拆解在第二阶段通过单独事务提交「完整子项集合 + 任务进入 `decomposed`」，与直投共用同一张状态表。
@@ -428,14 +424,14 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 ### 4.2 版本锁定与解析
 
 - 受理时按 `box_id` + `box_task` 解析当前装配出的 `beebox_id` / `beebox_version` / `beeline_id` / `beeline_version`；写入子项与履约单，作为该单的锁定版本。调用方显式提供的版本必须能在当前注册表解析，否则拒绝受理。
-- 领取执行、恢复或等待解除时，重新解析对应版本：与锁定值一致才继续；**不一致或不可解析时不静默升级**，履约单进入 `waiting_external`（待核对）并记录原因，等待人工确认或终止。
+- 开始执行、恢复或等待解除时，重新解析对应版本：与锁定值一致才继续；**不一致或不可解析时不静默升级**，履约单进入 `waiting_external`（待核对）并记录原因，等待人工确认或终止。
 - 第一阶段不建历史版本仓库：版本号记录为事实，无法解析的旧版本不能被自动重放；历史版本快照留待后续发布体系解决。
 
 ### 4.3 实施分期
 
 | 阶段 | 范围 |
 | --- | --- |
-| 第一阶段 | PostgreSQL 迁移与仓储层（事务、乐观锁、执行权/租约接管）、单盒直投（任务+子项+履约单+幂等摘要）、履约单生命周期、过程/结果记录与检查点、人工判定接回、对象存储（§7.1）、旧 JSONL 只读历史视图 |
+| 第一阶段 | PostgreSQL 迁移与仓储层（事务、乐观锁、advisory lock 互斥接管）、单盒直投（任务+子项+履约单、按业务申请号幂等受理）、履约单生命周期、过程/结果记录与检查点、人工判定接回、对象存储（§7.1）、旧 JSONL 只读历史视图 |
 | 第二阶段（字段与枚举已预留） | 任务拆解器与多子项依赖调度、任务暂停/恢复、取消语义、任务级评测流程、子项改派、逻辑删除保留策略、旧 JSONL 数据导入 |
 
 ## 5. 小票试点如何落到五张表
@@ -452,7 +448,7 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 | --- | --- | --- |
 | 任务 | T1 的 `task_name` 为「识别餐馆小票」，`task_content` 为「提取餐品明细并核对实付金额」。假设联合唯一索引取值为 `(human, receipt_capture_request, B1)`，其中 B1 是申请号。等待人工判定时任务仍为 `fulfillment_in_progress`，`completed_at` 为空 | 1 |
 | 子项 | I1 属于 T1，`input` 引用照片，`expected_result` 为一份验收通过的结构化小票 | 1 |
-| 履约单 | O1 属于 I1，沿用 `task_run_id`，状态为 `waiting_external`，版本为当前提交版本；`execution_generation` 保留最后一次执行代次 | 1 |
+| 履约单 | O1 属于 I1，`order_id` 为新生成 UUID，状态为 `waiting_external`，版本为当前提交版本 | 1 |
 | 过程记录 | O1 的各 op 尝试，以及 `@finalize_output`、`@acceptance`、`@decision` 等内置操作记录 | 按 op 尝试逐条写入 |
 | 结果记录 | R1 关联 O1 的 `@finalize_output` 过程记录，`result_type=artifact`，`result_key` 标识该逻辑结果，`result_content` 保存结构化小票内容 | 1 |
 
@@ -472,7 +468,7 @@ R1 可供有权限的判定人查看，O1 放行前不允许交接。放行复�
 
 若后续需要把旧 JSONL 导入新库（可选，不属于第一阶段），遵守以下条件：
 
-1. 按 `task_run_id` 归并同一次履约。单文件内按追加顺序保留等待与判定历史，原 `created_at` 相同时也能识别后续判定。多份历史发生冲突时保留来源并标记待核对。
+1. 旧 JSONL 按旧运行号归并同一次历史履约，导入时映射到新的 `order_id`。单文件内按追加顺序保留等待与判定历史，原 `created_at` 相同时也能识别后续判定。多份历史发生冲突时保留来源并标记待核对。
 2. 历史归组沿用链优先、其次业务对象、再按运行号单独展示的候选规则。标记推断来源，避免把推测出的标题、拆项和交付要求当作用户原始诉求。
 3. 缺少原输入、版本、检查点或完整产物的记录仅用于历史查询。保留截断标记和原始证据，不补造事件，不自动重放。
 4. 新旧读模型对照任务归属、唯一履约单数、验收结论、人工记录及资产可读性。导入期间需明确唯一写入方，避免多个存储分别领取同一工作。
