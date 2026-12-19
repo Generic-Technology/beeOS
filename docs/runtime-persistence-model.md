@@ -96,7 +96,7 @@ O3 沿用 I2，保留 O2 的失败证据。I4 等待判定期间 I5 可以单独
 ## 3. 五张表的逻辑设计
 
 各表按逻辑字段列出；物理类型在实现阶段按 PostgreSQL 落表（ID 用 `uuid`、时间用 `timestamptz`、扩展信息用 `jsonb`，见 §0.1）。下文用“履约单”“过程记录”“结果记录”简称后三张表。
-**字段纪律**：五张表只为恢复与核验必需的核心事实加列；可选的、特定业务的或扩展信息优先放进各表的 `*_ext_json`，不随意新增字段。
+**字段纪律**：五张表只为恢复与核验必需的核心事实加列；可选的、特定业务的或扩展信息优先放进各表的 `*_ext_json`，不随意新增字段。时间字段统一用 `created_at` / `updated_at` / `started_at` / `finished_at`。
 
 ### 3.1 `beeos_task`（任务表）
 
@@ -117,7 +117,7 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 | `task_ext_json` | 任务扩展信息 | 可选的 JSON 对象，保存特定业务的补充属性，避免重复存储已有字段 |
 | `created_at` | 创建时间 | 任务受理时间 |
 | `updated_at` | 更新时间 | 任务记录最近一次变更的时间，创建时与 `created_at` 相同 |
-| `completed_at` | 完成时间 | 进入 `completed` 时与任务状态一起写入，其他状态下为空 |
+| `finished_at` | 结束时间 | 进入终态（`completed` / `cancelled`）时与任务状态一起写入，其他状态下为空 |
 | `is_deleted` | 逻辑删除标记 | 布尔值，默认 `false`。标记为 `true` 后，常规查询隐藏该任务 |
 
 **业务唯一性**
@@ -141,11 +141,11 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 | `evaluation_in_progress` | 履约评测中 | 已启动任务级履约评测，等待评测结论 |
 | `evaluation_completed` | 履约评测完成 | 已产出评测结论，结论可以包含未达标项 |
 | `evaluation_failed` | 履约评测失败 | 评测过程失败，未能产出有效结论 |
-| `completed` | 任务已完成 | 满足任务最终完成条件，写入 `completed_at`，进入终态 |
-| `cancelled` | 任务已取消 | 取消决定生效，停止后续调度，进入终态，`completed_at` 保持为空 |
+| `completed` | 任务已完成 | 满足任务最终完成条件，写入 `finished_at`，进入终态 |
+| `cancelled` | 任务已取消 | 取消决定生效，停止后续调度，进入终态，写入 `finished_at` |
 
 **状态流转（已定；评测路径的实现见 §4.3）**。常规路径为「任务已创建 → 已拆解任务子项 → 履约中 → 履约完成 → 履约评测中 → 履约评测完成 → 任务已完成」。
-履约和评测各自完成时，`completed_at` 仍为空。失败后的重试、最终完成条件及评测是否必经，留待第二阶段评审。
+履约和评测各自完成时，`finished_at` 仍为空。失败后的重试、最终完成条件及评测是否必经，留待第二阶段评审。
 
 **并发更新与管理动作（已定）**
 
@@ -180,7 +180,7 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 | `item_ext_json` | 子项扩展信息 | 可选的 JSON 对象，保存特定业务的补充属性，避免重复存储已有字段 |
 | `created_at` | 创建时间 | 子项随拆解结果提交的时间 |
 | `updated_at` | 更新时间 | 子项记录最近一次变更的时间，创建时与 `created_at` 相同 |
-| `completed_at` | 完成时间 | 进入 `completed` 时与 `item_status` 一起写入，其他状态下为空 |
+| `finished_at` | 结束时间 | 进入 `completed` 时与 `item_status` 一起写入，其他状态下为空 |
 | `is_deleted` | 逻辑删除标记 | 布尔值，默认 `false`。标记为 `true` 后常规查询隐藏该子项；保留原状态、完成时间和关联记录 |
 
 **主外键与重复拆解**
@@ -244,7 +244,7 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 | `created_at` | 创建时间 | 履约单受理时间 |
 | `updated_at` | 更新时间 | 最近一次变更的时间，创建时与 `created_at` 相同 |
 | `started_at` | 首次开始时间 | 首次进入执行的时间 |
-| `completed_at` | 完成时间 | 进入终态时写入（`cancelled` 也写入作为终止时间），其他状态下为空（与 `beeos_task`、`beeos_task_item` 命名一致） |
+| `finished_at` | 结束时间 | 进入终态（`completed` / `rejected` / `failed` / `cancelled`）时写入，其他状态下为空 |
 | `is_deleted` | 逻辑删除标记 | 布尔值，默认 `false`。标记为 `true` 后常规查询隐藏该履约单；保留原状态、完成时间和关联记录 |
 
 `beebox_version` / `beeline_version` 的解析与不一致处理见 §4.2。
@@ -444,7 +444,7 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 
 | 表（沿用 §3 的简称） | 本例保存的事实 | 等待判定时的行数 |
 | --- | --- | --- |
-| 任务 | T1 的 `task_name` 为「识别餐馆小票」，`task_content` 为「提取餐品明细并核对实付金额」。假设联合唯一索引取值为 `(human, receipt_capture_request, B1)`，其中 B1 是申请号。等待人工判定时任务仍为 `fulfillment_in_progress`，`completed_at` 为空 | 1 |
+| 任务 | T1 的 `task_name` 为「识别餐馆小票」，`task_content` 为「提取餐品明细并核对实付金额」。假设联合唯一索引取值为 `(human, receipt_capture_request, B1)`，其中 B1 是申请号。等待人工判定时任务仍为 `fulfillment_in_progress`，`finished_at` 为空 | 1 |
 | 子项 | I1 属于 T1，`input` 引用照片，`expected_result` 为一份验收通过的结构化小票 | 1 |
 | 履约单 | O1 属于 I1，`order_id` 为新生成 UUID，状态为 `waiting_external`，版本为当前提交版本 | 1 |
 | 过程记录 | O1 的各 op 尝试，以及 `@finalize_output`、`@acceptance`、`@decision` 等内置操作记录 | 按 op 尝试逐条写入 |
