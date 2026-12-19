@@ -140,7 +140,7 @@ beeline 是一张**有向图**——operation 是节点，`next` 是边：
 | `idempotency.mode` | 决定这一跳传输类失败后能否重放：`forbidden` 不许重试；`optional` / `required` 可重试（有上限）。有副作用的 op 必须声明 `forbidden` |
 | `leaves_artifact` | 链没走完时决定落 `partially_completed`（现场有残留）还是 `failed`（什么都没留下）|
 
-`idempotency.mode=required` 目前没有盒子声明：跨履约去重台账尚未实现，声明了只是空承诺。
+`idempotency.mode=required` 现有 5 只盒子声明（`learning_math` / `learning_chinese` / `learning_english` / `learning_growth` 用 `key="task_id"`，`shopify_archive` 用 `key="round_id"`），均带 `key`；但跨履约去重台账尚未实现——当前 `required` 只强制声明必须带 `key`，runtime 尚未按 key 跨履约去重。
 
 ---
 

@@ -85,8 +85,10 @@ flowchart TB
 | `verify_graph_fidelity` | optional | — | 同上 |
 | `package_requirement_set` | optional | — | 同上 |
 
-> `mode=required` 的语义是 runtime 按 key 跨履约去重；去重台账尚未实现，
-> 所以当前没有盒子声明 `required`（声明了也只是一句空承诺）。见 `boxes/wms_requirement/beeline.py`。
+> `mode=required` 的语义是 runtime 按 key 跨履约去重；去重台账尚未实现。
+> 当前有 5 只盒子声明了 `required` 且带 `key`（4 只 learning 盒用 `key="task_id"`，
+> `shopify_archive` 用 `key="round_id"`）；`wms_requirement` 仍全部是 `optional`。
+> 见 `boxes/wms_requirement/beeline.py` 与 `boxes/learning_math/beeline.py`。
 
 **`forbidden` 的用法**：不可重复的动作（发通知、扣库存）声明成
 `mode=forbidden`，而不是 `required`——两者语义不同：
