@@ -97,7 +97,7 @@ mastery: 0.9
 
 | 场景 | 当前仓库内容 | 入口 |
 |---|---|---|
-| WMS 软件履约 | 需求捕获、仓储设计、代码生成、场景验证、运维核对、效果分析与系统档案 | [需求盒](boxes/wms_requirement/README.md)、[闭环实测记录](docs/wms-closure-plan.md) |
+| WMS 软件履约 | 需求捕获、仓储设计、代码生成、场景验证、运维核对、效果分析与系统档案 | [需求盒](boxes/wms_requirement/README.md) |
 | 小票识别 | 从图片生成结构化小票，并检查金额等业务约束 | [小票盒](boxes/receipt/README.md) |
 | 学习记录 | 数学（拍一张作业照 → 错题清单 + 针对性训练方案）、语文、英语的学习记录与成长档案，保留记录出处 | [数学](boxes/learning_math/README.md)、[语文](boxes/learning_chinese/README.md)、[英语](boxes/learning_english/README.md)、[成长档案](boxes/learning_growth/README.md) |
 | 店铺经营 | giftsjourneyrebirth 店铺的获客闭环：站外需求信号 → 只读取数 → 模型断点诊断 → 获客实验（直接改落地页）→ 经营档案 | [快照](boxes/shopify_snapshot/README.md)、[诊断](boxes/shopify_traffic_diagnosis/README.md)、[实验](boxes/shopify_acquisition_experiment/README.md)、[档案](boxes/shopify_archive/README.md) |
@@ -147,7 +147,7 @@ flowchart LR
 - **可本地验证**：契约校验、盒内执行、验收、人工等待与恢复、盒间交接、JSONL 记录、CLI / Web 看板和只读体检台。
 - **生产接入仍需补齐**：Web 看板尚无认证；任务同步执行，本地 JSONL 存储尚不能替代分布式任务与数据基础设施。请仅在可信本地环境启动体验服务。
 - **尚未完成**：补偿反向操作、独立发布与版本实体、第三方盒子安装与隔离、盒子市场及商业认证体系。
-- **业务验证边界**：WMS 的部分运营指标尚无真实生产流量可验证，链路运行成功与验收通过不能作为商业收益证明。详见[闭环实测记录](docs/wms-closure-plan.md)。
+- **业务验证边界**：WMS 的部分运营指标尚无真实生产流量可验证，链路运行成功与验收通过不能作为商业收益证明。
 
 后续工程加固顺序与验收标准见[稳定性计划](docs/stability-plan.md)。商业产品方向见 [GTM 草稿](docs/beeos-gtm.md)，其中规划内容以本页的实现边界为准。
 
@@ -177,7 +177,6 @@ python -m kanban.web
 | 观察任务与检查声明 | [Kanban](kanban/README.md)、[Workshop](workshop/README.md) |
 | 任务与履约的数据形状 | [持久化模型（讨论稿）](docs/persistence-model.md) |
 | 外部 agent 怎么接进来 | [对外接入面设计](docs/agent-integration.md) |
-| WMS 链路的验证依据 | [闭环计划与实测记录](docs/wms-closure-plan.md) |
 | 产品与商业方向 | [GTM 草稿](docs/beeos-gtm.md) |
 
 设计稿包含未来形态；实现状态以本页、对应代码和可复现的检查结果为准。
@@ -227,7 +226,6 @@ Python 测试验证服务与数据契约，Playwright 测试使用构建后的�
   - `beebox-beeline-schema.md` — beeline / Operation 数据形状（Component 声明与装配产物）
   - `beeline.md` — beeline 是什么、为什么住在盒子里
   - `beeos-gtm.md` — 商业定位 / Catalog / Certification / 飞轮
-  - `wms-closure-plan.md` — WMS 协作边界「一个需求走完全链」的补齐计划与实测记录
 
 - **`core/`** — 基础设施内核（只有数据结构，不含业务语义）
   - `__init__.py` — 内核包入口（一行 docstring 声明边界）

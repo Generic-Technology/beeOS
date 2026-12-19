@@ -201,9 +201,8 @@ MIGRATION_DOCS = {
 
 # 历史记录文档：它记录的是**当时**的事实，出现旧名不是骗人。
 # 豁免只给自标「不是活文档」的实测记录——它已经明说了现状看根 README。
-HISTORICAL_DOCS = {
-    "docs/wms-closure-plan.md",
-}
+# 目前没有历史记录文档。
+HISTORICAL_DOCS = set()
 
 #: **退休的接线字段名**（2026-11-06）
 #:
