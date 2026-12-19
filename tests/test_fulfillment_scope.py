@@ -149,11 +149,9 @@ class TestTheDeclarationIsActuallyUsed:
         复制一份 = 又一份能漂的事实：改了模块里的，注册表里的还是旧的，
         而看板读的是注册表里的那份。
         """
-        import fulfillment_scopes.learning.scope as learning
         import fulfillment_scopes.wms.scope as wms
 
         assert FULFILLMENT_SCOPE_REGISTRY[wms.SCOPE.id] is wms.SCOPE
-        assert FULFILLMENT_SCOPE_REGISTRY[learning.SCOPE.id] is learning.SCOPE
 
     def test_the_board_actually_assembles_every_domain(self):
         """看板那套装配要把每个协作边界都装一遍——少装一个，那个协作边界就是死的"""
@@ -335,11 +333,11 @@ class TestTheScopeNameIsCarriedToTheScreen:
     """协作边界声明了 `display_name`，就得**真的被带出去**
 
     「声明了却没人读」是这类声明最常见的死法：
-    协作边界明明写了 `display_name="学习成长"`，接口一处都不带，
-    界面上一处都不用，摆的还是 id `Learning`——于是：
+    协作边界明明写了 `display_name`，接口一处都不带，
+    界面上一处都不用，摆的还是 id——于是：
 
-    - 读者分不出 `Learning` 是协作边界还是价值流
-      （学习协作边界那 4 只盒子的 `value_stream` 也正好叫 `Learning`）；
+    - 读者分不出协作边界的 id 是协作边界还是价值流
+      （盒子的 `value_stream` 也可能正好叫同一个名字）；
     - 声明里的名字成了**第二份没人核对的事实**：改了声明，
       界面上一个字都不动，也没有任何东西会报错。
     """

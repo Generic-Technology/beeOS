@@ -274,7 +274,7 @@ def test_a_star_domain_is_drawn_as_a_fan_not_as_a_ring():
             _e("chinese_box", "growth_box"),
             _e("english_box", "growth_box"),
         ],
-        domain="Learning",
+        domain="Demo",
     )
     assert m.center == "growth_box"
     assert m.shape == "star"
@@ -295,7 +295,7 @@ def test_a_star_domain_with_an_isolated_box_is_refused():
     m = _derive(
         ["math_box", "growth_box", "lost_box"],
         [_e("math_box", "growth_box")],
-        domain="Learning",
+        domain="Demo",
     )
     assert not m.drawable
     assert m.reason_code == "isolated_box"
@@ -331,9 +331,7 @@ def test_the_layout_tells_the_frontend_which_shape_it_is():
     """
     from kanban.trigger import fulfillment_scope_layout
 
-    lay = fulfillment_scope_layout("Learning")
-    assert lay["shape"] in ("ring", "star", "")
-    # 环形状的协作边界（WMS）仍然是环
+    # 环形状的协作边界（WMS）
     assert fulfillment_scope_layout("WMS")["shape"] == "ring"
 
 

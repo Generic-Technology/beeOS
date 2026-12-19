@@ -46,23 +46,6 @@ test('receipt shows discounts already in the subtotal without an empty discount 
   await expect(dialog.locator('dd').last()).toHaveText('39.70')
 })
 
-test('math review keeps missing scores distinct from zero and renders model output as text', async ({ page }) => {
-  const dialog = await preview(page, 'learning_math_box', {
-    activity: '数学作业', mastery: 'n/a', missing_fields: ['score', 'total'],
-    wrong_questions: [{ no: '3', question: '<em>38+27=?</em>', student_answer: '55',
-      correct_answer: '65', answer_source: '模型推算', error_type: '计算失误' }],
-    training_plan: [{ focus: '两位数加法的进位', drills: ['46+38'], minutes: 10 }],
-  })
-  await expect(dialog).toContainText('没有得分率')
-  await expect(dialog).not.toContainText('得分率 0%')
-  await expect(dialog).toContainText('score、total')
-  await expect(dialog.getByRole('table')).toContainText('<em>38+27=?</em>')
-  await expect(dialog.locator('em')).toHaveCount(0)
-  await expect(dialog.getByRole('table')).toContainText('计算失误')
-  await expect(dialog).toContainText('两位数加法的进位')
-  await expect(dialog.getByRole('listitem')).toHaveText('46+38')
-})
-
 test('requirement preview connects the document to the original source', async ({ page }) => {
   const dialog = await preview(page, 'wms_requirement_box', {
     document: {
@@ -98,7 +81,7 @@ test('the current scope and declared text capability determine the destination',
   const dialog = await composer(page, 'WMS')
   const target = dialog.getByRole('combobox', { name: 'BeeBox' })
   await expect(target).toHaveValue('wms_design_box')
-  await expect(target.locator('option[value="learning_math_box"]')).toHaveCount(0)
+  await expect(target.locator('option[value="receipt_capture_box"]')).toHaveCount(0)
   await dialog.getByLabel('任务描述').fill('  新增出库规则  ')
   const posted = page.waitForRequest('**/api/structure')
   await dialog.getByRole('button', { name: '提交任务' }).click()
@@ -107,26 +90,6 @@ test('the current scope and declared text capability determine the destination',
   })
   await expect(dialog.getByRole('alert')).toHaveText('请核对输入')
   await expect(dialog.getByLabel('任务描述')).toHaveValue('  新增出库规则  ')
-})
-
-test('learning inputs keep numeric and array types and omit blank fields', async ({ page }) => {
-  const dialog = await composer(page, 'Learning')
-  const target = dialog.getByRole('combobox', { name: 'BeeBox' })
-  await expect(target.locator('option[value="wms_requirement_box"]')).toHaveCount(0)
-  await target.selectOption('learning_math_box')
-  await dialog.getByText('补充信息').click()
-  await dialog.locator('[name=activity]').fill(' 数学作业 ')
-  await dialog.locator('[name=source_kind]').selectOption('observed')
-  await dialog.locator('[name=score]').fill('0')
-  await dialog.locator('[name=total]').fill('100')
-  await dialog.locator('[name=notes]').fill('  ')
-  await dialog.locator('[name=errors]').fill('除法算错\n\n 忘记进位')
-  const posted = page.waitForRequest('**/api/trigger')
-  await dialog.getByRole('button', { name: '提交任务' }).click()
-  expect((await posted).postDataJSON()).toEqual({
-    box_id: 'learning_math_box', task_type: 'run_math',
-    payload: { activity: '数学作业', source_kind: 'observed', score: 0, total: 100, errors: ['除法算错', '忘记进位'] },
-  })
 })
 
 test('receipt upload uses the declared formats and keeps HEIC bytes for server decoding', async ({ page }) => {

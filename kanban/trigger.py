@@ -53,66 +53,6 @@ from boxes.receipt.measure import COMPUTERS as RECEIPT_COMPUTERS
 from boxes.wms_requirement import get_definition as get_capture_definition
 from boxes.wms_requirement.measure import COMPUTERS as CAPTURE_COMPUTERS
 from boxes.wms_requirement.runner import RUNNER as CAPTURE_RUNNER
-from boxes.learning_growth import get_beeline as get_learning_growth_beeline
-from boxes.learning_growth.measure import COMPUTERS as LEARNING_GROWTH_COMPUTERS
-from boxes.learning_growth.runner import RUNNER as LEARNING_GROWTH_RUNNER
-from boxes.learning_growth import get_definition as get_learning_growth_definition
-from boxes.learning_math import get_beeline as get_learning_math_beeline
-from boxes.shopify_market_signal import (
-    get_beeline as get_shopify_market_signal_beeline,
-)
-from boxes.shopify_market_signal import (
-    get_definition as get_shopify_market_signal_definition,
-)
-from boxes.shopify_market_signal.runner import (
-    RUNNER as SHOPIFY_MARKET_SIGNAL_RUNNER,
-)
-from boxes.shopify_market_signal import (
-    ASSEMBLED as SHOPIFY_MARKET_SIGNAL_ASSEMBLED,
-)
-from boxes.shopify_snapshot import get_beeline as get_shopify_snapshot_beeline
-from boxes.shopify_snapshot import get_definition as get_shopify_snapshot_definition
-from boxes.shopify_snapshot.runner import RUNNER as SHOPIFY_SNAPSHOT_RUNNER
-from boxes.shopify_snapshot import ASSEMBLED as SHOPIFY_SNAPSHOT_ASSEMBLED
-from boxes.shopify_traffic_diagnosis import (
-    get_beeline as get_shopify_traffic_diagnosis_beeline,
-)
-from boxes.shopify_traffic_diagnosis import (
-    get_definition as get_shopify_traffic_diagnosis_definition,
-)
-from boxes.shopify_traffic_diagnosis.runner import (
-    RUNNER as SHOPIFY_TRAFFIC_DIAGNOSIS_RUNNER,
-)
-from boxes.shopify_traffic_diagnosis import (
-    ASSEMBLED as SHOPIFY_TRAFFIC_DIAGNOSIS_ASSEMBLED,
-)
-from boxes.shopify_acquisition_experiment import (
-    get_beeline as get_shopify_acquisition_experiment_beeline,
-)
-from boxes.shopify_acquisition_experiment import (
-    get_definition as get_shopify_acquisition_experiment_definition,
-)
-from boxes.shopify_acquisition_experiment.runner import (
-    RUNNER as SHOPIFY_ACQUISITION_EXPERIMENT_RUNNER,
-)
-from boxes.shopify_acquisition_experiment import (
-    ASSEMBLED as SHOPIFY_ACQUISITION_EXPERIMENT_ASSEMBLED,
-)
-from boxes.shopify_archive import get_beeline as get_shopify_archive_beeline
-from boxes.shopify_archive import get_definition as get_shopify_archive_definition
-from boxes.shopify_archive.runner import RUNNER as SHOPIFY_ARCHIVE_RUNNER
-from boxes.shopify_archive import ASSEMBLED as SHOPIFY_ARCHIVE_ASSEMBLED
-from boxes.learning_math.measure import COMPUTERS as LEARNING_MATH_COMPUTERS
-from boxes.learning_math.runner import RUNNER as LEARNING_MATH_RUNNER
-from boxes.learning_math import get_definition as get_learning_math_definition
-from boxes.learning_chinese import get_beeline as get_learning_chinese_beeline
-from boxes.learning_chinese.measure import COMPUTERS as LEARNING_CHINESE_COMPUTERS
-from boxes.learning_chinese.runner import RUNNER as LEARNING_CHINESE_RUNNER
-from boxes.learning_chinese import get_definition as get_learning_chinese_definition
-from boxes.learning_english import get_beeline as get_learning_english_beeline
-from boxes.learning_english.measure import COMPUTERS as LEARNING_ENGLISH_COMPUTERS
-from boxes.learning_english.runner import RUNNER as LEARNING_ENGLISH_RUNNER
-from boxes.learning_english import get_definition as get_learning_english_definition
 from boxes.wms_requirement import ASSEMBLED as WMS_REQUIREMENT_ASSEMBLED
 from boxes.wms_design import ASSEMBLED as WMS_DESIGN_ASSEMBLED
 from boxes.wms_system import ASSEMBLED as WMS_SYSTEM_ASSEMBLED
@@ -121,10 +61,6 @@ from boxes.wms_testing import ASSEMBLED as WMS_TESTING_ASSEMBLED
 from boxes.wms_ops import ASSEMBLED as WMS_OPS_ASSEMBLED
 from boxes.wms_analysis import ASSEMBLED as WMS_ANALYSIS_ASSEMBLED
 from boxes.receipt import ASSEMBLED as RECEIPT_ASSEMBLED
-from boxes.learning_growth import ASSEMBLED as LEARNING_GROWTH_ASSEMBLED
-from boxes.learning_math import ASSEMBLED as LEARNING_MATH_ASSEMBLED
-from boxes.learning_chinese import ASSEMBLED as LEARNING_CHINESE_ASSEMBLED
-from boxes.learning_english import ASSEMBLED as LEARNING_ENGLISH_ASSEMBLED
 from core import metrics as core_metrics
 from core.beeline_models import Beeline
 from core.fulfillment_scope import AssembledFulfillmentScope, assemble_fulfillment_scope
@@ -196,42 +132,6 @@ BOX_REGISTRY: dict[
         get_receipt_definition,
         {"beeline_receipt_capture_v1": get_receipt_capture_beeline},
     ),
-    "learning_growth_box": (
-        get_learning_growth_definition,
-        {"beeline_learning_growth_v1": get_learning_growth_beeline},
-    ),
-    "learning_math_box": (
-        get_learning_math_definition,
-        {"beeline_learning_math_v3": get_learning_math_beeline},
-    ),
-    "learning_chinese_box": (
-        get_learning_chinese_definition,
-        {"beeline_learning_chinese_v2": get_learning_chinese_beeline},
-    ),
-    "learning_english_box": (
-        get_learning_english_definition,
-        {"beeline_learning_english_v2": get_learning_english_beeline},
-    ),
-    "shopify_market_signal_box": (
-        get_shopify_market_signal_definition,
-        {"beeline_shopify_market_signal_v1": get_shopify_market_signal_beeline},
-    ),
-    "shopify_snapshot_box": (
-        get_shopify_snapshot_definition,
-        {"beeline_shopify_snapshot_v1": get_shopify_snapshot_beeline},
-    ),
-    "shopify_traffic_diagnosis_box": (
-        get_shopify_traffic_diagnosis_definition,
-        {"beeline_shopify_traffic_diagnosis_v1": get_shopify_traffic_diagnosis_beeline},
-    ),
-    "shopify_acquisition_experiment_box": (
-        get_shopify_acquisition_experiment_definition,
-        {"beeline_shopify_acquisition_experiment_v1": get_shopify_acquisition_experiment_beeline},
-    ),
-    "shopify_archive_box": (
-        get_shopify_archive_definition,
-        {"beeline_shopify_archive_v1": get_shopify_archive_beeline},
-    ),
 }
 
 # box_id → 指标采集算法表。跟 BOX_REGISTRY 一一对应：
@@ -246,18 +146,6 @@ METRIC_COMPUTERS: dict[str, dict[str, core_metrics.Computer]] = {
     "wms_testing_box": WMS_TEST_COMPUTERS,
     "wms_ops_box": WMS_OPS_COMPUTERS,
     "wms_analysis_box": WMS_ANALYSIS_COMPUTERS,
-    "learning_growth_box": LEARNING_GROWTH_COMPUTERS,
-    "learning_math_box": LEARNING_MATH_COMPUTERS,
-    "learning_chinese_box": LEARNING_CHINESE_COMPUTERS,
-    "learning_english_box": LEARNING_ENGLISH_COMPUTERS,
-    # **这四只盒子不声明指标**（skeleton + 指标是承诺不是事实），
-    # 所以它们的采集器表是空的——但**必须在这里占一个位置**：
-    # 「注册了盒子却不给采集器」和「没注册」在看板上是两件事。
-    "shopify_market_signal_box": {},
-    "shopify_snapshot_box": {},
-    "shopify_traffic_diagnosis_box": {},
-    "shopify_acquisition_experiment_box": {},
-    "shopify_archive_box": {},
 }
 
 # box_id → 该盒自带的 op 实现。
@@ -273,15 +161,6 @@ RUNNER_REGISTRY: dict[str, HandlerRunner] = {
     "wms_testing_box": WMS_TEST_RUNNER,
     "wms_ops_box": WMS_OPS_RUNNER,
     "wms_analysis_box": WMS_ANALYSIS_RUNNER,
-    "learning_growth_box": LEARNING_GROWTH_RUNNER,
-    "learning_math_box": LEARNING_MATH_RUNNER,
-    "learning_chinese_box": LEARNING_CHINESE_RUNNER,
-    "learning_english_box": LEARNING_ENGLISH_RUNNER,
-    "shopify_market_signal_box": SHOPIFY_MARKET_SIGNAL_RUNNER,
-    "shopify_snapshot_box": SHOPIFY_SNAPSHOT_RUNNER,
-    "shopify_traffic_diagnosis_box": SHOPIFY_TRAFFIC_DIAGNOSIS_RUNNER,
-    "shopify_acquisition_experiment_box": SHOPIFY_ACQUISITION_EXPERIMENT_RUNNER,
-    "shopify_archive_box": SHOPIFY_ARCHIVE_RUNNER,
 }
 
 #: box_id → 该盒装配时**冻结**的插件上下文（类型表 / 扩展点表 / 实现表的快照）
@@ -299,15 +178,6 @@ PLUGIN_CONTEXT_REGISTRY: dict[str, PluginContext] = {
     "wms_ops_box": WMS_OPS_ASSEMBLED.plugin_context,
     "wms_analysis_box": WMS_ANALYSIS_ASSEMBLED.plugin_context,
     "receipt_capture_box": RECEIPT_ASSEMBLED.plugin_context,
-    "learning_growth_box": LEARNING_GROWTH_ASSEMBLED.plugin_context,
-    "learning_math_box": LEARNING_MATH_ASSEMBLED.plugin_context,
-    "learning_chinese_box": LEARNING_CHINESE_ASSEMBLED.plugin_context,
-    "learning_english_box": LEARNING_ENGLISH_ASSEMBLED.plugin_context,
-    "shopify_market_signal_box": SHOPIFY_MARKET_SIGNAL_ASSEMBLED.plugin_context,
-    "shopify_snapshot_box": SHOPIFY_SNAPSHOT_ASSEMBLED.plugin_context,
-    "shopify_traffic_diagnosis_box": SHOPIFY_TRAFFIC_DIAGNOSIS_ASSEMBLED.plugin_context,
-    "shopify_acquisition_experiment_box": SHOPIFY_ACQUISITION_EXPERIMENT_ASSEMBLED.plugin_context,
-    "shopify_archive_box": SHOPIFY_ARCHIVE_ASSEMBLED.plugin_context,
 }
 
 # ~~Box 元信息（展示位）~~
@@ -570,10 +440,10 @@ def fulfillment_scope_names() -> dict[str, str]:
 
     id 是机器用的（URL、API、接线），名字是给人看的。界面上摆 id 有两个毛病：
 
-    1. `Learning` / `WMS` 看不出它是**协作边界**还是别的东西——
-       学习协作边界那 4 只盒子的 `value_stream` 也正好叫 `Learning`，
+    1. 协作边界的 id 看不出它是**协作边界**还是别的东西——
+       盒子的 `value_stream` 可能正好也叫同一个名字，
        同一个词在同一页上指两件事；
-    2. 协作边界自己已经声明了 `display_name`（「学习成长」/「WMS 仓储」），
+    2. 协作边界自己已经声明了 `display_name`（如「WMS 仓储」），
        **声明了却没人读**——等于白写。
 
     所以接口把名字一起给出去：前端摆名字，id 只留在 URL 和接线里。
@@ -684,6 +554,13 @@ def scope_wiring(scope: str) -> WiringView:
             scope_id: list(a.declaration.boxes)
             for scope_id, a in assemblies.items()
         }
+        # 「未归范围」的独立盒子也是这个范围的一部分——把它们补进分组，
+        # 否则「全部范围」会退化成只剩一个协作边界的形状（例如把独立盒丢掉）。
+        unassigned = [
+            b for b in registered_box_ids() if b not in _all_domain_members()
+        ]
+        if unassigned:
+            scopes[""] = sorted(unassigned)
         wirings = {scope_id: a.wiring for scope_id, a in assemblies.items()}
         return wiring_of_scope(scope, scopes, wirings)
     return fulfillment_scope_wiring(scope)
@@ -872,86 +749,6 @@ def _resolve_schema(schema_id: str, schemas: Any) -> Any:
 
 # 手写示例（演示效果优于 schema 骨架）；缺省回退到 schema 生成
 _EXAMPLE_PAYLOADS: dict[tuple[str, str], dict[str, Any]] = {
-    ("learning_math_box", "run_math"): {
-        # 示例里**没有 photo**：一张图没法用文字示例代替，
-        # 照片那一栏得人自己拍。示例负责把「手填的那几栏」摆出来。
-        "activity": "数学作业",
-        "observed_at": "2026-11-01T16:30",
-        "evidence": "作业本 P12",
-        "source_kind": "observed",
-        "score": 92,
-        "total": 100,
-    },
-    ("learning_chinese_box", "run_chinese"): {
-        "activity": "语文作业",
-        "observed_at": "2026-11-01T16:30",
-        "evidence": "作业本 P12",
-        "source_kind": "observed",
-        "reading_score": 18,
-        "reading_total": 20,
-    },
-    ("learning_english_box", "run_english"): {
-        "activity": "英语听写",
-        "observed_at": "2026-11-01T16:30",
-        "evidence": "听写本 P8",
-        "source_kind": "observed",
-        "dictation_score": 18,
-        "dictation_total": 20,
-    },
-    # ---- 店铺经营协作边界 ----
-    #
-    # 示例投料**必须投得出去**：契约校验会按本盒声明的形状查，
-    # 里面那份快照/诊断也得满足下游盒声明的形状。
-    ("shopify_market_signal_box", "capture_market_signals"): {
-        "round_id": "demo@2026-W47",
-        "keywords": ["personalized christmas stocking", "pet memorial gift"],
-        # **平台列表故意给空**：示例投料**不去任何地方**——
-        # 否则单测会跟着开发者机器上的凭证跑，套件就变成看环境脸色了。
-        # 真跑的时候把平台填上（或删掉这一行 → 默认全部）。
-        "platforms": [],
-        "window_days": 28,
-    },
-    ("shopify_snapshot_box", "capture_store_snapshot"): {
-        "round_id": "giftsjourneyrebirth@2026-W47",
-        "store_domain": "giftsjourneyrebirth.myshopify.com",
-        "window_start": "2026-10-18",
-        "window_end": "2026-11-14",
-    },
-    ("shopify_traffic_diagnosis_box", "diagnose_traffic"): {
-        "snapshot_ref": {
-            "round_id": "giftsjourneyrebirth@2026-W47",
-            "observed_at": "2026-11-14T12:00:00+00:00",
-            "window_start": "2026-10-18",
-            "window_end": "2026-11-14",
-            "store_domain": "giftsjourneyrebirth.myshopify.com",
-            "api_version": "2026-01",
-            "qualified_session_rule": "真人 session 且首个落地页不在排除清单里",
-            "excluded_entry_paths": ["/account/"],
-            "metrics": [],
-            "data_present": False,
-            "metric_status_complete": False,
-            "source_present": False,
-            "traffic_pools": [],
-            "daily_trend": [],
-            "market_signals": [],
-            "market_page_signals": [],
-            "site_search_terms": [],
-            "search_funnel": {},
-            "top_landing_pages": [],
-            "landing_funnel": [],
-            "top_sources": [],
-            "top_search_terms": [],
-        },
-    },
-    ("shopify_acquisition_experiment_box", "run_acquisition_experiment"): {
-        "diagnosis_ref": {
-            "round_id": "giftsjourneyrebirth@2026-W47",
-            "observed_at": "2026-11-14T12:00:00+00:00",
-            "snapshot_ref_present": True,
-            "hypothesis_present": False,
-            "evidence_validated": False,
-        },
-    },
     ("wms_design_box", "handle_design_request"): {
         # **需求集整个装在 ref: 字段里**——设计盒的投料走接力通道，
         # 形状由设计盒自己声明（schema_design_task_input）。
@@ -1185,24 +982,6 @@ _EXAMPLE_PAYLOADS: dict[tuple[str, str], dict[str, Any]] = {
         "merchant_hint": "测试便利店（示例）",
     },
 
-    ("learning_growth_box", "run_growth"): {
-        # **成长记录**：孩子的一次表现，记进成长档案。
-        # `mastery` 是掌握度（0~1），`source_kind` 说清这一条是
-        # **看到的**（observed）还是**家里口述的**（reported）——
-        # 两者在档案里不是一回事：混在一起，半年后分不清哪些是看见的、
-        # 哪些是听说的（那是「分不清的档案 = 看着完整，其实不能当依据」）。
-        "subject_result": {
-            "record_id": "grw_demo_001",
-            "subject": "小车",
-            "activity": "口算练习 20 题",
-            "observed_at": "2026-11-01T16:30",
-            "mastery": 0.85,
-            "evidence": "练习本 P12",
-            "source_kind": "observed",
-            "detail": "20 题对 17 题，错的都是两位数进位",
-            "notes": "下周复习进位",
-        },
-    },
 }
 
 

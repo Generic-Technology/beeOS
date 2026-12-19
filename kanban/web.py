@@ -429,8 +429,8 @@ def dashboard_data(
         "fulfillment_scopes": box_fulfillment_scopes(all_boxes),
         # 协作边界**给人看的名字**（id → display_name）。
         # id 是机器用的（URL、API、接线），界面上摆的是名字——
-        # `Learning` 这样的 id 摆出来，读者分不出它是协作边界还是价值流
-        # （学习协作边界那 4 只盒子的 value_stream 也正好叫 Learning）。
+        # 协作边界的 id 摆出来，读者分不出它是协作边界还是价值流
+        # （盒子的 value_stream 也正好叫同一个名字）。
         "fulfillment_scope_names": fulfillment_scope_names(),
         # 键是**范围**，不是协作边界：除了每个真协作边界，还带一条「全部范围」。
         # 以前只有真协作边界，所以「全部范围」在布局表里查不到，前端只能据此

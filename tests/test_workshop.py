@@ -192,13 +192,11 @@ class TestHealthEndpoints:
 class TestTheWorkshopShowsTheScopeName:
     """工作台上的协作边界得是**名字**，不是 id
 
-    同一个事实，看板和工作台不能两种说法：
-    看板摆「学习成长」、工作台摆「Learning」，读者会以为是两回事。
+    同一个事实，看板和工作台不能两种说法。
 
     id 是机器用的（URL / API / 接线）；摆到界面上的是声明里的
-    `display_name`——`Learning` 这样的 id 摆出来，读者分不出它是
-    协作边界还是价值流（学习协作边界那 4 只盒子的 `value_stream`
-    也正好叫 `Learning`）。
+    `display_name`——协作边界的 id 摆出来，读者分不出它是
+    协作边界还是价值流（盒子的 `value_stream` 也许正好也叫同一个名字）。
     """
 
     def test_the_scope_is_shown_by_name_not_by_id(self):

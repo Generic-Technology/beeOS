@@ -531,8 +531,7 @@ b.get_start_operations()                         # 入口 ops
 | `idempotency.mode` | 决定这一跳传输类失败后能否重放：`forbidden` 不许重试；`optional` / `required` 可重试（有上限）。有副作用的 op 必须声明 `forbidden` |
 | `leaves_artifact` | 链没走完时决定落 `partially_completed`（现场有残留）还是 `failed`（什么都没留下）|
 
-`idempotency.mode=required` 现有 5 只盒子声明（`learning_math` / `learning_chinese` / `learning_english` /
-`learning_growth` 用 `key="task_id"`，`shopify_archive` 用 `key="round_id"`），均带 `key`；
+当前注册的 8 只盒子都不声明 `idempotency.mode=required`（仅测试夹具 `tests/fixtures/sample_box` 演示该形态，带 `key`）；
 但跨履约去重台账尚未实现——当前 `required` 只强制声明必须带 `key`，runtime 尚未按 key 跨履约去重。
 
 **`forbidden` 的用法**：不可重复的动作（发通知、扣库存）声明成
@@ -549,8 +548,8 @@ b.get_start_operations()                         # 入口 ops
 | `verify_graph_fidelity` | optional | — | 同上 |
 | `package_requirement_set` | optional | — | 同上 |
 
-> `wms_requirement` 仍全部是 `optional`；`required` 的现有声明见上文 5 只盒子
-> （`boxes/wms_requirement/beeline.py` 与 `boxes/learning_math/beeline.py` 等）。
+> 当前注册的盒子（WMS 7 只 + 小票盒）全部是 `optional`；`required` 仅在
+> `tests/fixtures/sample_box/beeline.py` 中演示。
 
 ---
 

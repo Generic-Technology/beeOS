@@ -25,15 +25,11 @@ from typing import Mapping
 from core.fulfillment_scope import handoff_channels
 from core.models import FulfillmentScopeDeclaration, EdgeKind
 
-from fulfillment_scopes.learning.scope import SCOPE as LEARNING_SCOPE
-from fulfillment_scopes.shopify.scope import SCOPE as SHOPIFY_STORE_SCOPE
 from fulfillment_scopes.wms.scope import SCOPE as WMS_SCOPE
 
 #: 协作边界 id → 协作边界声明
 FULFILLMENT_SCOPE_REGISTRY: dict[str, FulfillmentScopeDeclaration] = {
     WMS_SCOPE.id: WMS_SCOPE,
-    LEARNING_SCOPE.id: LEARNING_SCOPE,
-    SHOPIFY_STORE_SCOPE.id: SHOPIFY_STORE_SCOPE,
 }
 
 #: 显式声明「不参与任何协作边界」的盒子。
@@ -60,10 +56,10 @@ def fulfillment_scope_display_name(scope_id: str) -> str:
     界面上摆的是名字，不是 id：
 
     - id 是机器用的（URL / API / 接线）；
-    - `Learning` / `WMS` 这样的 id 摆出来，读者分不出它是**协作边界**
-      还是别的东西——学习协作边界那 4 只盒子的 `value_stream` 也正好叫
-      `Learning`，同一个词在同一页上指两件事；
-    - 协作边界自己已经声明了 `display_name`（「学习成长」/「WMS 仓储」），
+    - 协作边界的 id 摆出来，读者分不出它是**协作边界**
+      还是别的东西——盒子的 `value_stream` 可能正好也叫同一个名字，
+      同一个词在同一页上指两件事；
+    - 协作边界自己已经声明了 `display_name`（如「WMS 仓储」），
       **声明了却没人读**等于白写。
 
     没有声明名字的退回 id——宁可显示 id，也不要显示空白。
@@ -146,8 +142,7 @@ def handoff_payload(
     漂了的后果是运行时才发现接不上（或者更糟：接上了，但接错了对象）。
 
     **一个通道只能接一份产出**：同一个通道出现两条来源时当场报错——
-    那种协作边界要**分多次跑**下游（例：学习协作边界三科都投 `subject_result`，
-    成长记录盒就跑三次，一次一科），不能一次全接上。
+    那种协作边界要**分多次跑**下游（一次接一份产出），不能一次全接上。
     """
     declaration = FULFILLMENT_SCOPE_REGISTRY.get(fulfillment_scope_id)
     if declaration is None:

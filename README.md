@@ -46,52 +46,30 @@ python -m kanban.web
 Python 服务直接托管两个页面的构建产物。缺少构建产物时，对应页面返回 HTTP 503 并提示构建，JSON API 仍可使用。开发与浏览器测试见[控制台说明](kanban/README.md)。
 新安装尚无履约历史，可在下方示例运行后刷新看板。停止服务使用 `Ctrl+C`；端口被占用时可用 `python -m kanban.web --port 8766`。
 
-启动页面和下方手工输入示例**不需要模型密钥**。自然语言抽取、WMS 概念绑定、照片识别等能力需要 LLM，见[模型配置](#模型配置)。
+启动页面和查看声明体检**不需要模型密钥**；真实调用自然语言抽取、WMS 概念绑定、照片识别需要 LLM，见[模型配置](#模型配置)。
 
 ## 运行示例
 
-在另一个终端进入仓库并激活 `.venv`，运行以下命令。它把一次数学练习整理为带出处的学习记录，检查得分率，并将本次运行写入本地记录。
-
-> 数学盒的**主路径是拍照**：在看板的投料口拍一张作业照，
-> 盒子会读出错题清单，并给出针对这些错的训练方案。
-> 下面这条命令走的是**手填**那条路（不碰模型也能跑），演示的是验收规则。
+在另一个终端进入仓库并激活 `.venv`。不配密钥也可以先跑通一条守卫演示（模型调用由测试桩替代）：
 
 ```bash
 source .venv/bin/activate
-python - <<'PY'
-from kanban.trigger import trigger_task
-from runtime.store import TaskRunStore
-
-run = trigger_task(
-    box_id="learning_math_box",
-    task_type="run_math",
-    payload={
-        "activity": "数学单元练习",
-        "observed_at": "2026-11-06T16:30:00+08:00",
-        "evidence": "示例练习卷 P1（演示数据）",
-        "source_kind": "reported",
-        "score": 18,
-        "total": 20,
-    },
-    store=TaskRunStore(path="logs/task_runs.jsonl"),
-)
-print("status:", run["status"])
-print("acceptance:", run["acceptance_status"])
-print("mastery:", run["result"]["mastery"])
-PY
+python -m pytest tests/test_wms_requirement_box.py tests/test_receipt_box.py -q
 ```
 
-预期输出：
+`test_wms_requirement_box.py` 覆盖需求捕获盒的完整作业路线（自然语言业务表述 → 抽取 → 机械校验 → 需求集合产出包，校验契约 / 覆盖 / 溯源 / 幻觉四项验收）；
+`test_receipt_box.py` 覆盖小票识别盒（图片 → 结构化小票 → 金额与格式自洽校验）。
 
-```text
-status: completed
-acceptance: accepted
-mastery: 0.9
+配置模型后，可在看板投料口选择对应盒子提交一次真实任务：
+
+```bash
+export BEEOS_LLM_API_KEY='<你的真实密钥>'
+export BEEOS_LLM_BASE_URL='https://api.minimaxi.com/v1'
+python -m kanban.web
 ```
 
-这里的 `mastery` 是本次得分率（18 ÷ 20），用于演示可复算的验收规则。它不代表对学习能力的评价。
-运行记录写入 `logs/task_runs.jsonl`；这是显式标注的演示数据，请在独立的本地环境体验。
-查看输入和产出定义：[数学盒说明](boxes/learning_math/README.md)。
+打开 [履约控制台](http://localhost:8765)，在投料口选择 `wms_requirement_box` 或 `receipt_capture_box`，查看输入与产出定义见[需求盒说明](boxes/wms_requirement/README.md)与[小票盒说明](boxes/receipt/README.md)。
+运行记录写入 `logs/task_runs.jsonl`。
 
 ## 业务场景
 
@@ -99,8 +77,6 @@ mastery: 0.9
 |---|---|---|
 | WMS 软件履约 | 需求捕获、仓储设计、代码生成、场景验证、运维核对、效果分析与系统档案 | [需求盒](boxes/wms_requirement/README.md) |
 | 小票识别 | 从图片生成结构化小票，并检查金额等业务约束 | [小票盒](boxes/receipt/README.md) |
-| 学习记录 | 数学（拍一张作业照 → 错题清单 + 针对性训练方案）、语文、英语的学习记录与成长档案，保留记录出处 | [数学](boxes/learning_math/README.md)、[语文](boxes/learning_chinese/README.md)、[英语](boxes/learning_english/README.md)、[成长档案](boxes/learning_growth/README.md) |
-| 店铺经营 | giftsjourneyrebirth 店铺的获客闭环：站外需求信号 → 只读取数 → 模型断点诊断 → 获客实验（直接改落地页）→ 经营档案 | [快照](boxes/shopify_snapshot/README.md)、[诊断](boxes/shopify_traffic_diagnosis/README.md)、[实验](boxes/shopify_acquisition_experiment/README.md)、[档案](boxes/shopify_archive/README.md) |
 
 WMS 协作边界已定义并串联如下履约链，各阶段产物同时汇入系统档案盒：
 
@@ -238,12 +214,6 @@ Python 测试验证服务与数据契约，Playwright 测试使用构建后的�
 - **`fulfillment_scopes/`** — 协作边界声明（盒子之间关系的**唯一事实源**）
   - `__init__.py` — 协作边界注册表（**显式注册，不扫目录**）+ 编排层读边的入口
   - `wms/scope.py` — WMS 协作边界的声明：成员 + 边（按 `kind` 分三类）+ 边界级规则
-  - `learning/scope.py` — 学习协作边界的声明（放射形状，规则与 WMS 不同）
-  - `shopify/scope.py` — 店铺经营协作边界的声明（线性链 + 档案汇点 + 闭环）
-  - `shopify/shapes.py` — 该边界的三份产出形状（**唯一一份事实**，生产者和消费者共用）
-  - `shopify/vocabulary.py` — 该边界的共享词汇（三态、轮次号、合格访问规则、归因方式）
-  - `shopify/auth.py` — 凭证解析（长期 token 优先；没有就现换一张，24 小时到期不用人管）
-  - `shopify/market_signal.py` — 市场信号盒的共享词汇（平台、凭证名、抓取上限）
 
 - **`boxes/`** — 业务履约盒子（产品层）。**全部已注册**（清单见下表）
   - 每只盒子：`__init__.py` / `schemas.py` / `definition.py` / `runner.py`
@@ -265,15 +235,6 @@ Python 测试验证服务与数据契约，Playwright 测试使用构建后的�
   | [`wms_analysis/`](boxes/wms_analysis/README.md) | `wms_analysis_box` | WMS | 4 | 2 | live |
   | [`wms_system/`](boxes/wms_system/README.md) | `wms_system_box` | WMS | 5 | 3 | live |
   | [`receipt/`](boxes/receipt/README.md) | `receipt_capture_box` | 未归范围 | 6 | 2 | live |
-  | [`learning_math/`](boxes/learning_math/README.md) | `learning_math_box` | Learning | 2 | 2 | live |
-  | [`learning_chinese/`](boxes/learning_chinese/README.md) | `learning_chinese_box` | Learning | 3 | 2 | live |
-  | [`learning_english/`](boxes/learning_english/README.md) | `learning_english_box` | Learning | 3 | 2 | live |
-  | [`learning_growth/`](boxes/learning_growth/README.md) | `learning_growth_box` | Learning | 4 | 2 | live |
-  | [`shopify_market_signal/`](boxes/shopify_market_signal/README.md) | `shopify_market_signal_box` | shopify_store | 3 | 4 | live |
-  | [`shopify_snapshot/`](boxes/shopify_snapshot/README.md) | `shopify_snapshot_box` | shopify_store | 7 | 2 | live |
-  | [`shopify_traffic_diagnosis/`](boxes/shopify_traffic_diagnosis/README.md) | `shopify_traffic_diagnosis_box` | shopify_store | 3 | 3 | live |
-  | [`shopify_acquisition_experiment/`](boxes/shopify_acquisition_experiment/README.md) | `shopify_acquisition_experiment_box` | shopify_store | 4 | 5 | live |
-  | [`shopify_archive/`](boxes/shopify_archive/README.md) | `shopify_archive_box` | shopify_store | 4 | 3 | live |
 
 - **`runtime/`** — 执行运行时（**不含任何业务知识**）
   - `__init__.py` — 运行时公开面（`create_task_run` / `BeelineExecutor` / `evaluate_acceptance`）
@@ -324,11 +285,6 @@ Python 测试验证服务与数据契约，Playwright 测试使用构建后的�
   - `_merge_run_history.py` — 合并本地与服务器的履约历史（两边会分叉，不能覆盖）
   - `verify_mermaid.py` — 文档里的 mermaid 块渲染校验
   - `standardization_audit.py` — 标准化审计
-  - `probe_shopifyql.py` — ShopifyQL 只读取数探测（哪些指标真取得到）
-  - `run_shopify_round.py` — 跑一轮店铺经营闭环（快照 → 诊断 → 实验 → 档案）
-  - `connect_platform.py` — 接一个站外平台（凭证 → 用盒子的那条路验证 → 落盘到仓库外）
-  - `shopify_oauth_token.py` — 换一张 Shopify Admin API token（OAuth 授权码流程）
-  - `rollback_shopify_experiment.py` — 把某个商品页改回改之前的样子（用改前基线回滚）
 
 - **`tests/`** — 守卫（千条量级，以守卫为主）
   - 通用契约：`test_definition.py` / `test_beeline.py` / `test_runtime.py` /
@@ -350,8 +306,7 @@ Python 测试验证服务与数据契约，Playwright 测试使用构建后的�
     `test_requirement_document.py` / `test_wms_design_box.py` /
     `test_wms_design_binder.py` / `test_wms_design_expectations.py` /
     `test_wms_development_box.py` / `test_wms_testing_box.py` /
-    `test_wms_ops_box.py` / `test_wms_analysis_box.py` / `test_wms_system_box.py` /
-    `test_learning_boxes.py` / `test_learning_photo.py`
+    `test_wms_ops_box.py` / `test_wms_analysis_box.py` / `test_wms_system_box.py`
   - 部署与文档：`test_docs_match_code.py`（本文档引用的每个路径都真实存在）/
     `test_sync_release.py` / `test_verify_deploy_readiness.py`
 

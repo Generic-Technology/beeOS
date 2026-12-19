@@ -127,8 +127,8 @@ class TestDashboardData:
             "box_stats",
             "fulfillment_scopes",
             # fulfillment_scope_names：协作边界**给人看的名字**（id → display_name）。
-            # id 是机器用的，界面上摆的是名字——`Learning` 摆出来读者分不出
-            # 是协作边界还是价值流（学习那 4 只盒子的 value_stream 也叫 Learning）。
+            # id 是机器用的，界面上摆的是名字——协作边界的 id 摆出来读者分不出
+            # 是协作边界还是价值流（盒子的 value_stream 也可能叫同一个名字）。
             "fulfillment_scope_names",
             # scope_layouts 不是 fulfillment_scope_layouts：键是**范围**，除了每个协作边界
             # 还带一条「全部范围」。以前只有真协作边界，「全部范围」查不到布局，

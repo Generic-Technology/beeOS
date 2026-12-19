@@ -212,8 +212,8 @@ runtime 拿它改状态机。所以它需要**自己的钩子**，
    `requires_plugins: list[str]`（插件类型 id）。
    缺了就**装配期报错**，不等到运行时才发现。
 5. **不登记没人能执行的插件类型** —— 类型表里只放**当场能被强制**的类型。
-   *前例就在仓里：`idempotency.mode=required` 现有 5 只盒子声明（4 只 learning + shopify_archive），
-   但跨履约去重台账还没做（`boxes/wms_requirement` 等仍是 `optional`）——
+   *前例就在仓里：跨履约去重台账还没做，所以当前注册的盒子都不声明
+   `idempotency.mode=required`（WMS 7 只与小票盒全是 `optional`，仅 `tests/fixtures/sample_box` 演示该形态）——
    声明一个没人兑现的承诺，比不声明更坏。*
 
 ### 1.4 「插件」这个词的撞名
@@ -1230,16 +1230,13 @@ Queen 是 runtime 提供的通用插件，**它证明不了这条路径**——�
 | `wms_design_box` | `wms_binding` / `wms_rule_binding` 能取 `"n/a"`（三态），schema 却声明 `boolean` | 声明成 `boolean_or_na`（跟 `metrics_defined` 一样） |
 | `receipt_capture_box` | `items` 一直是**数组**，schema 声明成单个 `ref:` | 声明成 `array` + 元素指向 `ref:schema_receipt_item`（元素照样深校验） |
 | `wms_requirement_box` | `evidence_detail` 里三项明细是「有才出现」，schema 声明成必填 | 声明成 `required=False` |
-| `learning_math_box` | `answer_source` 在「没有来路」时**故意**写空串，而 schema 的枚举只有两个值 | **schema 另开一份取值表**（含空串）；**模型那份取值表保持收紧**——它是「模型能写什么」的闸，不是产出能出现什么 |
 
-**四处都是「声明比产出严」**——产出是对的，声明写错了。
+**三处都是「声明比产出严」**——产出是对的，声明写错了。
 
-**最后一处有个坑值得记下来**：`ANSWER_SOURCES` 兼作**模型输出的取值表**
-（模型写了不在表里的值要被拒）。所以**不能**直接把空串加进那份表——
-那等于放松了模型那一侧的闸。**模型的取值表与产出的取值表必须分开。**
-
-**顺带记一条已知的不一致**：按仓里惯例，「这个量用不上」该写 `"n/a"`
-而不是空串。改产出是**行为变更**（下游读到的值会变），不在本次范围内——
+**这一批还留下一条值得记住的规矩**：当模型输出的枚举里出现「没有来路」这类空值，
+**模型的取值表与产出的取值表必须分开**——不能为迁就产出把空值加进模型那份表，
+那等于放松了模型那一侧的闸。按仓里惯例，「这个量用不上」该写 `"n/a"`
+而不是空串；改产出是**行为变更**（下游读到的值会变），不在本次范围内——
 **另议**，别顺手改。
 
 ### 12.7 一轮 CR 补掉的五个洞（2026-11-14）
@@ -1464,7 +1461,7 @@ M7 把第三种形状补上，并给「这一跳最多花多久」一个答案�
 | 看板拿到的 `op_trails` 除 ops / declared_ops / subject_ref / subject_kind / has_trace 外，还返回 `components` / `plugins` / `has_plugin_trace` | `kanban/web.py:396-408` |
 | `declared_beeline_ops` 给的是**声明的 op 链**（一串 op_id），从盒子自己的 beeline 读，不从落盘轨迹反推 | `kanban/trigger.py:419-433` |
 | 生产代码里登记了 **5 个插件类型**（watchdog、queen、wms_design ×2、receipt ×1） | `runtime/watchdog.py:137`、`runtime/queen.py:262`、`boxes/wms_design/plugins.py:186,265`、`boxes/receipt/plugins.py:153` |
-| **17 只盒子声明了盒级插件**（共 19 条 `PluginSpec`：17 条 `queen_escalation` + 2 条 `box.verify`，后者在 wms_design 与 receipt） | `boxes/*/definition.py` |
+| **8 只盒子声明了盒级插件**（共 10 条 `PluginSpec`：8 条 `queen_escalation` + 2 条 `box.verify`，后者在 wms_design 与 receipt） | `boxes/*/definition.py` |
 | **跳级插件只有 2 处**（receipt 的 watchdog → `op.around`；wms_design 的一个 → `op.after`） | `boxes/receipt/beeline.py:61`、`boxes/wms_design/beeline.py:159` |
 | 落盘纪律的老规矩：op_trace **只存事实，不存 output**（产出本体里已经有了，抄两份就是两份事实） | `runtime/store.py:130` |
 | **op 记录是在重试循环里创建的**，而 `per_call` 的准入闸跑在循环**外面** → **被闸拦下的那一跳压根没有 op 记录** | `runtime/executor.py:640`（闸）vs `:680`（建记录） |
@@ -1639,7 +1636,7 @@ requirement  req_set_nl_432b9da8
 - **插件**（缩进行，默认**收起**）：类型 id + 扩展点 + 状态 + 次数 + 错误
 
 **为什么插件层默认收起**：一屏塞不下——
-17 只盒子 × 5 跳 × 每跳 1–2 个插件，全展开是几百行。
+8 只盒子 × 5 跳 × 每跳 1–2 个插件，全展开就是几十行。
 默认要回答的是「谁对什么做了什么」，插件是细节。
 
 **旧记录怎么办**（加这批之前落盘的记录没有插件字段）：
@@ -1682,7 +1679,7 @@ requirement  req_set_nl_432b9da8
 
 | 问题 | 决定 | 为什么 |
 | --- | --- | --- |
-| **盒级插件进不进右栏那张卡？** | **进**（默认收起，跟跳级插件一个待遇） | 17 只盒子都挂着 `queen_escalation`——它是**盒级横切**的读数，落在盒子里才对；不进的话盒级插件的事实落了盘却看不见 |
+| **盒级插件进不进右栏那张卡？** | **进**（默认收起，跟跳级插件一个待遇） | 8 只盒子都挂着 `queen_escalation`——它是**盒级横切**的读数，落在盒子里才对；不进的话盒级插件的事实落了盘却看不见 |
 | **组件清单里的「接口契约」显不显示 schema id？** | **显示** | 它是组件这一层**唯一多出来的信息**（组件 id 就是 op_id，执行记录里已有一份，不抄第二份）；显示出来，「这一跳吃什么吐什么」才说得清 |
 | **跳级插件的事实进不进右栏？** | **进** | 它才是「组件 → 插件」这条链真正要用到的地方；跳级插件今天只有 2 处（receipt 的 watchdog、wms_design 的一个），量小但形态关键 |
 
@@ -1845,8 +1842,8 @@ C1–C12 的递归版不是新写一套，而是把「判一个作用域」抽�
 不采用「父自己声明 key」——那会变成第二份事实。
 
 **注意 `required` 现在还没有运行期消费点**：跨履约的去重台账还没做（§3.3）；
-现有 5 只盒子（4 只 learning 盒 + `shopify_archive`）已声明 `required` 且带 `key`，
-但 runtime 尚未按 key 跨履约去重。所以这条规则现在只影响**声明的合法性**，不影响运行行为。
+当前注册的 8 只盒子均未声明 `required`（仅 `tests/fixtures/sample_box` 演示该形态），
+runtime 也尚未按 key 跨履约去重。所以这条规则现在只影响**声明的合法性**，不影响运行行为。
 
 #### 14.3.4 op_id 全树唯一
 

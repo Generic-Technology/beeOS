@@ -72,15 +72,6 @@ wms_analysis    → [wms_system]
 wms_system      → []
 ```
 
-Learning 协作边界：
-
-```
-learning_math    → [learning_growth]
-learning_chinese → [learning_growth]
-learning_english → [learning_growth]
-learning_growth  → []
-```
-
 `receipt` → `[]`（未归范围）
 
 ### 1.2 三个事实
@@ -464,10 +455,9 @@ DOMAIN = FulfillmentScopeDeclaration(
 > **它没有推翻上面那条决定**：产品名 `BeeBox Map` 一个字没动，
 > 「别用自造词『场』」那条守卫也还在守。
 >
-> **顺带修的**：协作边界在界面上**一律摆 `display_name`**（`学习成长` / `WMS 仓储`），
-> 不再摆 id（`Learning` / `WMS`）——
-> id 是机器用的（URL / API / 接线），摆出来读者分不出它是协作边界还是价值流
-> （学习协作边界那 4 只盒子的 `value_stream` 也正好叫 `Learning`）。
+> **顺带修的**：协作边界在界面上**一律摆 `display_name`**（如 `WMS 仓储`），
+> 不再摆 id（`WMS`）——
+> id 是机器用的（URL / API / 接线），摆出来读者分不出它是协作边界还是价值流。
 > 以前 `display_name` **声明了却没人读**，等于白写。
 
 > **⚠️ 框角那个 label 又改了一次（2026-11-29）**——
@@ -505,7 +495,7 @@ DOMAIN = FulfillmentScopeDeclaration(
 
 **改名牵涉的文件**（都已改完）：
 `kanban/trigger.py` / `kanban/web.py` / `scripts/new_box.py` /
-`tests/test_learning_boxes.py` / `tests/test_docs_match_code.py` /
+`tests/test_docs_match_code.py` /
 `tests/test_field_map.py`（→ `tests/test_wiring.py`）
 
 > **「牵涉几处」那种数字不写进来**：它一改就过期，
@@ -661,8 +651,8 @@ D* 验「一个协作边界的结构对不对」（需要盒子信息，由调�
 > **换一种边类型，并没有补上归档动作。**
 > 「声明层」与「事实层」必须分开展示：**规则读数是声明层，
 > 「产物真的进了档案」是事实层，只能由运行记录证明。**
-| `all_handoff` | 每只**非汇点**盒子都在交接链上（本边界至少有一条 `handoff` 边，**入边或出边**）| WMS **6 / 6**、Learning **3 / 3** | **新增的盒子忘了接进链** |
-| `each_handoff_has_channel` | 每条 `handoff` 边都有通道（D3a/b/c）| WMS **8 / 8**、Learning **3 / 3** | **声明了交接却走不通** |
+| `all_handoff` | 每只**非汇点**盒子都在交接链上（本边界至少有一条 `handoff` 边，**入边或出边**）| WMS **6 / 6** | **新增的盒子忘了接进链** |
+| `each_handoff_has_channel` | 每条 `handoff` 边都有通道（D3a/b/c）| WMS **8 / 8** | **声明了交接却走不通** |
 
 > **⚠️ `all_handoff` 的判据在实现时改过（2026-11-05）**：
 > 初版写的是「**环序上**每只非汇点盒子都有 `handoff` 边接到下一环」。
@@ -674,7 +664,7 @@ D* 验「一个协作边界的结构对不对」（需要盒子信息，由调�
 > - 仍能抓住「新加的盒子一条边都没有」（它不在任何交接边上）；
 > - 不挑链的**末端**（分析盒没有交接出边，它的出边是归档和闭环反馈——
 >   **要求出边会把合法结构判成错**）；
-> - **放射形状的协作边界也适用**（三科各自直投成长记录，三只都在交接边上）——
+> - **放射形状的协作边界也适用**（多个源盒各自直投同一个汇点，每只都在交接边上）——
 >   这跟 §5.5 的结论一致：**规则要挂在 `kind` 上，不要挂在「环/汇点」上**。
 
 **为什么规则里必须带「豁免」**：需求盒就是豁免——它**有意**不归档（§1.3）。
@@ -732,33 +722,31 @@ each_handoff_has_channel  5/5
 
 ### 5.5 实测推翻了一条假设：**规则不能只按「环」写**
 
-Learning 协作边界（4 只盒子：math / chinese / english → growth）是**放射**（star），
+当年实测的对象是一个**放射**（star）形状的协作边界：三只源盒各自交接给同一只汇点（4 只盒子）。
+该协作边界已随对应业务盒子删除（2026-12），下面保留当时的结论——它对任何 star 形状同样成立。
+
 实测它的三条边（2026-11-05）：
 
 | 边 | 通道 | 判定 |
 |---|---|---|
-| `learning_math` → `learning_growth` | `subject_result: ref:schema_learning_subject_result` | ✅ 有通道 |
-| `learning_chinese` → `learning_growth` | 同上 | ✅ |
-| `learning_english` → `learning_growth` | 同上 | ✅ |
+| 源盒 A → 汇点 | `subject_result: ref:schema_subject_result` | ✅ 有通道 |
+| 源盒 B → 汇点 | 同上 | ✅ |
+| 源盒 C → 汇点 | 同上 | ✅ |
 
 **三条边全是真交接（handoff），而且共用同一个通道字段。**
-三科的产出是三个不同的 schema（`schema_learning_math_output` / `_chinese_` / `_english_`），
-**共用同一份「学科结果」形状**——growth 声明的接料形状
-`schema_learning_subject_result` 那 9 个字段，三科都吐得出。
+三只源盒的产出是三个不同的 schema，**共用同一份「接料」形状**——汇点声明的接料形状，
+三只源盒都吐得出。
 
-**数学盒的产出是超集**：除了那 9 个（+ `ratio_exact`），
-它还多出**错题训练卡**那几项（`wrong_questions` / `wrong_count` /
-`error_types` / `training_plan` / `training_summary` /
-`training_covers_errors` / `missing_fields`）——多出来的字段**不影响交接**，
-交接只校验下游声明的那 9 个。
+**源盒的产出是超集**：多出来的字段**不影响交接**，
+交接只校验下游声明的那几个字段。
 
-**掌握度是三态的**（`number_or_na`）：照片里没读出得分/满分时，
-那次记录的掌握度是 `n/a`。消费者声明 `number_or_na` 就**收得下**
-上游吐的普通数字——守卫守的是「接得上」，不是「两边一模一样」。
+**三态字段也能接**（`number_or_na`）：源盒吐 `n/a` 时，
+消费者声明 `number_or_na` 就**收得下**上游吐的普通数字——
+守卫守的是「接得上」，不是「两边一模一样」。
 
-**于是 §5.3 那三条规则，Learning 边界里有两条不适用**：
+**于是 §5.3 那三条规则，star 形状里有一条不适用**：
 
-| 规则 | ring 协作边界（WMS） | star 协作边界（Learning） |
+| 规则 | ring 协作边界（WMS） | star 协作边界 |
 |---|---|---|
 | `all_archived` | 适用（5/5）| **不适用**——源盒的边是 handoff，不是 archive |
 | `all_handoff` | 适用（6/6）| **适用**（3/3）——「源盒有没有交接边」，跟有没有环序无关 |
@@ -767,7 +755,7 @@ Learning 协作边界（4 只盒子：math / chinese / english → growth）是*
 > **⚠️ 修正（2026-11-05，实现时）**：初版这里写 `all_handoff` 在 star 协作边界
 > **不适用**，理由是「没有环序」。
 > 但改后的判据是「**在本边界至少有一条交接边**」（见 §5.3 的修正框），
-> 它跟环序**无关**——三科各自直投成长记录，三只都真的有交接边。
+> 它跟环序**无关**——三只源盒各自直投汇点，每只都真的有交接边。
 > 所以它在 star 协作边界**适用而且通过（3/3）**。
 >
 > **这正是本节结论的兑现**：规则挂在 `kind`（有没有交接边）上，
@@ -778,7 +766,7 @@ Learning 协作边界（4 只盒子：math / chinese / english → growth）是*
 > | 协作边界 | 汇点 | 汇点收不收上游产出 |
 > |---|---|---|
 > | WMS | `wms_system_box`（档案盒）| **不收**——它是去线上读的，所以那 5 条是 `archive` 边、**没有通道** |
-> | Learning | `learning_growth_box`（成长记录）| **收**——所以那 3 条是 `handoff` 边、**有通道** |
+> | star 协作边界 | 接收多只源盒交接的那只盒子 | **收**——所以那几条是 `handoff` 边、**有通道** |
 >
 > **「汇点」只是拓扑位置（边界内没有下游的那只），不是角色。**
 > 决定一条边是 `handoff` 还是 `archive` 的**不是它指向不指向汇点，而是「数据真的流过去吗」**——
@@ -870,7 +858,7 @@ Learning 协作边界（4 只盒子：math / chinese / english → growth）是*
 
 ### 6.1 跨边界边：两端不共享任何协作边界
 
-例：「Learning 协作边界的盒子要用票据盒（未归范围）的产出」——这条边**不属于 WMS 也不属于 Learning**。
+例：「某协作边界的盒子要用票据盒（未归范围）的产出」——这条边**不属于原有边界也不属于票据盒所在的新边界**。
 
 > **实测修正（2026-11-05）**：**现在没有任何盒子用票据盒的产出。**
 > `receipt_capture_box` 没有任何一条 `feeds_into` / `feedback_into` 指向它，
@@ -937,8 +925,8 @@ Edge(from_box="receipt_capture", to_box="wms_requirement",
 | 步 | 做什么 | 守什么 | 状态 |
 |---|---|---|---|
 | 1 | `core/fulfillment_scope.py`：`FulfillmentScopeDeclaration` / `Edge` / `assemble_fulfillment_scope` | 新协议只有形状，零业务词 | ✅ `core/fulfillment_scope.py` + `core/models.py` |
-| 2 | 建 `fulfillment_scopes/<wms>/` `fulfillment_scopes/<learning>/`（协作边界声明 + 盒子 + 边） | 边**按完整数据依赖图**搬（8 条，**不是 `feeds_into` 那 5 条**）——见 §1.6；并按 `kind` 分类 | ✅ WMS 14 条边 + Learning 3 条 |
-| 3 | 盒子上摘掉 `domain` / `feeds_into` / `feedback_into` | 一只盒子不许同时留两套 | ✅ 当时 12 只盒子全摘（当前注册 17 只；守卫：`tests/test_docs_match_code.py` 的「退休字段不得回代码」+ `tests/test_fulfillment_scope.py`）|
+| 2 | 建 `fulfillment_scopes/<wms>/`（协作边界声明 + 盒子 + 边） | 边**按完整数据依赖图**搬（8 条，**不是 `feeds_into` 那 5 条**）——见 §1.6；并按 `kind` 分类 | ✅ WMS 14 条边 |
+| 3 | 盒子上摘掉 `domain` / `feeds_into` / `feedback_into` | 一只盒子不许同时留两套 | ✅ 当时 12 只盒子全摘（当前注册 8 只；守卫：`tests/test_docs_match_code.py` 的「退休字段不得回代码」+ `tests/test_fulfillment_scope.py`）|
 | 4 | `core/wiring.py` 改成吃协作边界声明 | 派生层仍然不拥有事实 | ✅ `core/wiring.py` |
 | 5 | 看板改读新来源 | 画布上的虚线边界只是它的一张照片 | ✅ `kanban/trigger.py` |
 | 6 | 补 D1–D15 守卫 + 「协作边界声明必须真的在装配」守卫 | 声明了却没人装 = 没迁移 | ✅ `core/decl_checks.py` + `tests/test_fulfillment_scope.py` |
@@ -1074,7 +1062,7 @@ Edge(from_box="receipt_capture", to_box="wms_requirement",
 **实测（附录 B3）**：现在的协作边界分组**恰好就是**边的连通分量——
 
 ```
-WMS 7 只 / Learning 4 只 / receipt 1 只  ←  与连通分量完全一致
+WMS 7 只 / receipt 1 只  ←  与连通分量完全一致
 ```
 
 **而且按 `kind` 分开、把那 5 条 archive 边也算进去，仍然完全一致。**
@@ -1235,7 +1223,7 @@ fulfillment_scopes/wms/
      `boxes/wms_requirement/runner.py` + 约 12 处测试引用要跟着改 import
    - **不做会怎样**：core 里的兼容判定只能自己抄一套类型规则 →
      **装配期判定与运行时判定会给出不同答案**
-7. **（新增，2026-11-05 实测）规则按形状分派怎么写？** Learning 协作边界是**放射**，
+7. **（新增，2026-11-05 实测）规则按形状分派怎么写？** 以**放射**（star）形状为例，
    `all_archived` 在它身上不适用；`all_handoff` / `each_handoff_has_channel` 适用（3/3）（§5.5）。
    三个选项：
    - (a) 规则自己声明适用范围（`applies_to: ring | star`）——**判据自己管自己**，最笨但最直白
@@ -1244,8 +1232,7 @@ fulfillment_scopes/wms/
    - (c) 两套规则集（环的规则 / 放射的规则）——**两份规则 = 两份事实**，不推荐
    > **倾向 (b)**：§5.5 已经证明「汇点/非汇点」不是判据，**`kind` 才是**。
    > 规则挂在 `kind` 上之后，环和放射不需要两套——放射协作边界的 `handoff` 边本来就该有通道。
-   > **现状**：Learning 边界已声明 `all_handoff` 与 `each_handoff_has_channel`，
-   > 装配实测读数均为 `3/3`。
+   > **现状**：当前注册的协作边界只有 WMS（环状）；规则仍按 `kind` 分派，未实现按形状分派。
 8. **（新增，2026-11-05 实测）多边界下同一对盒子的边，要不要写两遍？**
    §3.3 ③ 说「一只盒子属于 N 个协作边界，就带着它的边在 N 个边界里各出现一次」。
    **那是同一对盒子的边写 N 份 = N 份事实 = 会漂。**
@@ -1301,22 +1288,12 @@ fulfillment_scopes/wms/
     - **钩子两条**：① 协议里 `id` 已在，将来加 `version` **不改形状**；
       ② 记录履约时**把当时的协作边界 id 记进去**（一行），将来能按协作边界聚合
     - **不建完整发布系统**
-17. **（新增，2026-11-07）协作边界的 `id` 该是什么？** —— **待拍板**
-    - 当前注册表有 3 个 id（**业务领域名**）：`WMS` / `Learning` / `shopify_store`。
-    - 而 `value_stream` 是**另一个维度**（`Software Delivery` / `Learning`）——
-      **不是重复事实，不该合并**，但命名撞车造成展示噪音。
-    - Learning 这一组尤其糟：协作边界 id 和它 4 只盒子的 `value_stream`
-      **都叫 `Learning`**——同一个词在同一页上指两件事。
-    - 2026-11-07 先做的是**绕开它**：界面上摆 `display_name`
-      （`学习成长` / `WMS 仓储`），id 只留在 URL / API / 接线里。
-      **这不解决 id 本身该叫什么**，只是让它不再上屏。
-    - 两个选项：
-      - (a) **改成协作目的**（`Software Delivery` / `Learning`）——
-        id 说的是「这组盒子为什么在一起」
-      - (b) **保留业务领域名**（`WMS` / `Learning`）——
-        id 说的是「这是哪片业务」
-    - 连带：id 进了 URL 和落库记录，**改了就是一次数据迁移**——
-      所以这件事**越早拍板越便宜**。
+17. **（新增，2026-11-07）协作边界的 `id` 该是什么？** —— **当前已无撞名**
+    - 当前注册表只有 1 个 id（**业务领域名**）：`WMS`。
+    - 而 `value_stream` 是**另一个维度**（`Software Delivery` / `Expense Reimbursement`）——
+      **不是重复事实，不该合并**；删除多业务边界后，边界 id 与 `value_stream` 同名的展示噪音已不存在。
+    - 界面仍一律摆 `display_name`（`WMS 仓储`），id 只留在 URL / API / 接线里。
+    - 保留业务领域名（b）作为当前口径；id 进了 URL 和落库记录，改名仍是一次数据迁移。
 
 ---
 
@@ -1499,7 +1476,7 @@ wms_analysis_box     wms_requirement_box  —                     下游 ref: []
 **错了**——需求盒是**主动不写**那条边的，理由就写在它的注释里。
 真正的代价不是「漏了一份」，而是**这条边界级规则的例外没有声明可以安放**（§1.3）。
 
-### B2. 第二轮实测（2026-11-05）：Learning 协作边界 / receipt 归属 / 多边界现状
+### B2. 第二轮实测（2026-11-05）：receipt 归属 / 多边界现状
 
 > **⚠️ 方法说明（2026-11-05 晚补）**：本附录（及 B1、B3）的通道判定用的是
 > 「**合成一份上游产出 → 喂给下游声明的形状**」。
@@ -1510,25 +1487,10 @@ wms_analysis_box     wms_requirement_box  —                     下游 ref: []
 > 但**不能**用来回答「这条边的通道一定通」。
 > **正式的通道判定是 `check_schema_compatibility`（三态），不是这个脚本。**
 
-**三个疑点**：Learning 协作边界的三条边通不通？`receipt` 跟 WMS 协作边界有没有关系？
-现在有没有盒子属于多个协作边界？
+> 当年这一轮还实测了学习协作边界（放射形状）的三条边；
+> 该边界已随学习盒子删除（2026-12），结论保留在 §5.5，明细从略。
 
-**Learning 协作边界的边**：
-
-```
-learning_math_box    -> learning_growth_box   subject_result: ref:schema_learning_subject_result  ✅
-learning_chinese_box -> learning_growth_box   subject_result: ref:schema_learning_subject_result  ✅
-learning_english_box -> learning_growth_box   subject_result: ref:schema_learning_subject_result  ✅
-```
-
-三科产出是**三个不同 schema**（`schema_learning_math_output` / `_chinese_` / `_english_`），
-**共用同一份「学科结果」形状**（数学盒是超集，多了错题训练卡那几项）：
-
-```
-math    产出: {record_id, subject, activity, observed_at, mastery, evidence, source_kind, detail, notes, ratio_exact, +错题训练卡}
-growth 接料: {record_id, subject, activity, observed_at, mastery, evidence, source_kind, detail, notes}
-                                      ↑ 上游的子集（9 个，去掉 ratio_exact，notes 放宽成可选）
-```
+**两个疑点**：`receipt` 跟 WMS 协作边界有没有关系？现在有没有盒子属于多个协作边界？
 
 **receipt 的归属**：
 
@@ -1542,33 +1504,35 @@ receipt 产出字段（20 个）: merchant_name / receipt_no / receipt_date / re
                            total_arithmetic / date_wellformed / totals_match / low_confidence_fields
 ```
 
-**多边界现状**：
+**多边界现状（2026-11-05）**：
 
 ```
-各协作边界盒子数: {'WMS': 7, 'Learning': 4, '': 1}
+各协作边界盒子数: {'WMS': 7, 'Learning': 4（已删除）, '': 1}
 未归范围的盒子: ['receipt_capture_box']
 → placement.domain 是**单个字符串**，现在**不可能**多边界
 ```
 
-> **这三条实测各推翻/修正了稿子里的一条**：
-> Learning 协作边界证明**规则不能只按环写**（§5.5）；
+> 当前（2026-12）注册的协作边界只有 `WMS`（7 只）+ 未归范围的 `receipt_capture_box`。
+
+> **这两条实测各推翻/修正了稿子里的一条**：
 > receipt 证明 §6.1 那个例子是**假想的**、§6.2 的「有意的独立」**站不住**；
 > 多边界实测证明 §3.3 ③ 的「各写一份」是一个**没人踩过的坑**（§13 第 8 条）。
 
 ### B3. 第三轮实测（2026-11-05）：**协作边界分组 == 边的连通分量**？
 
+> 当时分组含 WMS 7 只 + 学习边界 4 只 + receipt 1 只；学习边界已随学习盒子删除，
+> 下面保留当时的读数（去掉学习边界那一行后，结论不变）。
+
 ```
 === 声明的域分组（placement.domain）===
-  Learning      4 只
   WMS           7 只
   (未归范围)      1 只  [receipt_capture_box]
 
 === 连通分量 A：按全部边（feeds_into + feedback_into）===
   7 只 [wms_analysis, wms_development, wms_design, wms_ops, wms_requirement, wms_system, wms_testing]
-  4 只 [learning_chinese, learning_english, learning_growth, learning_math]
   1 只 [receipt_capture]
 
-→ **完全一致**。协作边界分组恰好就是边的连通分量（3 个分量）。
+→ **完全一致**。协作边界分组恰好就是边的连通分量。
 ```
 
 **但它只在「所有边都算」的意义下成立**。一旦只按「有数据流的边」（handoff + feedback，
@@ -1577,7 +1541,6 @@ receipt 产出字段（20 个）: merchant_name / receipt_no / receipt_date / re
 ```
 === 按 handoff + feedback 算 ===
   6 只 [wms_analysis, wms_development, wms_design, wms_ops, wms_requirement, wms_testing]
-  4 只 [learning_*]
   1 只 [receipt_capture]
   1 只 [wms_system]        ← 档案盒自己成为一个分量
 ```

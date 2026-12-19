@@ -38,10 +38,6 @@ packages = [
     "core",
     "boxes",
     "boxes.receipt",
-    "boxes.learning_english",
-    "boxes.learning_chinese",
-    "boxes.learning_math",
-    "boxes.learning_growth",
     "boxes.wms_analysis",
     "boxes.wms_design",
     "boxes.wms_development",
@@ -49,11 +45,6 @@ packages = [
     "boxes.wms_requirement",
     "boxes.wms_system",
     "boxes.wms_testing",
-    "boxes.shopify_market_signal",
-    "boxes.shopify_snapshot",
-    "boxes.shopify_traffic_diagnosis",
-    "boxes.shopify_acquisition_experiment",
-    "boxes.shopify_archive",
     "runtime",
     # **access 也要装**：接入面（对外调用门面）已经是独立的一层，
     # 漏了 → 装出来的环境里没有接入面，外部调用方 import 不到。
@@ -61,8 +52,6 @@ packages = [
     "kanban",
     "fulfillment_scopes",
     "fulfillment_scopes.wms",
-    "fulfillment_scopes.learning",
-    "fulfillment_scopes.shopify",
     "workshop",
     # **scripts 也要装**：装出来的环境里跑得动
     # `tests/test_chain_script.py`（它按仓根找 scripts/run_chain.py）

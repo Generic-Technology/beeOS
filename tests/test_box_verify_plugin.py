@@ -356,7 +356,7 @@ class TestFailClosed:
         """没挂核验插件的盒子 → 不跑核验，也**不**因此中止"""
         from kanban.trigger import BOX_REGISTRY
 
-        other = "learning_growth_box"
+        other = "wms_analysis_box"
         get_def, _bl = BOX_REGISTRY[other]
         assert not [
             p for p in get_def().plugins if p.extension_point == EXTENSION_VERIFY
@@ -367,8 +367,8 @@ class TestFailClosed:
         )
         out = trigger_task(
             other,
-            "run_growth",
-            _EXAMPLE_PAYLOADS[(other, "run_growth")],
+            "handle_effect_analysis_request",
+            _EXAMPLE_PAYLOADS[(other, "handle_effect_analysis_request")],
             store,
         )
         assert out["status"] != "failed" or "插件上下文" not in (

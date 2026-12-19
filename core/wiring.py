@@ -208,7 +208,7 @@ def derive_wiring(
     # 归档边虽然计入度数（它决定谁是圆心），但它**不是交接**，
     # 把它算进链，就是在暗示「这两只有交接关系」——撒谎的图。
     handoffs = tuple((s, d) for (s, d) in chain_edges if d != center)
-    # 直投汇点的：handoff 也算（Learning 协作边界三只学科盒 → 成长记录就是这么接的）
+    # 直投汇点的：handoff 也算（多只盒子直接交接给同一个汇点就是这么接的）
     feeds_center = tuple(s for (s, d, k) in flow if d == center and k in (HANDOFF, ARCHIVE))
 
     # 环序 = 交接边的拓扑序。中心摘掉——它是汇点，让它参与排序

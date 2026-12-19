@@ -71,7 +71,7 @@ BeeOS（编排层 + 平台能力层）
 beeBox（履约单元：契约闸 → beeline → 验收 → 例外 → 证据）
       │  op 内部读写目标对象
       ▼
-目标对象（Shopify API / WMS 仓库 / 文件系统 / 第三方 HTTP …）
+目标对象（WMS 仓库 / 文件系统 / 第三方 HTTP …）
 ```
 
 ### 1.2 三层视图也是对的
@@ -117,8 +117,7 @@ agent ──HTTP / CLI / MCP──▶ BeeOS（一个进程）
 `beeBox → 目标对象` 这条箭头在链路上画出来没问题，但实现上它是**盒内的一跳**，
 不是「盒调用一个外部服务」。区别很实际：
 
-- 写目标对象必须过**盒内声明的闸**（例：店铺实验盒的 `apply` 与
-  `write_scope`，见 `boxes/shopify_acquisition_experiment/schemas.py`）；
+- 写目标对象必须过**盒内声明的闸**（在盒子 schema 里显式声明写开关与字段白名单，并在调用目标 API 前校验）；
 - **外部 agent 不能直接调目标对象 API**——理由见 D2。
 
 ---
@@ -139,7 +138,6 @@ agent ──HTTP / CLI / MCP──▶ BeeOS（一个进程）
 | **每跳跑哪个 task** | `Edge.to_task`（下游多 task 时必填，单 task 唯一推断）+ `Edge.via`（投料通道名） | `core/models.py` |
 | 升级闭环 | queen 判 `escalate` → `waiting_external` → `resume_waiting_run` 等一个说法 | `runtime/queen.py`、`runtime/resume.py` |
 | 「已接受、还没开跑」的状态 | `triggered` 是 TaskRun 的初始状态，转 `running` 才真开跑 | `runtime/models.py` |
-| 干跑闸 | `apply` 字段 + 写权限环境变量，两道闸分开 | `boxes/shopify_acquisition_experiment/schemas.py` |
 | 手写编排原型 | 六跳的 WMS 链手写在一个脚本里——**但它的顺序与声明推导一致**，所以它能被声明投影替换掉 | `scripts/run_chain.py` |
 
 **结论**：地基比想象的厚。**不需要新造「盒子是什么」「怎么投料」「产出长什么样」
@@ -197,8 +195,8 @@ agent ──HTTP / CLI / MCP──▶ BeeOS（一个进程）
 2. 写操作要过**盒内声明的闸**（`apply` / `write_scope` / 字段白名单）。
 3. `originator` 只标记来源，**不证明身份**（见 D3）。
 
-**理由**：`SHOPIFY_ALLOW_WRITES` 这类环境变量就是凭证隔离的原型——
-它已经在仓库里了，接 agent 时要延续这个思路，而不是新增一套。
+**理由**：写目标对象的凭证只放在运行盒子的进程环境里，不交给调用方——
+这就是凭证隔离的原型；接 agent 时要延续这个思路，而不是新增一套。
 
 ### D3 身份与授权前移：`decided_by` 由认证身份确定
 
@@ -313,8 +311,8 @@ agent ──HTTP / CLI / MCP──▶ BeeOS（一个进程）
 
 **一条已知约束（来自声明本身）**：`handoff_payload()` 规定
 「**一个通道只能接一份产出**」——同一个通道出现两条来源时当场报错。
-所以**不是所有协作边界都能「投一次、跑一整条链」**：
-学习协作边界三科都投 `subject_result`，成长记录盒就得跑三次，一次一科。
+所以**不是所有协作边界都能「投一次、跑一整条链」**：当一个通道有多份上游产出时，
+下游就得跑多次、每份投一次。
 **「一次投料 = 一条链」是假设，不是保证**——编排层要能表达「这一链分几次跑」。
 
 **推进按「数据就绪」，不按「环序」**：拓扑序只是**展示**用的（画环）。
