@@ -149,7 +149,7 @@ flowchart LR
 - **尚未完成**：补偿反向操作、独立发布与版本实体、第三方盒子安装与隔离、盒子市场及商业认证体系。
 - **业务验证边界**：WMS 的部分运营指标尚无真实生产流量可验证，链路运行成功与验收通过不能作为商业收益证明。
 
-后续工程加固顺序与验收标准见[稳定性计划](docs/stability-plan.md)。商业产品方向见 [GTM 草稿](docs/beeos-gtm.md)，其中规划内容以本页的实现边界为准。
+架构与设计文档见 `docs/`；实现状态以本页、对应代码和可复现的检查结果为准。
 
 ## 模型配置
 
@@ -177,7 +177,6 @@ python -m kanban.web
 | 观察任务与检查声明 | [Kanban](kanban/README.md)、[Workshop](workshop/README.md) |
 | 任务与履约的数据形状 | [持久化模型（讨论稿）](docs/persistence-model.md) |
 | 外部 agent 怎么接进来 | [对外接入面设计](docs/agent-integration.md) |
-| 产品与商业方向 | [GTM 草稿](docs/beeos-gtm.md) |
 
 设计稿包含未来形态；实现状态以本页、对应代码和可复现的检查结果为准。
 
@@ -217,14 +216,12 @@ Python 测试验证服务与数据契约，Playwright 测试使用构建后的�
 - **`docs/`** — 规格、设计稿与加固计划
   - `component-plugin-model.md` — **组件与插件**的定稿：概念、边界语义、递归组合与迁移批次
   - `fulfillment-scope.md` — **协作边界声明**设计与实现边界：盒子之间关系的唯一事实源
-  - `stability-plan.md` — 按 SOLID 分批加固组件的顺序与验收标准
   - `agent-integration.md` — **对外接入面**的设计稿：链路分层、对外契约、身份 / 幂等 / 链级编排与分期
   - `persistence-model.md` — **持久化模型**（讨论稿）：任务与履约的五张表字段、关系与约束
   - `beebox-design.md` — 概念与契约（架构宣言 / 核心契约 / 执行语义 / 当前实现）
   - `beebox-definition-schema.md` — beeBox Definition 数据形状（BoxDeclaration 与装配产物）
   - `beebox-beeline-schema.md` — beeline / Operation 数据形状（Component 声明与装配产物）
   - `beeline.md` — beeline 是什么、为什么住在盒子里
-  - `beeos-gtm.md` — 商业定位 / Catalog / Certification / 飞轮
 
 - **`core/`** — 基础设施内核（只有数据结构，不含业务语义）
   - `__init__.py` — 内核包入口（一行 docstring 声明边界）

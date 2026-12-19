@@ -110,4 +110,3 @@
 |---|---|
 | [agent-integration.md](agent-integration.md) | 接入面的完整设计：链路分层、六个决策、对外契约、分期 |
 | [component-plugin-model.md](../docs/component-plugin-model.md) | 身份闸挂 `op.before` 的机制落点（§1.3.2）、M9 登记（§12.15） |
-| [stability-plan.md](../docs/stability-plan.md) | 三个机制落在哪几个批次 |

@@ -4,7 +4,6 @@
 #   docs/beebox-design.md            — 概念与契约（按当前实现）
 #   docs/beebox-definition-schema.md — beeBox definition 数据形状
 #   docs/beebox-beeline-schema.md    — beeline / Operation 数据形状
-#   docs/beeos-gtm.md                — 商业定位 / GTM 草稿
 #
 # 命令：
 #   make verify-mermaid  # 校验文档里的 mermaid 块结构合法

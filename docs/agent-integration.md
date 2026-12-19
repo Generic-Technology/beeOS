@@ -34,7 +34,6 @@
 | --- | --- |
 | [beebox-design.md](beebox-design.md) | **是什么**：beeBox 是什么概念 |
 | [component-plugin-model.md](component-plugin-model.md) | **是什么**：组件与插件的协议与不变式；**本稿的机制落点登记在那里的 M9** |
-| [stability-plan.md](stability-plan.md) | **什么时候补**：商业稳定性加固的批次顺序 |
 | 这份 | **对外怎么接**：外部调用方看到什么、能做什么、边界在哪 |
 
 **不管的**：盒子的业务语义、判据内容、beeline 的形状、插件协议——

@@ -4,7 +4,7 @@
 > 本稿沿用任务管理与履约执行两层，描述 Runtime 的五张持久化表：字段、关系与约束。
 > 字段、基数、事务边界均供评审，暂不选定数据库或编写建表脚本。
 
-本稿与[稳定性加固计划](./stability-plan.md)、[Agent 接入设计](./agent-integration.md)、
+本稿与[Agent 接入设计](./agent-integration.md)、
 [组件与插件](./component-plugin-model.md)、[协作边界](./fulfillment-scope.md)配套阅读。
 
 ## 0. 设计目标
