@@ -2,8 +2,12 @@
 
 按 [docs/runtime-persistence-model.md](../docs/runtime-persistence-model.md) 实现：
 
-- 单盒直投受理（`intake_direct`）：校验入口契约与投料，一次事务写入
-  任务 + 子项 + 履约单；同一业务申请号重投返回已有单据；
+- 拆解受理（`intake_task`）：一次事务写入任务 + 全部子项 + 已就绪子项的
+  履约单；`pre_item` 串起依赖、`handoff` 声明按上游产出填 `ref:` 字段；
+  同一业务申请号重投返回已有单据；单盒直投（`intake_direct`）是只有一个
+  子项的特例；
+- 就绪调度（`advance_task`）：`pre_item` 全部验收通过的子项才开单；
+  上游完成时在同一事务里把下游就绪子项开单；
 - 履约单执行（`execute_order`）：取得履约单执行互斥锁 → 版本核对 →
   过程记录（一行一次 op 尝试）→ 产出定案 `@finalize_output` →
   结果记录 → 验收 `@acceptance` → 履约单/子项/任务状态收口；
@@ -31,6 +35,11 @@ from runtime.acceptance import apply_acceptance_to_run, evaluate_acceptance
 from runtime.contract import validate_payload
 from runtime.executor import BeelineExecutor
 from runtime.finalize import finalize_output
+from runtime.handoff import (
+    HandoffError,
+    assemble_handoff,
+    validate_handoff_declarations,
+)
 from runtime.models import (
     DECISION_HUMAN_REVIEW,
     AcceptanceStatus,
@@ -273,6 +282,274 @@ class RuntimeService:
     # 单盒直投受理
     # ------------------------------------------------------------------
 
+    def _validate_task_fields(
+        self,
+        *,
+        biz_source: Any,
+        biz_type: Any,
+        biz_id: Any,
+        task_type: Any,
+        task_name: Any,
+        task_content: Any,
+    ) -> dict[str, str]:
+        biz_source = _require_text("biz_source", biz_source)
+        if biz_source not in BIZ_SOURCES:
+            raise IntakeError(
+                f"biz_source 只能是 {' / '.join(BIZ_SOURCES)}，收到 {biz_source!r}"
+            )
+        return {
+            "biz_source": biz_source,
+            "biz_type": _require_text("biz_type", biz_type),
+            "biz_id": _require_text("biz_id", biz_id),
+            "task_type": _require_text("task_type", task_type),
+            "task_name": _require_text("task_name", task_name),
+            "task_content": _require_text("task_content", task_content),
+        }
+
+    @staticmethod
+    def _check_item_graph(items: list[dict[str, Any]]) -> None:
+        """核对拆解图：键唯一、前置存在、不自指、不成环"""
+        keys = [item["item_key"] for item in items]
+        if len(set(keys)) != len(keys):
+            dup = sorted({k for k in keys if keys.count(k) > 1})
+            raise IntakeError(f"item_key 在任务内必须唯一，重复：{dup}")
+        known = set(keys)
+        for item in items:
+            pre = item.get("pre_item") or []
+            if not isinstance(pre, (list, tuple)):
+                raise IntakeError(
+                    f"子项 {item['item_key']!r} 的 pre_item 必须是列表"
+                )
+            for key in pre:
+                if key not in known:
+                    raise IntakeError(
+                        f"子项 {item['item_key']!r} 的前置子项 {key!r} 不在本次拆解里"
+                    )
+                if key == item["item_key"]:
+                    raise IntakeError(f"子项 {item['item_key']!r} 不能依赖自己")
+            handoff = item.get("handoff") or {}
+            if not isinstance(handoff, dict):
+                raise IntakeError(
+                    f"子项 {item['item_key']!r} 的 handoff 必须是「字段 → 上游 item_key」的对象"
+                )
+            for field_name, source_key in handoff.items():
+                if source_key not in pre:
+                    raise IntakeError(
+                        f"子项 {item['item_key']!r} 的 handoff 字段 {field_name!r} "
+                        f"指向 {source_key!r}，但 {source_key!r} 不在它的 pre_item 里——"
+                        "交接来源必须是它明确依赖的前置子项"
+                    )
+
+        # 成环检测（三色 DFS）
+        graph = {
+            item["item_key"]: list(item.get("pre_item") or []) for item in items
+        }
+        color: dict[str, int] = {}
+
+        def _visit(node: str, trail: list[str]) -> None:
+            color[node] = 1
+            for dep in graph[node]:
+                if color.get(dep) == 1:
+                    cycle = trail[trail.index(dep):] + [dep] if dep in trail else [node, dep]
+                    raise IntakeError(
+                        "pre_item 依赖成环：" + " → ".join([*cycle])
+                    )
+                if color.get(dep, 0) == 0:
+                    _visit(dep, trail + [dep])
+            color[node] = 2
+
+        for key in graph:
+            if color.get(key, 0) == 0:
+                _visit(key, [key])
+
+    def intake_task(
+        self,
+        *,
+        biz_source: str,
+        biz_type: str,
+        biz_id: str,
+        task_type: str,
+        task_name: str,
+        task_content: str,
+        items: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        """拆解受理：校验每个子项的入口契约与投料 → 一次事务写入
+        任务 + 全部子项 + 已就绪子项的履约单
+
+        每个 item 必须给出 `item_key` / `box_id` / `box_task` / `payload`，
+        可选 `pre_item`（前置子项的 item_key 列表）、`handoff`
+        （`{目标投料字段: 上游 item_key}`，来源必须在 pre_item 里）、
+        `item_type` / `item_name` / `item_desc` / `expected_result` /
+        `beebox_version` / `beeline_version`。
+
+        - `(biz_source, biz_type, biz_id)` 全局唯一（含逻辑删除）：
+          重投返回已有任务的当前状态，不新建不重跑；
+        - `pre_item` 全部验收通过前不开单（没有前置的子项随受理开出待执行单）；
+        - 投料先过结构契约闸（交接字段由后续接力补齐，此处不算缺）；
+        - 成环、悬空前置、交接来源不是前置子项 → 整份拆解拒绝。
+        """
+        fields = self._validate_task_fields(
+            biz_source=biz_source,
+            biz_type=biz_type,
+            biz_id=biz_id,
+            task_type=task_type,
+            task_name=task_name,
+            task_content=task_content,
+        )
+        if not isinstance(items, list) or not items:
+            raise IntakeError("items 必须是非空列表（至少一个子项）")
+
+        normalized: list[dict[str, Any]] = []
+        for raw in items:
+            if not isinstance(raw, dict):
+                raise IntakeError("items 里每一项必须是对象")
+            item_key = _require_text("item_key", raw.get("item_key"))
+            box_id = _require_text("box_id", raw.get("box_id"))
+            box_task = _require_text("box_task", raw.get("box_task"))
+            pre = raw.get("pre_item") or []
+            if not isinstance(pre, (list, tuple)):
+                raise IntakeError(f"子项 {item_key!r} 的 pre_item 必须是列表")
+            pre = [_require_text("pre_item", key) for key in pre]
+            handoff = raw.get("handoff") or {}
+            normalized.append(
+                {
+                    "item_key": item_key,
+                    "box_id": box_id,
+                    "box_task": box_task,
+                    "payload": raw.get("payload"),
+                    "pre_item": list(pre),
+                    "handoff": dict(handoff) if isinstance(handoff, dict) else handoff,
+                    "item_type": raw.get("item_type"),
+                    "item_name": raw.get("item_name"),
+                    "item_desc": raw.get("item_desc"),
+                    "expected_result": raw.get("expected_result"),
+                    "beebox_version": raw.get("beebox_version"),
+                    "beeline_version": raw.get("beeline_version"),
+                }
+            )
+        self._check_item_graph(normalized)
+
+        item_ids = {item["item_key"]: uuid_module.uuid4() for item in normalized}
+        item_rows: list[dict[str, Any]] = []
+        order_rows: list[dict[str, Any]] = []
+        for item in normalized:
+            item_key = item["item_key"]
+            binding = self._resolve_binding(
+                item["box_id"], item["box_task"],
+                beebox_version=item.get("beebox_version"),
+                beeline_version=item.get("beeline_version"),
+            )
+            task_def = binding.definition.get_task(item["box_task"])
+            if task_def is None:
+                raise IntakeError(
+                    f"box {item['box_id']!r} 不接受 box_task={item['box_task']!r}"
+                )
+            schema = binding.definition.get_schema(task_def.task_schema)
+            if schema is None:
+                raise IntakeError(
+                    f"box {item['box_id']!r} 的 box_task={item['box_task']!r} "
+                    f"引用了不存在的投料 schema {task_def.task_schema!r}"
+                )
+            payload = item["payload"]
+            if not isinstance(payload, dict):
+                raise IntakeError(
+                    f"子项 {item_key!r} 的 payload 必须是对象，收到 {type(payload).__name__}"
+                )
+            handoff = item.get("handoff") or {}
+            if handoff:
+                try:
+                    validate_handoff_declarations(handoff, schema)
+                except HandoffError as exc:
+                    raise IntakeError(f"子项 {item_key!r}：{exc}") from exc
+            errors = validate_payload(
+                payload,
+                schema,
+                schemas=binding.definition.schemas,
+                deferred_fields=list(handoff.keys()),
+            )
+            if errors:
+                raise IntakeError(
+                    f"子项 {item_key!r} 的投料不合结构契约 {schema.id!r}："
+                    + "；".join(errors)
+                )
+
+            item_ext = {"box_task": item["box_task"]}
+            if handoff:
+                item_ext["handoff"] = dict(handoff)
+            item_rows.append(
+                {
+                    "task_item_id": item_ids[item_key],
+                    "item_key": item_key,
+                    "item_type": item["item_type"] or item["box_task"],
+                    "item_name": item["item_name"] or fields["task_name"],
+                    "item_desc": item["item_desc"],
+                    "pre_item": [item_ids[key] for key in item["pre_item"]],
+                    "beebox_id": binding.beebox_id,
+                    "input": self._pack(payload),
+                    "expected_result": (
+                        self._pack(item["expected_result"])
+                        if item["expected_result"] is not None
+                        else None
+                    ),
+                    "item_ext_json": item_ext,
+                    "_order": {
+                        "order_id": uuid_module.uuid4(),
+                        "task_item_id": item_ids[item_key],
+                        "beebox_id": binding.beebox_id,
+                        "beebox_version": binding.beebox_version,
+                        "beeline_id": binding.beeline_id,
+                        "beeline_version": binding.beeline_version,
+                        "order_ext_json": {"box_task": item["box_task"]},
+                    },
+                }
+            )
+
+        task = {
+            "task_id": uuid_module.uuid4(),
+            "task_type": fields["task_type"],
+            "biz_source": fields["biz_source"],
+            "biz_type": fields["biz_type"],
+            "biz_id": fields["biz_id"],
+            "task_name": fields["task_name"],
+            "task_content": fields["task_content"],
+            "task_ext_json": None,
+        }
+        # 只有没有前置的子项随受理开出待执行履约单（就绪 = 前置全部验收通过）
+        for row in item_rows:
+            if row["pre_item"]:
+                continue
+            order_rows.append(row.pop("_order"))
+        for row in item_rows:
+            row.pop("_order", None)
+        result = self.repository.accept_task(
+            task=task, items=item_rows, orders=order_rows
+        )
+        return result
+
+    def _resolve_binding(
+        self,
+        box_id: str,
+        box_task: str,
+        *,
+        beebox_version: Optional[int] = None,
+        beeline_version: Optional[int] = None,
+    ) -> BoxBinding:
+        try:
+            binding = self.resolver(box_id, box_task)
+        except BoxResolutionError as exc:
+            raise IntakeError(str(exc)) from exc
+        if beebox_version is not None and int(beebox_version) != binding.beebox_version:
+            raise IntakeError(
+                f"beebox_version 不一致：调用方要求 v{beebox_version}，"
+                f"当前解析到 {binding.beebox_id}@v{binding.beebox_version}"
+            )
+        if beeline_version is not None and int(beeline_version) != binding.beeline_version:
+            raise IntakeError(
+                f"beeline_version 不一致：调用方要求 v{beeline_version}，"
+                f"当前解析到 {binding.beeline_id}@v{binding.beeline_version}"
+            )
+        return binding
+
     def intake_direct(
         self,
         *,
@@ -293,99 +570,140 @@ class RuntimeService:
         beebox_version: Optional[int] = None,
         beeline_version: Optional[int] = None,
     ) -> dict[str, Any]:
-        """单盒直投：校验入口契约 → 一次事务写入任务 / 子项 / 履约单
+        """单盒直投：只有一个子项、没有前置的拆解受理
 
-        - `(biz_source, biz_type, biz_id)` 全局唯一（含逻辑删除）：
-          重投返回已有任务、首个子项与该子项最新一张履约单，不新建不重跑；
-        - 调用方显式给出的版本必须能解析，否则拒绝受理；
-        - 投料先过结构契约闸（不通过不产生任何单据）。
+        返回 `{created, task, item, order}`；重投返回已有任务的第一个子项
+        与该子项最新一张履约单。
         """
-        biz_source = _require_text("biz_source", biz_source)
-        if biz_source not in BIZ_SOURCES:
-            raise IntakeError(
-                f"biz_source 只能是 {' / '.join(BIZ_SOURCES)}，收到 {biz_source!r}"
-            )
-        biz_type = _require_text("biz_type", biz_type)
-        biz_id = _require_text("biz_id", biz_id)
-        task_type = _require_text("task_type", task_type)
-        task_name = _require_text("task_name", task_name)
-        task_content = _require_text("task_content", task_content)
-        box_id = _require_text("box_id", box_id)
-        box_task = _require_text("box_task", box_task)
-        item_key = _require_text("item_key", item_key)
+        result = self.intake_task(
+            biz_source=biz_source,
+            biz_type=biz_type,
+            biz_id=biz_id,
+            task_type=task_type,
+            task_name=task_name,
+            task_content=task_content,
+            items=[
+                {
+                    "item_key": _require_text("item_key", item_key),
+                    "box_id": box_id,
+                    "box_task": box_task,
+                    "payload": payload,
+                    "item_type": item_type,
+                    "item_name": item_name,
+                    "item_desc": item_desc,
+                    "expected_result": expected_result,
+                    "beebox_version": beebox_version,
+                    "beeline_version": beeline_version,
+                }
+            ],
+        )
+        if result["created"]:
+            return {
+                "created": True,
+                "task": result["task"],
+                "item": result["items"][0],
+                "order": result["orders"][0],
+            }
+        bundle = self.repository.get_intake_bundle(result["task"]["task_id"])
+        return {"created": False, **bundle}
 
-        try:
-            binding = self.resolver(box_id, box_task)
-        except BoxResolutionError as exc:
-            raise IntakeError(str(exc)) from exc
+    # ------------------------------------------------------------------
+    # 就绪判定与开单
+    # ------------------------------------------------------------------
 
-        if beebox_version is not None and int(beebox_version) != binding.beebox_version:
-            raise IntakeError(
-                f"beebox_version 不一致：调用方要求 v{beebox_version}，"
-                f"当前解析到 {binding.beebox_id}@v{binding.beebox_version}"
-            )
-        if beeline_version is not None and int(beeline_version) != binding.beeline_version:
-            raise IntakeError(
-                f"beeline_version 不一致：调用方要求 v{beeline_version}，"
-                f"当前解析到 {binding.beeline_id}@v{binding.beeline_version}"
-            )
+    @staticmethod
+    def _item_box_task(
+        item: dict[str, Any], orders: list[dict[str, Any]]
+    ) -> Optional[str]:
+        ext = item.get("item_ext_json") or {}
+        if isinstance(ext, dict) and ext.get("box_task"):
+            return str(ext["box_task"])
+        for order in reversed(
+            [o for o in orders if o["task_item_id"] == item["task_item_id"]]
+        ):
+            oext = order.get("order_ext_json") or {}
+            if isinstance(oext, dict) and oext.get("box_task"):
+                return str(oext["box_task"])
+        return None
 
-        task_def = binding.definition.get_task(box_task)
-        if task_def is None:
-            raise IntakeError(
-                f"box {box_id!r} 不接受 box_task={box_task!r}"
-            )
-        schema = binding.definition.get_schema(task_def.task_schema)
-        if schema is None:
-            raise IntakeError(
-                f"box {box_id!r} 的 box_task={box_task!r} 引用了不存在的投料 schema "
-                f"{task_def.task_schema!r}"
-            )
-        if not isinstance(payload, dict):
-            raise IntakeError(
-                f"payload 必须是对象，收到 {type(payload).__name__}"
-            )
-        errors = validate_payload(payload, schema, schemas=binding.definition.schemas)
-        if errors:
-            raise IntakeError(
-                f"投料不合结构契约 {schema.id!r}：" + "；".join(errors)
-            )
+    def _unmet_predecessors(
+        self, item: dict[str, Any], items: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        by_id = {row["task_item_id"]: row for row in items}
+        unmet: list[dict[str, Any]] = []
+        for pre_id in item.get("pre_item") or []:
+            upstream = by_id.get(pre_id)
+            if upstream is None or upstream["item_status"] != "completed":
+                unmet.append(upstream or {"task_item_id": pre_id, "item_status": "missing"})
+        return unmet
 
-        packed_input = self._pack(payload)
-        packed_expected = self._pack(expected_result) if expected_result is not None else None
+    def advance_task(self, task_id: Any) -> dict[str, Any]:
+        """把就绪子项开出履约单（`pre_item` 全部验收通过才开单）
 
-        task = {
-            "task_id": uuid_module.uuid4(),
-            "task_type": task_type,
-            "biz_source": biz_source,
-            "biz_type": biz_type,
-            "biz_id": biz_id,
-            "task_name": task_name,
-            "task_content": task_content,
-            "task_ext_json": None,
+        幂等：已有活跃单的子项跳过；任务终态时不做任何事。
+        返回任务当前明细（任务 + 全部子项 + 全部履约单）。
+        """
+        tid = as_uuid(task_id)
+        detail = self.repository.get_task_detail(tid)
+        if detail is None:
+            raise TaskNotFound(f"找不到任务：{task_id}")
+        if detail["task"]["task_status"] in TASK_TERMINAL_STATUSES:
+            return detail
+        now = utcnow()
+        with self.database.transaction() as conn:
+            self._open_ready_orders(tid, now=now, conn=conn)
+        return self.repository.get_task_detail(tid)
+
+    def _open_ready_orders(
+        self,
+        task_id: Any,
+        *,
+        now: datetime,
+        conn: Any,
+    ) -> list[dict[str, Any]]:
+        """为就绪子项开单（调用方负责事务）；前置未完成的永不在这里开单"""
+        items = self.repository.list_items_by_task(task_id, conn=conn)
+        orders = self.repository.list_orders_by_task(task_id, conn=conn)
+        active = {
+            o["task_item_id"]
+            for o in orders
+            if o["order_status"] in ORDER_ACTIVE_STATUSES
         }
-        item = {
-            "task_item_id": uuid_module.uuid4(),
-            "item_key": item_key,
-            "item_type": item_type or box_task,
-            "item_name": item_name or task_name,
-            "item_desc": item_desc,
-            "pre_item": [],
-            "beebox_id": binding.beebox_id,
-            "input": packed_input,
-            "expected_result": packed_expected,
-            "item_ext_json": None,
-        }
-        order = {
-            "order_id": uuid_module.uuid4(),
-            "beebox_id": binding.beebox_id,
-            "beebox_version": binding.beebox_version,
-            "beeline_id": binding.beeline_id,
-            "beeline_version": binding.beeline_version,
-            "order_ext_json": {"box_task": box_task},
-        }
-        result = self.repository.accept_direct(task=task, item=item, order=order)
-        return result
+        task = self.repository.get_task(task_id, conn=conn)
+        if task is None or task["task_status"] in TASK_TERMINAL_STATUSES:
+            return []
+        opened: list[dict[str, Any]] = []
+        for item in items:
+            if item["item_status"] != "pending":
+                continue
+            if item["task_item_id"] in active:
+                continue
+            if self._unmet_predecessors(item, items):
+                continue
+            box_task = self._item_box_task(item, orders)
+            if not box_task:
+                continue
+            try:
+                binding = self.resolver(item["beebox_id"], box_task)
+            except BoxResolutionError:
+                continue
+            order = self.repository.insert_order(
+                {
+                    "order_id": uuid_module.uuid4(),
+                    "task_item_id": item["task_item_id"],
+                    "task_id": item["task_id"],
+                    "beebox_id": binding.beebox_id,
+                    "beebox_version": binding.beebox_version,
+                    "beeline_id": binding.beeline_id,
+                    "beeline_version": binding.beeline_version,
+                    "order_ext_json": {"box_task": box_task},
+                },
+                now=now,
+                conn=conn,
+            )
+            opened.append(order)
+            active.add(item["task_item_id"])
+        return opened
 
     # ------------------------------------------------------------------
     # 履约单执行
@@ -413,6 +731,20 @@ class RuntimeService:
             return state
         if order["order_status"] not in ("pending", "running"):
             raise StateConflict(f"履约单状态不允许执行：{order['order_status']!r}")
+
+        # 依赖闸：pre_item 未全部验收通过的子项不许开跑
+        # （正常开单已拦一次；这里防的是手工/旧数据绕过开单路径的履约单）
+        if item.get("pre_item"):
+            all_items = self.repository.list_items_by_task(item["task_id"])
+            unmet = self._unmet_predecessors(item, all_items)
+            if unmet:
+                raise StateConflict(
+                    "前置子项尚未全部验收通过，不能执行："
+                    + "、".join(
+                        f"{u.get('item_key') or u['task_item_id']}({u['item_status']})"
+                        for u in unmet
+                    )
+                )
 
         # 接管：上次执行者断开时遗留的 running 尝试先置为中断（保留现场）
         if order["order_status"] == "running":
@@ -498,6 +830,41 @@ class RuntimeService:
                 error_code="input_invalid",
                 error_msg=f"子项 input 不是对象：{type(payload).__name__}",
             )
+
+        # 盒间接力：按目标盒子自己声明的 schema 把上游子项产出接到 ref 字段
+        item_ext = item.get("item_ext_json") or {}
+        handoff = item_ext.get("handoff") if isinstance(item_ext, dict) else None
+        if handoff:
+            task_def = binding.definition.get_task(box_task)
+            schema = (
+                binding.definition.get_schema(task_def.task_schema)
+                if task_def is not None
+                else None
+            )
+            if schema is None:
+                return self._fail_order(
+                    oid,
+                    error_code="handoff_failed",
+                    error_msg=f"找不到投料 schema（box_task={box_task!r}）",
+                )
+            try:
+                payload = self._assemble_item_handoff(
+                    item, payload, handoff, schema, binding
+                )
+            except HandoffError as exc:
+                return self._fail_order(
+                    oid, error_code="handoff_failed", error_msg=str(exc)
+                )
+            errors = validate_payload(
+                payload, schema, schemas=binding.definition.schemas
+            )
+            if errors:
+                return self._fail_order(
+                    oid,
+                    error_code="input_invalid",
+                    error_msg="接力后的投料不合结构契约："
+                    + "；".join(errors),
+                )
 
         # 恢复：复用已成功的 op 输出（过程记录里 op_status=succeeded）
         resume_outputs = self._collect_resume_outputs(
@@ -604,6 +971,51 @@ class RuntimeService:
 
         # ---- 验收 @acceptance ----
         return self._run_acceptance(oid, binding, task_run)
+
+    def _assemble_item_handoff(
+        self,
+        item: dict[str, Any],
+        payload: dict[str, Any],
+        handoff: dict[str, str],
+        schema: Any,
+        binding: BoxBinding,
+    ) -> dict[str, Any]:
+        """按 pre_item 上游子项的已验收产出组装交接字段"""
+        items = self.repository.list_items_by_task(item["task_id"])
+        by_key = {row["item_key"]: row for row in items}
+
+        def get_record(source_key: str) -> Optional[dict[str, Any]]:
+            source = by_key.get(source_key)
+            if source is None:
+                return None
+            status = str(source["item_status"] or "")
+            if status != "completed":
+                return {"status": status, "artifact": None}
+            for order in reversed(
+                self.repository.list_orders_by_item(source["task_item_id"])
+            ):
+                if order["order_status"] != "completed":
+                    continue
+                results = [
+                    r
+                    for r in self.repository.list_result_records(order["order_id"])
+                    if r["result_type"] == "artifact"
+                ]
+                if not results:
+                    continue
+                return {
+                    "status": "completed",
+                    "artifact": self._unpack(results[-1]["result_content"]),
+                }
+            return {"status": status, "artifact": None}
+
+        return assemble_handoff(
+            payload,
+            handoff,
+            task_schema=schema,
+            schemas=binding.definition.schemas,
+            get_run=get_record,
+        )
 
     def _locked_version_mismatch(
         self, order: dict[str, Any], binding: BoxBinding
@@ -872,6 +1284,10 @@ class RuntimeService:
             task_targets=[("fulfillment_failed", ("fulfillment_in_progress",))],
         )
 
+    def _all_items_completed(self, task_id: Any, *, conn: Any = None) -> bool:
+        rows = self.repository.list_items_by_task(task_id, conn=conn)
+        return bool(rows) and all(r["item_status"] == "completed" for r in rows)
+
     def _conclude(
         self,
         order_id: Any,
@@ -933,6 +1349,16 @@ class RuntimeService:
                     conn=conn,
                 )
             task_row = current_task
+            if item_to == "completed":
+                # 任务级完成看**全部子项**：还有未完成的子项就留在履约中
+                task_targets = (
+                    [
+                        ("fulfillment_completed", ("fulfillment_in_progress",)),
+                        ("completed", ("fulfillment_completed",)),
+                    ]
+                    if self._all_items_completed(current_order["task_id"], conn=conn)
+                    else []
+                )
             for to_status, from_statuses in task_targets:
                 task_row = self.repository.update_task_status(
                     task_row["task_id"],
@@ -942,6 +1368,9 @@ class RuntimeService:
                     now=at,
                     conn=conn,
                 )
+            if item_to == "completed":
+                # 上游验收通过 → 同事务把下游就绪子项开单
+                self._open_ready_orders(current_order["task_id"], now=at, conn=conn)
         return self.repository.get_state(order_id)
 
     def _fail_order(
@@ -1175,31 +1604,41 @@ class RuntimeService:
                 now=now,
                 conn=conn,
             )
+            _unfinished_task_states = ("fulfillment_in_progress", "fulfillment_failed")
             if approved:
-                self.repository.update_task_status(
-                    current_task["task_id"],
-                    expected_version=current_task["version"],
-                    from_statuses=("fulfillment_in_progress",),
-                    to_status="fulfillment_completed",
-                    now=now,
-                    conn=conn,
-                )
-                refreshed_task = self.repository.get_task(
-                    current_task["task_id"], conn=conn
-                )
-                self.repository.update_task_status(
-                    refreshed_task["task_id"],
-                    expected_version=refreshed_task["version"],
-                    from_statuses=("fulfillment_completed",),
-                    to_status="completed",
-                    now=now,
-                    conn=conn,
-                )
+                task_row = current_task
+                if self._all_items_completed(current_task["task_id"], conn=conn):
+                    task_row = self.repository.update_task_status(
+                        current_task["task_id"],
+                        expected_version=current_task["version"],
+                        from_statuses=_unfinished_task_states,
+                        to_status="fulfillment_completed",
+                        now=now,
+                        conn=conn,
+                    )
+                    self.repository.update_task_status(
+                        task_row["task_id"],
+                        expected_version=task_row["version"],
+                        from_statuses=("fulfillment_completed",),
+                        to_status="completed",
+                        now=now,
+                        conn=conn,
+                    )
+                elif current_task["task_status"] == "fulfillment_failed":
+                    self.repository.update_task_status(
+                        current_task["task_id"],
+                        expected_version=current_task["version"],
+                        from_statuses=("fulfillment_failed",),
+                        to_status="fulfillment_in_progress",
+                        now=now,
+                        conn=conn,
+                    )
+                self._open_ready_orders(current_task["task_id"], now=now, conn=conn)
             else:
                 self.repository.update_task_status(
                     current_task["task_id"],
                     expected_version=current_task["version"],
-                    from_statuses=("fulfillment_in_progress",),
+                    from_statuses=_unfinished_task_states,
                     to_status="fulfillment_failed",
                     now=now,
                     conn=conn,
@@ -1386,6 +1825,18 @@ class RuntimeService:
             raise StateConflict(
                 f"任务已是终态（{task['task_status']}），不能重新履约开单"
             )
+        if item.get("pre_item"):
+            unmet = self._unmet_predecessors(
+                item, self.repository.list_items_by_task(item["task_id"])
+            )
+            if unmet:
+                raise StateConflict(
+                    "前置子项尚未全部验收通过，不能重新履约开单："
+                    + "、".join(
+                        f"{u.get('item_key') or u['task_item_id']}({u['item_status']})"
+                        for u in unmet
+                    )
+                )
         existing = self.repository.get_active_order_for_item(item_id)
         if existing is not None:
             return {
@@ -1399,6 +1850,10 @@ class RuntimeService:
                 f"只有 failed 子项可以重新履约开单（当前 {item['item_status']!r}）"
             )
         previous_orders = self.repository.list_orders_by_item(item_id)
+        if box_task is None:
+            ext = item.get("item_ext_json") or {}
+            if isinstance(ext, dict) and ext.get("box_task"):
+                box_task = ext["box_task"]
         if box_task is None:
             for previous in reversed(previous_orders):
                 ext = previous.get("order_ext_json") or {}

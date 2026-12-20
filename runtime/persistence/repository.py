@@ -187,21 +187,22 @@ class RuntimeRepository:
     # 受理：一次事务写入任务 + 子项 + 履约单
     # ------------------------------------------------------------------
 
-    def accept_direct(
+    def accept_task(
         self,
         *,
         task: dict[str, Any],
-        item: dict[str, Any],
-        order: dict[str, Any],
+        items: list[dict[str, Any]],
+        orders: list[dict[str, Any]],
         now: Optional[datetime] = None,
         conn: Optional[Any] = None,
     ) -> dict[str, Any]:
-        """单盒直投受理
+        """一次事务写入任务 + 全部子项 + 已就绪子项的履约单
 
         - `(biz_source, biz_type, biz_id)` 唯一：已存在（含并发受理）时
-          不新建、不修改，返回已有任务/子项/履约单的当前状态；
-        - 新建时任务直接为 `decomposed`（直投跳过 `created`），
-          子项 `pending`、履约单 `pending`，三行在同一事务提交。
+          不新建、不修改，返回已有任务、全部子项与全部履约单的当前状态；
+        - 新建时任务直接为 `decomposed`（跳过 `created`），子项 `pending`，
+          随受理一起开出的履约单 `pending`，全部行在同一事务提交；
+        - `items` 里的 `pre_item` 必须是**本次受理的子项 id**（调用方先分配 id）。
         """
         now = now or utcnow()
         task_id = as_uuid(task["task_id"])
@@ -233,73 +234,116 @@ class RuntimeRepository:
                 },
             ).fetchone()
             if inserted_task is None:
-                existing = self.find_intake_bundle(
-                    task["biz_source"], task["biz_type"], task["biz_id"], conn=c
-                )
+                existing_task = c.execute(
+                    f"SELECT * FROM {_TASK_TABLE} "
+                    "WHERE biz_source = %s AND biz_type = %s AND biz_id = %s",
+                    (task["biz_source"], task["biz_type"], task["biz_id"]),
+                ).fetchone()
                 return {
                     "created": False,
-                    "task": existing["task"],
-                    "item": existing["item"],
-                    "order": existing["order"],
+                    "task": existing_task,
+                    "items": self.list_items_by_task(existing_task["task_id"], conn=c),
+                    "orders": self.list_orders_by_task(existing_task["task_id"], conn=c),
                 }
 
-            item_row = c.execute(
-                f"""
-                INSERT INTO {_ITEM_TABLE} (
-                    task_item_id, task_id, item_key, item_type, item_name, item_desc,
-                    pre_item, beebox_id, input, expected_result, item_status, version,
-                    item_ext_json, created_at, updated_at, finished_at, is_deleted
-                ) VALUES (
-                    %(task_item_id)s, %(task_id)s, %(item_key)s, %(item_type)s, %(item_name)s,
-                    %(item_desc)s, %(pre_item)s::uuid[], %(beebox_id)s, %(input)s,
-                    %(expected_result)s, 'pending', 0, %(item_ext_json)s,
-                    %(now)s, %(now)s, NULL, false
+            item_rows: list[dict[str, Any]] = []
+            for item in items:
+                item_rows.append(
+                    c.execute(
+                        f"""
+                        INSERT INTO {_ITEM_TABLE} (
+                            task_item_id, task_id, item_key, item_type, item_name, item_desc,
+                            pre_item, beebox_id, input, expected_result, item_status, version,
+                            item_ext_json, created_at, updated_at, finished_at, is_deleted
+                        ) VALUES (
+                            %(task_item_id)s, %(task_id)s, %(item_key)s, %(item_type)s,
+                            %(item_name)s, %(item_desc)s, %(pre_item)s::uuid[], %(beebox_id)s,
+                            %(input)s, %(expected_result)s, 'pending', 0, %(item_ext_json)s,
+                            %(now)s, %(now)s, NULL, false
+                        )
+                        RETURNING *
+                        """,
+                        {
+                            "task_item_id": as_uuid(item["task_item_id"]),
+                            "task_id": task_id,
+                            "item_key": item["item_key"],
+                            "item_type": item["item_type"],
+                            "item_name": item["item_name"],
+                            "item_desc": item.get("item_desc"),
+                            "pre_item": [as_uuid(v) for v in (item.get("pre_item") or [])],
+                            "beebox_id": item["beebox_id"],
+                            "input": _jsonb(item.get("input")),
+                            "expected_result": _jsonb(item.get("expected_result")),
+                            "item_ext_json": _jsonb(item.get("item_ext_json")),
+                            "now": now,
+                        },
+                    ).fetchone()
                 )
-                RETURNING *
-                """,
-                {
-                    "task_item_id": as_uuid(item["task_item_id"]),
-                    "task_id": task_id,
-                    "item_key": item["item_key"],
-                    "item_type": item["item_type"],
-                    "item_name": item["item_name"],
-                    "item_desc": item.get("item_desc"),
-                    "pre_item": [as_uuid(v) for v in (item.get("pre_item") or [])],
-                    "beebox_id": item["beebox_id"],
-                    "input": _jsonb(item.get("input")),
-                    "expected_result": _jsonb(item.get("expected_result")),
-                    "item_ext_json": _jsonb(item.get("item_ext_json")),
-                    "now": now,
-                },
-            ).fetchone()
 
-            order_row = c.execute(
-                f"""
-                INSERT INTO {_ORDER_TABLE} (
-                    order_id, task_item_id, task_id, beebox_id, beebox_version,
-                    beeline_id, beeline_version, order_status, version,
-                    order_ext_json, created_at, updated_at, started_at, finished_at, is_deleted
-                ) VALUES (
-                    %(order_id)s, %(task_item_id)s, %(task_id)s, %(beebox_id)s, %(beebox_version)s,
-                    %(beeline_id)s, %(beeline_version)s, 'pending', 0,
-                    %(order_ext_json)s, %(now)s, %(now)s, NULL, NULL, false
+            order_rows: list[dict[str, Any]] = []
+            for order in orders:
+                order_rows.append(
+                    c.execute(
+                        f"""
+                        INSERT INTO {_ORDER_TABLE} (
+                            order_id, task_item_id, task_id, beebox_id, beebox_version,
+                            beeline_id, beeline_version, order_status, version,
+                            order_ext_json, created_at, updated_at, started_at, finished_at, is_deleted
+                        ) VALUES (
+                            %(order_id)s, %(task_item_id)s, %(task_id)s, %(beebox_id)s,
+                            %(beebox_version)s, %(beeline_id)s, %(beeline_version)s, 'pending', 0,
+                            %(order_ext_json)s, %(now)s, %(now)s, NULL, NULL, false
+                        )
+                        RETURNING *
+                        """,
+                        {
+                            "order_id": as_uuid(order["order_id"]),
+                            "task_item_id": as_uuid(order["task_item_id"]),
+                            "task_id": task_id,
+                            "beebox_id": order["beebox_id"],
+                            "beebox_version": int(order["beebox_version"]),
+                            "beeline_id": order["beeline_id"],
+                            "beeline_version": int(order["beeline_version"]),
+                            "order_ext_json": _jsonb(order.get("order_ext_json")),
+                            "now": now,
+                        },
+                    ).fetchone()
                 )
-                RETURNING *
-                """,
-                {
-                    "order_id": as_uuid(order["order_id"]),
-                    "task_item_id": as_uuid(item["task_item_id"]),
-                    "task_id": task_id,
-                    "beebox_id": order["beebox_id"],
-                    "beebox_version": int(order["beebox_version"]),
-                    "beeline_id": order["beeline_id"],
-                    "beeline_version": int(order["beeline_version"]),
-                    "order_ext_json": _jsonb(order.get("order_ext_json")),
-                    "now": now,
-                },
-            ).fetchone()
 
-            return {"created": True, "task": inserted_task, "item": item_row, "order": order_row}
+            return {
+                "created": True,
+                "task": inserted_task,
+                "items": item_rows,
+                "orders": order_rows,
+            }
+
+    def accept_direct(
+        self,
+        *,
+        task: dict[str, Any],
+        item: dict[str, Any],
+        order: dict[str, Any],
+        now: Optional[datetime] = None,
+        conn: Optional[Any] = None,
+    ) -> dict[str, Any]:
+        """单盒直投受理：任务 + 唯一子项 + 一张履约单，同事务提交
+
+        返回 `{created, task, item, order}`；重投时按业务唯一键返回已有单据
+        （已有任务可能被拆成多个子项，这里仍返回首个子项与该子项最新一张履约单）。
+        """
+        order = {**order, "task_item_id": order.get("task_item_id", item["task_item_id"])}
+        result = self.accept_task(
+            task=task, items=[item], orders=[order], now=now, conn=conn
+        )
+        if result["created"]:
+            return {
+                "created": True,
+                "task": result["task"],
+                "item": result["items"][0],
+                "order": result["orders"][0],
+            }
+        bundle = self.get_intake_bundle(result["task"]["task_id"], conn=conn)
+        return {"created": False, **bundle}
 
     # ------------------------------------------------------------------
     # 受控更新（乐观锁 + 允许的原状态）

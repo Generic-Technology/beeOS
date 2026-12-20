@@ -6,7 +6,7 @@ runtime.queen - Queen 决策（bounded autonomy）
 以前这里写死了 `refund_amount >` —— 一个**退款类的业务词躺在 runtime 里**。
 后果不只是"脏"：
 
-- 六只盒子声明的升级规则（`build_failed == true`、`rollback_ready == false`、
+- 各盒子声明的升级规则（`build_failed == true`、`rollback_ready == false`、
   `open_defect_count > 0`……）**一条都没被求值过**——
   规则在盒子里，runtime 不看；
 - escalate 永远落 `rejected` → **`waiting_external` 从来没被走到过**

@@ -106,7 +106,7 @@ class Component(BaseModel):
     - 谁来实现我（`handler`）
 
     `next` 是**控制流**（执行顺序），`input_from` 是**数据来源**（声明）。
-    这两件事在现有盒子里确实不同：`wms_design` 的 `check_consistency`
+    这两件事确实不同：某只盒子的 `check_consistency`
     声明的数据来源是 `generate_design_elements`，而执行时喂给它的是
     `verify_coverage` 的产出（两者形状相同，所以看不出差别）。
     所以装配器**分别**校验这两条边，不合并。
@@ -245,7 +245,7 @@ class BoxDeclaration(BaseModel):
     # 变成「没声明触发条件」——新协议最大的卖点是「装配期就报错」，
     # 结果它自己在第一道门上就把拼错的字段吞了。
     #
-    # 这不是假设：迁 `wms_requirement` 时它真的发生过一次——
+    # 这不是假设：迁移一只旧盒子的声明时它真的发生过一次——
     # 旧文件里 `trigger=(` 顶格写歪了，转换时认不出来，
     # 结果**触发条件整段消失**，差分比对当场抓到（触发条件 null）。
     # 如果差分没跑，那就是一只「看起来装好了、其实少了半截」的盒子。

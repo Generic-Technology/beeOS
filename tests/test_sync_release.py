@@ -58,7 +58,7 @@ def _target(tmp_path) -> pathlib.Path:
 
 def test_new_files_are_counted_as_added_not_lost(sync_mod, tmp_path):
     """新盒子 = 凭空长出来的文件，必须计入「新增」，不能报 0"""
-    stage = _stage(tmp_path, {f"boxes/wms_analysis/f{i}.py": "x" for i in range(28)})
+    stage = _stage(tmp_path, {f"boxes/example_box/f{i}.py": "x" for i in range(28)})
     target = _target(tmp_path)
 
     stats, stale = sync_mod.sync(stage, target)
@@ -66,7 +66,7 @@ def test_new_files_are_counted_as_added_not_lost(sync_mod, tmp_path):
     assert stats["added"] == 28
     assert stats["updated"] == 0
     assert stale == []
-    assert (target / "boxes" / "wms_analysis" / "f0.py").exists()
+    assert (target / "boxes" / "example_box" / "f0.py").exists()
 
 
 def test_a_changed_file_is_counted_as_updated(sync_mod, tmp_path):

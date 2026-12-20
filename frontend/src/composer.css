@@ -27,7 +27,6 @@
 .bee-composer .composer-actions,
 .bee-composer .composer-caption,
 .bee-composer .composer-drop > div,
-.bee-composer .composer-relay,
 .bee-composer [role="alert"],
 .bee-composer button {
   display: flex;
@@ -193,7 +192,6 @@
   align-items: start;
 }
 
-.bee-composer .composer-relay,
 .bee-composer [role="alert"] {
   padding: 10px 12px;
   border-radius: 6px;
@@ -202,10 +200,6 @@
   font-size: 13px;
   overflow-wrap: anywhere;
   margin-bottom: 8px;
-}
-
-.bee-composer .composer-relay {
-  flex-wrap: wrap;
 }
 
 .bee-composer [role="alert"] {

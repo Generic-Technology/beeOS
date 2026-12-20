@@ -59,7 +59,7 @@ python -m pytest tests/ -q
 
 当前仓库**不包含业务盒子**：旧 WMS 7 只盒子与小票盒已整体移除，
 `boxes/` 只剩下包入口，`BOX_REGISTRY` 为空。
-新的盒子（从 wxzm 起）将按新设计、用 `scripts/new_box.py` 脚手架重建。
+新的盒子将按新设计、用 `scripts/new_box.py` 脚手架重建。
 
 配置模型后启动看板：
 
@@ -109,7 +109,7 @@ flowchart LR
 当前 Python 项目版本为 `0.1.0`，接口与声明仍在演进。盒子声明中的 `live` 是项目内部的成熟度标记，不代表生产认证或 SLA 承诺。
 
 - **可本地验证**：契约校验、盒内执行、验收、人工等待与恢复、盒间交接、JSONL 记录、PostgreSQL 五张持久化表（单盒直投、履约单生命周期、过程/结果记录、人工判定接回、故障接管、CAS 对象存储）、CLI / Web 看板和只读体检台。
-- **生产接入仍需补齐**：Web 看板尚无认证；任务同步执行。新持久化入口在 `/api/tasks` 与 `/api/orders/*`，旧看板列表与 `/api/trigger` 仍走 JSONL 存储。请仅在可信本地环境启动体验服务。
+- **生产接入仍需补齐**：Web 看板尚无认证；任务同步执行。新持久化入口在 `/api/tasks`（单盒直投或 `items` 拆解受理）与 `/api/orders/*`，支持 `task_item` 图（`pre_item` 依赖与 `handoff` 盒间接力）；旧看板列表与 `/api/trigger` 仍走 JSONL 存储（`/api/trigger` 已废弃）。请仅在可信本地环境启动体验服务。
 - **尚未完成**：补偿反向操作、独立发布与版本实体、第三方盒子安装与隔离、盒子市场及商业认证体系。
 - **业务验证边界**：当前仓库没有已注册的业务盒子，框架自检通过不代表任何具体业务已交付。
 
@@ -198,7 +198,7 @@ Python 测试验证服务与数据契约，Playwright 测试使用构建后的�
 
 - **`boxes/`** — 业务履约盒子（产品层）。**当前没有已注册盒子**：
   旧 WMS 7 只盒子与小票盒已移除，只剩包入口 `__init__.py`。
-  后续盒子（从 wxzm 起）按新设计用 `scripts/new_box.py` 重建并登记。
+  后续盒子按新设计用 `scripts/new_box.py` 重建并登记。
 
   每只新盒子：`__init__.py` / `schemas.py` / `definition.py` / `runner.py`
     / `measure.py` / `beeline.py` / `README.md`
@@ -229,7 +229,7 @@ Python 测试验证服务与数据契约，Playwright 测试使用构建后的�
   - `resume.py` — 「等外部」的履约怎么回来（转人工后由人接回去）
   - `images.py` — 图片格式归一（HEIC → JPEG，模型接口才收得下）
   - `store.py` — TaskRunStore（JSONL 持久化 + 查询，旧 runtime 记录）
-  - `service.py` — 新持久化 runtime 服务：单盒直投、履约单执行、人工判定与接管
+  - `service.py` — 新持久化 runtime 服务：单盒直投、拆解受理（`task_item` 图与就绪调度）、盒间接力、履约单执行、人工判定与接管
   - `database.py` — PostgreSQL 连接、按版本迁移、履约单执行互斥锁
   - `repository.py` — 五张持久化表的读写与乐观锁受控更新
   - `statuses.py` — 五张表的枚举与内置操作标识
@@ -245,7 +245,7 @@ Python 测试验证服务与数据契约，Playwright 测试使用构建后的�
 - **`kanban/`** — 运行面板（CLI + Web + task 投料口）
   - `cli.py` — CLI 看板（`python -m kanban.cli`）
   - `web.py` — HTTP 服务（`python -m kanban.web`），提供 JSON API 并托管前端构建产物
-  - `trigger.py` — 投料口（`BOX_REGISTRY` + `trigger_task`：校验 → 执行 → 验收 → 落盘）
+  - `trigger.py` — 投料口（`BOX_REGISTRY`；`trigger_task_direct` / `trigger_task_plan` 走五张表，`trigger_task` 为旧 JSONL 路径）
   - `catalog.py` — 把注册表里的材料攒成「一只盒子」（体检台的数据源）
 
 - **`access/`** — 对外接入面（与 `kanban/` / `workshop/` 平级）：
@@ -287,7 +287,7 @@ Python 测试验证服务与数据契约，Playwright 测试使用构建后的�
     `test_packaged_application.py` / `test_plugin_execution_record.py` /
     `test_queen_escalation_plugin.py` / `test_recursive_composition.py` /
     `test_runtime_persistence.py` / `test_runtime_plugins.py` /
-    `test_runtime_service.py`
+    `test_runtime_service.py` / `test_task_graph.py`
   - 看板：`test_kanban.py` / `test_web_kanban.py` / `test_task_panel.py` /
     `test_workshop.py`
   - 部署与文档：`test_docs_match_code.py`（本文档引用的每个路径都真实存在）/

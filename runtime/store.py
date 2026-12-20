@@ -172,14 +172,10 @@ def task_run_to_record(
         # 为什么不平铺在 op_trace 的每一项里：见 _plugin_trace 的说明——
         # **准入闸拦下的那一跳没有 op 记录**，内嵌会把它一起丢掉。
         "plugin_trace": _plugin_trace(task_run),
-        # 业务对象标识：归档按它把履约归到工作单元（需求 / 运维任务）。
+        # 业务对象标识：归档按它把履约归到工作单元（同一件任务）。
         # 索引字段——它在 payload 里刨不出来，所以必须是记录的一等公民。
         "subject_ref": task_run.identity.subject_ref,
-        # 这条链的标识（哪条链上的一跳）。链的编排方声明，盒子自己不知道。
-        "chain_ref": task_run.identity.chain_ref,
-        "chain_kind": task_run.identity.chain_kind,
-        # 业务对象的种类：只有 ref 不够——需求号和运维事件号可能撞号，
-        # 撞了分不出「这条需求的一次运维」和「一个运维事件」。
+        # 业务对象的种类：只有 ref 不够——不同种类的业务对象可能撞号。
         "subject_kind": task_run.identity.subject_kind,
         "status": task_run.status.value,
         "acceptance_status": acceptance_status,

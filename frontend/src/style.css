@@ -28,7 +28,7 @@ time,.sync,.donut { font-variant-numeric: tabular-nums }
 #root { display:flex; flex-direction:column; height:100vh; height:100dvh; min-height:655px }
 .app-head, .brand, .sync, .workshop, .tool, .panel-head, .panel-head h2, .action, .secondary,
 .tabs, .search-row, .search-row label, .task-meta, .run-header>div, .badge, .choice-bar,
-.filter-tag, .mode, .mode button, .scope-picker, .report-actions, .drawer>div, .toast, .decision>div {
+.filter-tag, .report-actions, .drawer>div, .toast, .decision>div {
   display:flex; align-items:center;
 }
 .app-head {
@@ -79,9 +79,9 @@ time,.sync,.donut { font-variant-numeric: tabular-nums }
 .search-row label:first-child { flex:1; background:#fafcfd }
 .search-row input { font-size:13px; border:0; min-width:0; width:100%; padding:0; color:#263b47; background:none }
 .search-row input::placeholder { color:#8595a1 }
-.select-icon, .scope-picker { position:relative }
+.select-icon { position:relative }
 .select-icon.active { background:var(--active); color:var(--brand) }
-.select-icon select,.scope-picker select { opacity:0; inset:0; width:100%; height:100%; position:absolute; cursor:pointer }
+.select-icon select { opacity:0; inset:0; width:100%; height:100%; position:absolute; cursor:pointer }
 .order-row,.task-row { text-align:left; width:100%; padding:15px 18px; display:grid; gap:7px 10px; border-bottom:1px solid var(--line) }
 .task-row { grid-template-columns:8px 1fr }
 .task-text { overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; line-height:21px; font-weight:500; overflow-wrap:anywhere }
@@ -101,14 +101,9 @@ time,.sync,.donut { font-variant-numeric: tabular-nums }
 }
 .list-caption { padding:12px 18px 0; color:var(--muted); font-size:12px }
 .filter-tag { padding:4px 15px; justify-content:space-between; background:var(--active); color:var(--brand); font-size:13px }
-.filter-tag span,.access-line>span,.scope-picker span { text-overflow:ellipsis; white-space:nowrap; overflow:hidden }
+.filter-tag span,.access-line>span { text-overflow:ellipsis; white-space:nowrap; overflow:hidden }
 .fulfillment .panel-head,.access .panel-head { border-bottom:1px solid var(--line) }
 .fulfillment.maximized { position:fixed; inset:8px; z-index:8; box-shadow:0 0 0 10px #dce5e9 }
-.scope-picker { gap:7px; max-width:200px; min-width:0; padding:5px 9px; border-radius:5px; font-size:13px; color:#475e6c; background:#f2f6f8 }
-.mode { margin-left:auto; background:#eff3f5; padding:3px; border-radius:6px }
-.mode button { gap:6px; padding:0 10px; height:26px; font-size:12px; font-weight:540; color:#627581 }
-.mode button svg { width:15px; height:15px }
-.mode [aria-pressed=true] { background:white; box-shadow:0 1px 3px #1434431f; color:var(--brand); border-radius:4px }
 .canvas { position:relative; flex:1; min-height:0; display:flex; flex-direction:column; background:#fbfdfd }
 .choice-bar { padding:12px 14px 2px; justify-content:space-between; z-index:1 }
 .choice-bar .secondary { font-size:12px; gap:7px; height:30px; padding:0 9px; box-shadow:0 1px 2px #27384409 }
@@ -179,7 +174,6 @@ time,.sync,.donut { font-variant-numeric: tabular-nums }
   .workspace { grid-template-columns:245px minmax(0,1fr) 275px }
   .panel-head { gap:8px; padding:0 12px }
   .report { padding-inline:12px }
-  .mode button span { display:none }
   .access-line { grid-template-columns:1fr 1.3fr 98px 73px; padding:0 10px; gap:6px }
   .access-line>svg { display:none }
   .tabs { padding:0 12px; gap:16px }
@@ -193,7 +187,6 @@ time,.sync,.donut { font-variant-numeric: tabular-nums }
   .workspace>section, .middle { flex:1 }
   .workspace:not(.section-0)>.tasks,.workspace:not(.section-1)>.middle,.workspace:not(.section-2)>.evaluation { display:none }
   .tabs { gap:24px }
-  .scope-picker { max-width:165px }
   .result-summary { grid-template-columns:64px 1fr 1fr }
 }
 @media (max-width:560px) {
@@ -208,8 +201,6 @@ time,.sync,.donut { font-variant-numeric: tabular-nums }
   .access-line>:nth-child(3) { display:none }
   .fulfillment .panel-head { gap:5px; padding:0 9px }
   .fulfillment .panel-head h2 { gap:4px; font-size:14px }
-  .scope-picker { padding:5px 6px; font-size:12px; gap:2px }
-  .mode button { padding:0 6px }
   .panel-head h2 svg { width:16px }
   .panel-head { height:48px }
   .toast { width:90% }

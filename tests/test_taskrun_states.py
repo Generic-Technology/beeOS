@@ -147,7 +147,7 @@ class TestRetrying:
     def test_an_op_that_declares_forbidden_is_not_retried(self):
         """**有副作用的 op 不许重试**——重放会重复做事
 
-        开发盒的 dev_code 会提交到 WMS 仓：重放一次 = 两个 commit。
+        有副作用的 op（例如提交代码）：重放一次 = 两个 commit。
         所以它声明 forbidden，runtime 就不许重试它。
         """
         result, runner = _run(
@@ -306,7 +306,7 @@ class TestWaitingExternal:
         store = TaskRunStore(path=tmp_path / "runs.jsonl")
         task_run = self._parked_run()
         store.append(
-            task_run, box_id="wms_development_box",
+            task_run, box_id="sample_box",
             acceptance_status="rejected",
             acceptance_detail=[{
                 "metric": "review_coverage", "outcome": "failed", "passed": False,
@@ -325,7 +325,7 @@ class TestWaitingExternal:
         store = TaskRunStore(path=tmp_path / "runs.jsonl")
         task_run = self._parked_run()
         store.append(
-            task_run, box_id="wms_development_box",
+            task_run, box_id="sample_box",
             acceptance_status="rejected",
             acceptance_detail=[{
                 "metric": "review_coverage", "outcome": "failed", "passed": False,

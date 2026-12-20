@@ -4,8 +4,8 @@
 以前要改，因为：
 - 产出形态靠「result 里有没有 nodes」猜，猜错就把一只盒子的产出
   渲染成另一只盒子的形状，而且不报错
-- /api/structure 写死了 wms_requirement_box + capture_business_requirement，
-  调用方必须知道某一只盒子的 task 类型名
+- /api/structure 曾经写死某一只盒子的 task 类型名，
+  调用方必须知道那只盒子的 task 名字
 
 这组测试盯住契约本身：契约一旦退化回硬编码，这里就红。
 """
@@ -283,7 +283,7 @@ class TestExceptionConditionsAreReachable:
     **不同的字段**——守卫验的是它自己那套解析，于是放行了一条
     实际永远不触发的规则。
 
-    已犯过：wms_analysis_box 的
+    已犯过：某只盒子的
     "gap_count > 0 and next_requirement_seed == ''"
     守卫解析出 `gap_count`（存在）→ 放行；
     实际解析先撞上 `==`，字段变成
@@ -407,7 +407,7 @@ class TestSkeletonIsHonest:
         字段的话，那只是一行声明；真跑一遍红，才知道这条声明是真的。
 
         **为什么用一只合成盒，而不是某只现役盒子**：
-        原来拿 `wms_ops_box` 当样例，但它后来把腿实现了（maturity=live），
+        原来拿一只现役盒子当样例，但它后来把腿实现了（maturity=live），
         于是这条守卫变成在验一只**live 盒子的判据**，跟「未实现」半点关系没有——
         而且它会随现役盒子的行为变化而漂（ops 盒判据一改就红）。
         「未实现」这件事一旦没有任何盒子再声明，这条保证就静默消失了。

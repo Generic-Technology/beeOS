@@ -1,20 +1,22 @@
 """
 runtime.handoff - 盒间接力：把上游盒子的产出接到下游盒子的投料里
 
-**为什么要有这个**：6 只盒子之间原本**没有任何数据通道**——
+**为什么要有这个**：盒子之间**没有任何数据通道**——
 看板上的交接边只是箭头，投料要人手工把上一只盒子的产出 copy 进
-下一只盒的 payload。于是「一条需求走完全链」只能靠人操作，
+下一只盒的 payload。于是「一条任务走完多个子项」只能靠人操作，
 而且每次手工 copy 的形状可能不一样（少拷一个字段、下游照样收）。
 
-**它做什么**：`handoff` 声明「目标投料的哪个字段 ← 上游哪次履约的产出」，
+**它做什么**：`handoff` 声明「目标投料的哪个字段 ← 上游哪份产出」，
 本模块按目标盒子**自己声明的** schema 把上游产出校验一遍再接上。
+在五张表的持久化路径里，来源是同一任务下 `pre_item` 指向的上游子项的
+已验收产出（见 `runtime/service.py`）；旧的 JSONL 路径传的是上游
+`task_run_id`。两种来源在 `get_run` 钩子之后是同一个形状：
+`{"status": ..., "artifact": ...}`。
 
 **形状由消费者声明**：目标盒的投料 schema 里 `ref:<schema_id>` 指向
-哪个 schema，就用哪个 schema 校验上游产出。所以 dev 盒校验的是
-「设计包是不是满足 **dev 声明的** 那份形状」，不是「设计盒产出什么就收什么」。
+哪个 schema，就用哪个 schema 校验上游产出。
 
-**本模块不含业务知识**：它不知道设计包长什么样、也不知道 WMS 是什么。
-形状从参数进来，产出从 store 进来。
+**本模块不含业务知识**：形状从参数进来，产出从调用方解析后的记录进来。
 """
 
 from __future__ import annotations
@@ -39,6 +41,33 @@ def _resolve_ref(schema_id: str, schemas: Any) -> Optional[SchemaDef]:
         if isinstance(s, SchemaDef) and s.id == schema_id:
             return s
     return None
+
+
+def validate_handoff_declarations(
+    handoff: Optional[dict[str, str]],
+    task_schema: SchemaDef,
+) -> None:
+    """投料前核对交接声明本身：字段存在、是 ref: 类型
+
+    跟 `assemble_handoff` 用同一套判据；拆出来是为了在受理时就能拒绝
+    一份根本接不上的交接，而不是等上游跑完才失败。
+    """
+    if not handoff:
+        return
+    fields = {f.name: f for f in task_schema.fields}
+    for field_name in handoff:
+        if field_name not in fields:
+            raise HandoffError(
+                f"handoff 指向的字段 {field_name!r} 不在 task_schema "
+                f"{task_schema.id!r} 里（现有字段：{sorted(fields)}）"
+            )
+        field = fields[field_name]
+        if not field.type.startswith("ref:"):
+            raise HandoffError(
+                f"handoff 只能填 ref: 类型的字段，{field_name!r} 是 "
+                f"{field.type!r}。普通字段自己传——"
+                f"让交接通道去猜它该接上游的哪一块，就是在猜业务约定"
+            )
 
 
 def assemble_handoff(

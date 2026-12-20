@@ -1,6 +1,6 @@
 """runtime.persistence.cas - 内容寻址对象存储（docs/runtime-persistence-model.md §7.1）
 
-- 大对象与二进制（小票照片、附件等）写入 `BEEOS_ARTIFACT_DIR` 下的 CAS；
+- 大对象与二进制（图片、附件等）写入 `BEEOS_ARTIFACT_DIR` 下的 CAS；
 - 引用形状：`{"kind":"cas","sha256":"<64 位十六进制>","size":12345,"media_type":"..."}`；
 - 写入顺序：临时文件 → 校验 SHA-256 → 原子重命名进 CAS → 由数据库事务提交引用；
 - 读取时核对摘要与大小，缺失或损坏显式报错；

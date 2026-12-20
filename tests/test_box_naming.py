@@ -1,10 +1,9 @@
 """tests.test_box_naming - 盒子目录名 ↔ box_id 的命名守卫
 
 **为什么要有这条**：目录名曾经和盒子对不上——
-`boxes/modeling` 里住的是 `wms_design_box`，`boxes/requirement_capture` 里住的是
-`wms_requirement_box`。而 `boxes/modeling` 这个名字还**在骗人**：
-它不是通用设计盒，它的 `domain.py` 里是 31 处 WMS 专属词表，
-2 条判据也只对 WMS 有意义。
+目录叫 `modeling` 的里面住着一只不相干的盒子，名字**在骗人**：
+它不是通用设计盒，它的 `domain.py` 里是别家用典的词表，
+判据也只对那一家的业务有意义。
 
 **目录名是给人看的**——它得说清这只盒子是什么盒。
 「名字该跟着事实走」这条，在看板层已经犯过一次
@@ -64,8 +63,8 @@ def _imports_module(tree: ast.AST, module: str) -> bool:
 def _package_of(box_id: str) -> str:
     """这只盒子住在哪个包里（从装载函数的 __module__ 读，不另立映射表）"""
     loader = BOX_REGISTRY[box_id][0]
-    module = loader.__module__          # 例：boxes.wms_design.definition
-    return module.split(".")[1]         # 例：wms_design
+    module = loader.__module__          # 例：boxes.sample_box.definition
+    return module.split(".")[1]         # 例：sample_box
 
 
 class TestTheDirectoryNameMatchesTheBox:

@@ -19,7 +19,7 @@ kanban/
   web.py        # HTTP 服务、JSON API 和静态文件托管
   dist/         # Vite 构建产物，不入库
   trigger.py    # task 投料口（BOX_REGISTRY + trigger_task：校验 → 执行 → 验收 → 落盘）
-frontend/       # React + TypeScript 四区控制台与只读体检台，拓扑使用 Three.js
+frontend/       # React + TypeScript 四区控制台与只读体检台，盒子目录（Topology）使用 Three.js
 runtime/
   store.py      # TaskRunStore（JSONL 持久化 + 查询 + view 过滤）
 ```

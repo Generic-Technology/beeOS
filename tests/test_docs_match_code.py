@@ -101,6 +101,12 @@ RETIRED_NAMES = (
     "derive_wiring",
     "WiringView",
     "core.wiring",
+    # ---- 2026-12-20：链归属字段（旧 JSONL 路径的链概念）退休 ----
+    #
+    # 流转由任务自己的 `task_item` 图（`pre_item`）与就绪开单给出；
+    # 记录上不再挂「属于哪条链」的字段（`beebox_id` / `pre_item` 已够表达）。
+    "chain_ref",
+    "chain_kind",
     # ---- 2026-11-06 改名：协作边界 domain → fulfillment_scope ----
     #
     # 「域」这个名字让位给**真正的 domain**——

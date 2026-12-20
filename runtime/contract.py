@@ -235,18 +235,28 @@ def _check_field(
 
 
 def _check_schema(
-    value: Any, schema: SchemaDef, path: str, errors: list[str], schemas: Any = None
+    value: Any,
+    schema: SchemaDef,
+    path: str,
+    errors: list[str],
+    schemas: Any = None,
+    deferred_fields: Any = (),
 ) -> None:
-    """按一个 SchemaDef 校验一份值（ref: 深校验的落点）"""
+    """按一个 SchemaDef 校验一份值（ref: 深校验的落点）
+
+    `deferred_fields` 只作用于**当前这一层 schema** 的顶层字段：这些字段的值
+    由后续步骤（盒间接力）补齐，此刻缺着不算缺——但若已经给了值，照旧校验。
+    """
     if not isinstance(value, dict):
         errors.append(
             f"{path}: expected object matching {schema.id}, "
             f"got {type(value).__name__}"
         )
         return
+    deferred = set(deferred_fields or ())
     for field in schema.fields:
         if field.name not in value:
-            if field.required:
+            if field.required and field.name not in deferred:
                 errors.append(_missing_field_error(path, field))
             continue
         _check_field(field, value[field.name], f"{path}.{field.name}", errors, schemas)
@@ -257,7 +267,13 @@ def _check_schema(
 # ============================================================
 
 
-def validate_payload(payload: Any, schema: SchemaDef, *, schemas: Any = None) -> list[str]:
+def validate_payload(
+    payload: Any,
+    schema: SchemaDef,
+    *,
+    schemas: Any = None,
+    deferred_fields: Any = (),
+) -> list[str]:
     """按业务 schema 校验投料 payload
 
     Args:
@@ -267,6 +283,8 @@ def validate_payload(payload: Any, schema: SchemaDef, *, schemas: Any = None) ->
             用来解析 `ref:<schema_id>`。
             **不传就等于放弃校验 ref 字段**——所以本模块选择
             「ref 解析不到就报错」，逼调用方把它交出来。
+        deferred_fields: 顶层字段里由后续步骤（如接力）补齐的字段名；
+            它们缺着不算缺，但给了值仍要过校验。
 
     Returns:
         错误描述列表；空列表 = 通过结构契约
@@ -276,9 +294,10 @@ def validate_payload(payload: Any, schema: SchemaDef, *, schemas: Any = None) ->
     if not isinstance(payload, dict):
         return [f"payload: expected object, got {type(payload).__name__}"]
 
+    deferred = set(deferred_fields or ())
     for field in schema.fields:
         if field.name not in payload:
-            if field.required:
+            if field.required and field.name not in deferred:
                 errors.append(_missing_field_error("", field))
             continue
         _check_field(field, payload[field.name], field.name, errors, schemas)

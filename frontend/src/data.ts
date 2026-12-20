@@ -71,8 +71,7 @@ export function useSelection() {
 }
 
 export function inTask(run: Run, task: Task) {
-  const kind = run.chain_ref ? run.chain_kind : run.subject_kind
-  return (run.chain_ref || run.subject_ref) === task.ref && (kind || '') === task.kind
+  return (run.subject_ref || '') === task.ref && (run.subject_kind || '') === task.kind
 }
 
 export function project(data: Dashboard, route: Selection) {

@@ -70,8 +70,6 @@ export type Run = State & {
   originator?: string
   subject_ref?: string | null
   subject_kind?: string | null
-  chain_ref?: string | null
-  chain_kind?: string | null
   created_at: string
   duration_ms?: number
   rejection_class?: string | null

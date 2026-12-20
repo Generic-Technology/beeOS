@@ -57,7 +57,7 @@ function Workspace({ data, refresh, reload }: {data: Dashboard; refresh:number; 
     setCompose(undefined)
     setExpanded(false)
     navigate({box:r.box_id,run:r.task_run_id,
-      task:r.chain_ref || r.subject_ref || undefined, kind:r.chain_kind || r.subject_kind || undefined})
+      task:r.subject_ref || undefined, kind:r.subject_kind || undefined})
     setSection(2)
     reload()
   }

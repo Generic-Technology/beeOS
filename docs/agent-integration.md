@@ -71,7 +71,7 @@ BeeOS（编排层 + 平台能力层）
 beeBox（履约单元：契约闸 → beeline → 验收 → 例外 → 证据）
       │  op 内部读写目标对象
       ▼
-目标对象（WMS 仓库 / 文件系统 / 第三方 HTTP …）
+目标对象（业务系统 / 文件系统 / 第三方 HTTP …）
 ```
 
 ### 1.2 三层视图也是对的
@@ -128,15 +128,15 @@ agent ──HTTP / CLI / MCP──▶ BeeOS（一个进程）
 
 | 能力 | 现状 | 出处 |
 | --- | --- | --- |
-| 投料入口 | `trigger_task(box_id, task_type, payload, store, originator, handoff, chain_ref, chain_kind)` | `kanban/trigger.py` |
+| 投料入口 | `trigger_task_direct`（单盒直投）/ `trigger_task_plan`（`items` 拆解受理）走 PostgreSQL 五张表；`trigger_task` 为旧 JSONL 路径（已废弃） | `kanban/trigger.py` |
 | 多触发源 | `originator` 参数已存在（默认 `"kanban.web"`）——**设计上早就预留了「谁投的料」** | `kanban/trigger.py` |
-| 链归属 | `chain_ref` / `chain_kind` 随履约落盘 | `runtime/models.py`、`runtime/store.py` |
-| HTTP 面 | `POST /api/trigger`、`POST /api/structure`、`POST /api/runs/{id}/decision` | `kanban/web.py` |
+| HTTP 面 | `POST /api/tasks`（直投或 `items` 拆解受理）、`/api/tasks/{id}`、`/api/tasks/{id}/advance`、`/api/orders/*`；旧 `/api/trigger` 已废弃 | `kanban/web.py` |
 | 发现面 | `box_manifest()` 的 docstring 明写「盒子的完整自描述——它作为独立 API 单元时对外的全部契约」 | `kanban/trigger.py` |
-| 盒间接力 | `assemble_handoff()` 按目标 schema 把上游产出接到下游投料的 `ref:` 字段上 | `runtime/handoff.py` |
+| 盒间接力 | `assemble_handoff()` 按目标 schema 把上游产出接到下游投料的 `ref:` 字段上；持久化路径按 `pre_item` 取上游子项的已验收产出 | `runtime/handoff.py`、`runtime/service.py` |
+| 任务图调度 | `intake_task` 一次受理多个子项（`pre_item` 依赖，成环/悬空前置拒绝）；`advance_task` 只给前置全部验收通过的子项开单；上游完成同事务开下游单；全部子项完成才收口任务 | `runtime/service.py` |
 | 升级闭环 | queen 判 `escalate` → `waiting_external` → `resume_waiting_run` 等一个说法 | `runtime/queen.py`、`runtime/resume.py` |
-| 「已接受、还没开跑」的状态 | `triggered` 是 TaskRun 的初始状态，转 `running` 才真开跑 | `runtime/models.py` |
-| 手写编排原型 | 旧的手写链脚本已随旧盒子一起删除；流转由任务的 `task_item` 图（`beebox_id` / `pre_item`）决定 | — |
+| 「已接受、还没开跑」的状态 | `triggered` 是 TaskRun 的初始状态，转 `running` 才真开跑；五张表里对应履约单 `pending` | `runtime/models.py`、`runtime/persistence/statuses.py` |
+| 手写编排原型 | 旧的手写链脚本已随旧盒子一起删除；流转由任务的 `task_item` 图（`beebox_id` / `pre_item`）决定 | `runtime/service.py` |
 
 **结论**：地基比想象的厚。**不需要新造「盒子是什么」「怎么投料」「产出长什么样」
 「链怎么排」**——前三件已经是对外契约，流转顺序由任务自己的 `task_item` 图给出。
@@ -150,7 +150,7 @@ agent ──HTTP / CLI / MCP──▶ BeeOS（一个进程）
 | **调用方身份** | `decided_by` 来自请求体（`kanban/web.py`） | 任何调用方都能自称「人」放行 |
 | **跨履约幂等** | op 内有重试策略，但**跨履约的去重台账还没做**（`core/beeline_models.py` 的注释写得很直白） | agent 重试 = 重复写目标对象 |
 | **异步执行** | 任务同步执行，存储是本地 JSONL | 一条长链跑几十分钟，agent 侧必然超时 |
-| **链的执行状态** | 链**结构**写在任务的 `task_item` 图里，但**状态**没有实体——`chain_ref` 只是记录上的一个字段 | 编排知识留在 agent 脑子里，换个 agent 就断 |
+| **任务级评测** | 五张表已预留 `evaluation_*` 三态，尚未启用（履约完成即任务完成） | 没有任务级复盘/评测流程 |
 | **公共契约版本化** | `/api/*` 的返回形状是给前端画页面用的 | 对外一发布，形状就成契约，改不动了 |
 | **MCP / 稳定 CLI** | 全仓无 MCP | 非 shell 环境的 agent（豆包、千问办公）没有原生接入面 |
 
@@ -240,72 +240,40 @@ agent ──HTTP / CLI / MCP──▶ BeeOS（一个进程）
 今天的 op 重试策略管的是「这一跳传输失败要不要再试」，
 **管不了「同一次投料被提交两遍」**——这两件事不是一回事。
 
-### D5 链级执行计划：**声明投影 + 执行状态**
+### D5 任务图与就绪推进：**结构在任务里，状态在五张表里**
 
-**问题**：`chain_ref` 能把记录归组，但回答不了「下一步该执行什么」。
+**问题**：任务可能拆成多个子项，先后顺序与「下一步该做什么」需要一个
+显式、可持久化的答案——不能只留在编排者脑子里。
 
-**先纠正一个想当然**：编排层**不需要另写一份链定义**。
-链的结构那一半，写在任务自己的 `task_item` 图里（`beebox_id` 指定承接盒子、
+**结构不另写一份**：编排层**不需要另写一份链定义**。
+链的结构写在任务自己的 `task_item` 图里（`beebox_id` 指定承接盒子、
 `pre_item` 串起依赖、`input` 记录这一项的投料）：
 
 | 结构要素 | 从哪来 | 现状 |
 | --- | --- | --- |
-| 链序（谁在谁前面） | `task_item.pre_item` 串起的依赖 | ✅ 五张表已落地（`beeos_task_item`） |
-| 每项由哪只盒子承接 | `task_item.beebox_id` | ✅ 已有 |
-| 投料怎么组装 | `runtime/handoff.py` 的 `assemble_handoff()` 按目标 schema 填 `ref:` 字段 | ✅ 已有 |
+| 拆解（一次提交全部子项） | `intake_task`（`POST /api/tasks` 带 `items`） | ✅ 已有（五张表，`beeos_task_item`） |
+| 链序（谁在谁前面） | `task_item.pre_item` 串起的依赖；成环、悬空前置、自指在受理时拒绝 | ✅ 已有 |
+| 每项由哪只盒子承接 | `task_item.beebox_id`（解在受理时锁定） | ✅ 已有 |
+| 投料怎么组装 | `handoff` 声明 `{目标字段: 上游 item_key}`（来源必须是 `pre_item`），执行时由 `assemble_handoff()` 按目标盒子自己声明的 `ref:` 形状填上 | ✅ 已有（`runtime/service.py`） |
+| 就绪判定 | `pre_item` 全部验收通过才开履约单；未就绪的子项既不开单也不许执行 | ✅ 已有（`advance_task`） |
 
-**所以执行计划 = 任务图（结构）+ 执行状态（动态）。**
-新建的只有**状态那一半**：每步的 `task_run_id`、状态、等待条件、推进责任，
-以及一次链本身的持久化（今天 `chain_ref` 只是记录上的一个字段，**没有「计划」这个实体**）。
+**执行状态由五张表承担**：任务（`beeos_task`）汇总全部子项；
+子项（`beeos_task_item`）记当前状态；履约单（`beeos_task_fulfillment_order`）
+记一次履约及其锁定的盒子/路线版本；过程记录与结果记录只追加。
+不需要另建「计划」实体。
 
-**决策**：把两个能力分开：
+**推进语义（数据驱动）**：
 
-| 能力 | 回答什么 | 谁调 |
-| --- | --- | --- |
-| **看链历史** | 这条链发生过什么 | 人 / agent（只读） |
-| **驱动链前进** | 下一步做什么、谁来做 | BeeOS 编排层 |
+> **某个子项的 `pre_item` 都已验收通过 → 它就绪了 → 开出履约单可以跑。**
 
-**计划草案**（结构字段由声明投影给出，这里只列状态那一半）：
-
-```json
-{
-  "chain_ref": "req_2026-11-25-a",
-  "chain_kind": "wms_requirement_to_analysis",
-  "status": "running",
-  "current_step": "design",
-  "steps": [
-    {
-      "step_id": "requirement",
-      "box_id": "wms_requirement_box",
-      "task_type": "capture_business_requirement",
-      "status": "completed",
-      "task_run_id": "…",
-      "wait_for": [],
-      "owner": "beeos"
-    },
-    {
-      "step_id": "design",
-      "box_id": "wms_design_box",
-      "task_type": "handle_design_request",
-      "status": "pending",
-      "task_run_id": null,
-      "wait_for": ["requirement"],
-      "owner": "beeos"
-    }
-  ]
-}
-```
-
-**编排层的三条纪律**（写进去成本很低，事后补要重排所有盒子）：
-
-1. **别重复同一跳**——编排选下一跳是**确定性规则 + 闭合窗口输入**，
-   输入不变就会一直选中同一只盒、反复改同一处。
-2. **改过的目标留观察期**——刚落过笔的那一跳，短时间内不重复选中。
-3. **全都排除时必须有退路**——宁可重复一次，也不要这一轮什么都不做。
-
-**为什么这三条现在就要写进计划对象**：它们是**计划对象的字段**
-（`last_written_at`、`repeat_guard`），不是运行时补丁。
-字段晚加，历史记录就补不回来了。
+- 拆解受理时只给没有前置的子项开单；上游子项验收通过后，**同一事务**里
+  把下游就绪子项开单（`_conclude` / `_decide_locked` → `_open_ready_orders`）；
+- 任一前置未完成时，无论自动推进还是手工 `POST /api/tasks/{id}/advance`
+  都不会给它开单；绕过开单直接插入的履约单在执行入口也被依赖闸拒绝；
+- 全部子项 `completed` 才把任务收口为 `completed`；有子项失败时任务进入
+  `fulfillment_failed`，该子项可重新履约（`open_refill_order`，同样要求前置已通过）；
+- 这套语义**天然处理「分多次跑」**：某一跳的输入没齐，它就还没就绪，
+  编排者等着，而不是硬排一个顺序往前冲。
 
 **一条已知约束（来自声明本身）**：`assemble_handoff()` 规定
 「**一个通道只能接一份产出**」——同一个通道出现两条来源时当场报错。
@@ -316,15 +284,9 @@ agent ──HTTP / CLI / MCP──▶ BeeOS（一个进程）
 **推进按「数据就绪」，不按「声明顺序」**：任务的 `task_item` 图只表达依赖
 （`pre_item`），不保证一个全局线性顺序。
 
-执行语义应该是数据驱动的：
-
-> **某只盒子的 `task_item` 的 `pre_item` 都已产出 → 它就绪了 → 可以跑。**
-
-- 就绪判定 = 查 `task_item.pre_item` 指向的上游子项是否都有产出；
-- 缺一份就**不投**（投了也会被契约闸拒——`assemble_handoff()` 会跳过没有来源的通道，
-  产出的投料缺字段，第一道闸就拦下）；
-- 这套语义**天然处理「分多次跑」**：某一跳的输入没齐，它就还没就绪，
-  编排层等着，而不是硬排一个顺序往前冲。
+- 就绪判定 = 查 `task_item.pre_item` 指向的上游子项是否都已验收通过；
+- 缺一份就**不投**：接力拿不到来源会在执行入口失败（`handoff_failed`，
+  写进履约单 `order_ext_json.failure`），不会带着缺字段的投料往下跑；
 
 ### D6 Agent 执行者协议：独立设计项，不进关键路径
 
@@ -373,16 +335,16 @@ agent ──HTTP / CLI / MCP──▶ BeeOS（一个进程）
 | `submit_task` | 提交一次履约，返回 `task_run_id` + `status=queued` |
 | `get_run` | 查一次履约的状态、产出、验收结论、执行轨迹 |
 | `submit_decision` | 回答一次升级（身份由认证确定，见 D3） |
-| `get_chain` | 看链历史（只读） |
-| `advance_chain` | 驱动链前进（编排层职责，见 D5） |
+| `get_task` | 看任务图与执行状态（只读）：任务 + 子项 + 履约单（对应现有 `GET /api/tasks/{task_id}`） |
+| `advance_task` | 把就绪子项（`pre_item` 全部通过）开单（对应现有 `POST /api/tasks/{task_id}/advance`） |
 
 **`check_intake` 单独暴露是有意的**：它让 agent 在**不产生履约**的前提下
 知道自己投错了没有。投料被第一道闸拦下时不该留下 TaskRun——
 今天的 `trigger_task` 已经是这个语义（闸在履约之前）。
 
-**`advance_chain` 不另写链定义**：它从任务的 `task_item` 图读出结构
+**`advance_task` 不另写链定义**：它从任务的 `task_item` 图读出结构
 （`beebox_id` 指定承接盒子、`pre_item` 串起依赖、`input` 记录投料），
-再叠加执行状态。旧的手写链脚本已随旧盒子一起删除，链结构只由任务图给出。
+只为就绪子项开单。旧的手写链脚本已随旧盒子一起删除，链结构只由任务图给出。
 
 ### 4.3 幂等键语义
 

@@ -22,12 +22,16 @@ URL：
   GET /api/data?box=...  → JSON（过滤单个 box）
   POST /api/trigger → 触发 1 次履约（box_id + task_type + payload）
   POST /api/structure → 自然语言业务表述 → TASK IN 结构化表达（text → payload）
-  POST /api/tasks → 单盒直投受理（业务申请号幂等）并执行，返回最新单据状态
+  POST /api/tasks → 受理并执行：单盒直投（box_id + box_task + payload）或
+                    拆解任务（items 列表：item_key / pre_item / handoff）
   GET  /api/tasks/{task_id} → 任务 + 子项 + 履约单明细
+  POST /api/tasks/{task_id}/advance → 把就绪子项（pre_item 全部通过）开单
   GET  /api/orders/{order_id} → 履约单当前状态（含过程记录与结果记录）
   POST /api/orders/{order_id}/execute → 执行/接管该履约单
   POST /api/orders/{order_id}/decision → 人工判定接回（approve / reject）
   POST /api/tasks/{task_id}/cancel → 取消非终态任务
+
+`POST /api/trigger` 走旧 JSONL 路径，已废弃，仅为历史视图保留。
 """
 
 from __future__ import annotations
@@ -118,19 +122,7 @@ def _collect_tasks(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
         ref = r.get("subject_ref")
         if not ref:
             continue
-        # **链上的记录按链归组**，其余按业务对象归组。
-        #
-        # 链上那一跳（运维）处理的业务对象是**运维事件**，不是需求集——
-        # 它挂在自己的事件号上。于是「一条需求走完 6 只盒子」在归档里
-        # 断成两件活儿：需求集那条少了运维那一跳，运维事件那条只有一只盒子。
-        # 看着像两件不相干的事，而它们明明是同一件活儿的前后半段。
-        #
-        # 链的身份（chain_ref/chain_kind）由**编排者**声明——只有它知道
-        # 哪几跳是一条链。
-        if r.get("chain_ref"):
-            key = (r.get("chain_kind") or "", str(r["chain_ref"]))
-        else:
-            key = (r.get("subject_kind") or "", str(ref))
+        key = (r.get("subject_kind") or "", str(ref))
         groups.setdefault(key, []).append(r)
 
     tasks: list[dict[str, Any]] = []
@@ -306,8 +298,8 @@ def dashboard_data(
     #
     # 骨架盒的判据是真声明的、腿还没实现，所以它跑出来一定是 REJECTED。
     # 把这些记录算进整体验收率，等于用「本来就不该过」的运行去拉低一个
-    # 真信号——看板上会显示「验收率 60%」，读的人以为实现了 6 只盒子、
-    # 其中 4 只没过。实际是 3 只里有 1 只没过，另外 4 只压根没写。
+    # 真信号——看板上会显示「验收率 60%」，读的人以为只只盒子都在跑、
+    # 其中四成没过。实际是跑了的那几只里有没过，其余的压根没写。
     #
     # 更要紧的是**不能静默**：把骨架盒的记录悄悄丢掉，聚合数字就变成
     # 「说不清来源的数」了。所以排除名单一起返回，前端照实显示。
@@ -614,6 +606,39 @@ class KanbanRequestHandler(BaseHTTPRequestHandler):
             self._send_json(400, {"error": "invalid JSON body"})
             return
 
+        if parsed.path == "/api/tasks" and "items" in body:
+            # 拆解受理：一次提交多个子项（task_item 图），上游通过后自动推进下游
+            required = (
+                "biz_source", "biz_type", "biz_id", "task_type",
+                "task_name", "task_content", "items",
+            )
+            missing = [k for k in required if k not in body]
+            if missing:
+                self._send_json(400, {
+                    "error": f"body missing required fields: {missing}",
+                    "stage": "intake",
+                })
+                return
+            try:
+                from kanban.trigger import trigger_task_plan
+
+                result = trigger_task_plan(
+                    biz_source=body.get("biz_source"),
+                    biz_type=body.get("biz_type"),
+                    biz_id=body.get("biz_id"),
+                    task_type=body.get("task_type"),
+                    task_name=body.get("task_name"),
+                    task_content=body.get("task_content"),
+                    items=body.get("items"),
+                    execute=bool(body.get("execute", True)),
+                    service=self._runtime_service(),
+                )
+            except Exception as exc:
+                self._send_runtime_error(exc)
+                return
+            self._send_json(200, result)
+            return
+
         if parsed.path == "/api/tasks":
             required = (
                 "biz_source", "biz_type", "biz_id", "task_type",
@@ -681,6 +706,18 @@ class KanbanRequestHandler(BaseHTTPRequestHandler):
             self._send_json(200, runtime_service_module.to_jsonable(state))
             return
 
+        if parsed.path.startswith("/api/tasks/") and parsed.path.endswith("/advance"):
+            from runtime.service import to_jsonable
+
+            task_id = unquote(parsed.path[len("/api/tasks/"): -len("/advance")])
+            try:
+                detail = self._runtime_service().advance_task(task_id)
+            except Exception as exc:
+                self._send_runtime_error(exc)
+                return
+            self._send_json(200, to_jsonable(detail))
+            return
+
         if parsed.path.startswith("/api/tasks/") and parsed.path.endswith("/cancel"):
             from runtime.service import to_jsonable
 
@@ -737,8 +774,8 @@ class KanbanRequestHandler(BaseHTTPRequestHandler):
             # 走**盒子的 task**（不再是影子函数）——每一次抽取都产生 TaskRun、
             # 都过 4 条 acceptance、失败有 rejection_class 归因。
             # box_id / task_type 可以显式指定；不给时按「谁吃自然语言」解析。
-            # 以前这里是写死 wms_requirement_box 的——那让看板服务器
-            # 知道了某一只具体盒子的 task 类型，盒子就不再是可插拔单元。
+            # 以前这里是写死某一只具体盒子的——那让看板服务器
+            # 知道了某一只盒子的 task 类型，盒子就不再是可插拔单元。
             text = body.get("text")
             if not isinstance(text, str) or not text.strip():
                 self._send_json(400, {"error": "body must include text (non-empty string)"})
@@ -765,8 +802,7 @@ class KanbanRequestHandler(BaseHTTPRequestHandler):
                 return
 
             pkg = result.get("result") or {}
-            # **这里原来硬编码着 wms_requirement_box 的产出字段**
-            # （requirement_count / _extractor_note）。投料路径早就修好了——
+            # **这里原来硬编码着某只盒子的产出字段**。投料路径早就修好了——
             # 按能力解析、不写死 box_id——但响应形状还留着，等于看板服务器
             # 仍然知道某一只盒子的产出长什么样：换个盒子这条路就撒谎。
             #
@@ -798,7 +834,7 @@ class KanbanRequestHandler(BaseHTTPRequestHandler):
 
         # 盒间接力：{投料字段名: 上游 task_run_id}
         #
-        # 以前 6 只盒子之间**没有数据通道**——看板上只有箭头，
+        # 以前盒子之间**没有数据通道**——看板上只有箭头，
         # 投料要人手工把上游产出 copy 进下游的 payload。
         # 现在它是一个声明：目标字段必须是 `ref:` 类型，
         # 交接通道按**目标盒自己声明的形状**校验上游产出再接上。

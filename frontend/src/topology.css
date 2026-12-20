@@ -15,15 +15,9 @@
   position: relative;
   flex: 1;
   min-height: 0;
-  overflow: hidden;
+  overflow-y: auto;
   background: radial-gradient(circle, #d8e5e6 0.85px, transparent 1px) center / 18px 18px;
 }
-.topo-viewport.radial {
-  cursor: grab;
-  touch-action: none;
-}
-.topo-viewport.radial:active { cursor: grabbing }
-.topo-viewport.flat { overflow-y: auto }
 .topo-stage {
   position: relative;
   user-select: none;
@@ -36,9 +30,6 @@
   height: 100%;
 }
 .topo-stage > canvas { filter: drop-shadow(0 5px 4px rgb(46 104 104 / 14%)) }
-.topo-edge { stroke-width: 1.5 }
-.topo-edge.feed { stroke-dasharray: 5 4; stroke-width: 1.25 }
-.topo-edge.feedback { stroke-dasharray: 2 5; stroke-linecap: round; stroke-width: 2 }
 .topo-empty {
   display: grid;
   place-items: center;
@@ -93,55 +84,6 @@
   border-radius: 50%;
 }
 
-.topo-tools, .topo-legend, .topo-legend span, .topo-zoom {
-  display: flex;
-  align-items: center;
-}
-.topo-tools {
-  justify-content: space-between;
-  padding: 0 14px 8px;
-  height: 39px;
-  background: #fbfdfd;
-  flex-shrink: 0;
-}
-.topo-legend { gap: 15px }
-.topo-legend span {
-  gap: 6px;
-  color: #58707d;
-  font-size: 11px;
-  white-space: nowrap;
-}
-.topo-legend i {
-  display: block;
-  width: 19px;
-  border-top: 2px solid;
-}
-.topo-legend i.feed { border-top-style: dashed }
-.topo-legend i.feedback { border-top-style: dotted }
-.topo-zoom {
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  color: #42576a;
-  background: white;
-  border: 1px solid #d9e4e8;
-  border-radius: 6px;
-  box-shadow: 0 1px 3px #16374709;
-}
-.topo-zoom span { width: 38px; text-align: center }
-.topo-zoom button {
-  padding: 0;
-  width: 29px;
-  height: 27px;
-  display: grid;
-  place-items: center;
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-  border: 0;
-}
-.topo-zoom button:last-child { border-left: 1px solid #d9e4e8 }
-.topo-zoom button:disabled { opacity: .4; cursor: default }
-.topo-zoom button:hover:enabled { background: #eaf5f3; color: #007569 }
 .topo button:focus-visible { outline: 2px solid #0b8777; outline-offset: 2px }
 
 /* Keep labels and selection available even on devices without WebGL2. */
@@ -152,14 +94,6 @@
   background: conic-gradient(from 60deg, #09998c 120deg, #40cabc 120deg 240deg, #96eddd 240deg);
   clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);
 }
-.topo-fallback.hub { filter: hue-rotate(-125deg) }
 @container (width < 480px) {
   .topo-box strong { font-size: 12px; line-height: 16px; padding: 1px 3px }
-  .topo-legend { gap: 8px }
-  .topo-legend span { gap: 3px }
-  .topo-legend i { width: 12px }
-  .topo-tools { padding-inline: 8px }
-}
-@container (width < 300px) {
-  .topo-zoom span { display: none }
 }

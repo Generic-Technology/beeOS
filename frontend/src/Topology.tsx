@@ -14,7 +14,7 @@ type Props = {
 }
 
 type Point = { x: number; y: number }
-type Node = Point & { id: string; hub: boolean; size: number; width: number }
+type Node = Point & { id: string; size: number; width: number }
 
 function arrange(ids: string[], width: number, height: number) {
   const columns = Math.min(ids.length, Math.max(1, Math.floor(width / 140)))
@@ -25,7 +25,7 @@ function arrange(ids: string[], width: number, height: number) {
   const nodes: Node[] = []
   const put = (id: string, x: number, y: number) => {
     nodes.push({
-      id, hub: false, x, y: y - caption / 2, size,
+      id, x, y: y - caption / 2, size,
       width: Math.min(width / columns - 8, 142),
     })
   }
@@ -44,10 +44,10 @@ function arrange(ids: string[], width: number, height: number) {
 }
 
 // The orthographic camera and the HTML hit targets share the same pixel coordinates.
-function buildModel(hub: boolean, alternate: boolean) {
+function buildModel(alternate: boolean) {
   const model = new Group()
-  const paint = hub ? 0xf1a12d : alternate ? 0x12b69f : 0x0caea9
-  const light = hub ? 0xffdf81 : alternate ? 0x80ead2 : 0x80e4e2
+  const paint = alternate ? 0x12b69f : 0x0caea9
+  const light = alternate ? 0x80ead2 : 0x80e4e2
   const layer = (w: number, h: number, y: number, color: number, opacity = 1) => {
     const geometry = new RoundedBoxGeometry(w, h, w, 3, Math.min(h / 2, 0.065))
     const material = new MeshPhongMaterial({
@@ -57,7 +57,7 @@ function buildModel(hub: boolean, alternate: boolean) {
     mesh.position.y = y
     model.add(mesh)
   }
-  layer(1.23, 0.09, -0.6, hub ? 0xf3c578 : 0x94cfc9)
+  layer(1.23, 0.09, -0.6, 0x94cfc9)
   layer(1.24, 0.06, -0.54, 0xf4ffff)
   layer(1.10, 0.035, -0.49, light)
   layer(0.84, 0.78, -0.04, paint)
@@ -105,7 +105,7 @@ function Models({ nodes, width, height, focus }: {
   return <>
     <canvas ref={canvas} hidden={fallback} aria-hidden="true" />
     {fallback && nodes.map(node =>
-      <i key={node.id} aria-hidden="true" className={`topo-fallback ${node.hub ? 'hub' : ''}`}
+      <i key={node.id} aria-hidden="true" className="topo-fallback"
         style={{ left: node.x, top: node.y, width: node.size * 0.75 }} />)}
   </>
 }
@@ -118,7 +118,7 @@ function createScene(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext) {
   const scene = new Scene()
   const key = new DirectionalLight(0xffffff, 2.8)
   key.position.set(-4, 6, 3)
-  const models = [buildModel(false, false), buildModel(false, true), buildModel(true, false)]
+  const models = [buildModel(false), buildModel(true)]
   const instances = new Group()
   scene.add(instances, key, new HemisphereLight(0xffffff, 0xc3d7e3, 1.9))
   const draw = () => renderer.render(scene, camera)
@@ -130,8 +130,8 @@ function createScene(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext) {
       camera.top = height
       camera.updateProjectionMatrix()
       instances.clear()
-      nodes.forEach(({ x, y, id, size, hub }, i) => {
-        const model = models[hub ? 2 : i % 2].clone()
+      nodes.forEach(({ x, y, id, size }, i) => {
+        const model = models[i % 2].clone()
         model.name = id
         model.position.set(x, height - y + size * 0.05, 0)
         model.scale.setScalar(size / 1.75)
@@ -180,7 +180,7 @@ export default function Topology({ boxes, selected, onSelect }: Props) {
     frame.current!.scrollTop = 0
   }, [ids])
   return <div className="topo">
-    <div ref={frame} className="topo-viewport flat">
+    <div ref={frame} className="topo-viewport">
       {boxes.length === 0 ? <div className="topo-empty">暂无 BeeBox</div> :
         width > 0 && height > 0 &&
         <div className="topo-stage" style={{ height: graph.stageHeight }}>

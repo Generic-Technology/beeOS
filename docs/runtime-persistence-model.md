@@ -150,7 +150,7 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 **状态流转（已定；评测路径的实现见 §4.3）**。常规路径为「任务已创建 → 已拆解任务子项 → 履约中 → 履约完成 → 履约评测中 → 履约评测完成 → 任务已完成」。
 履约和评测各自完成时，`finished_at` 仍为空。失败后的重试、最终完成条件及评测是否必经，留待第二阶段评审。
 
-**第一阶段（单盒直投）的任务流转**：不启用任务级评测，`evaluation_*` 三态保留但第一阶段不进入。`decomposed` →（首张履约单开始执行）`fulfillment_in_progress` →（唯一子项验收通过）`fulfillment_completed` →（同一事务确认全部必需子项完成、无未决外部动作）`completed` 并写入 `finished_at`；当前方案无法继续时进入 `fulfillment_failed`；取消进入 `cancelled`。第二阶段启用任务级评测后，`fulfillment_completed` 之后按常规路径转入评测两态，`evaluation_completed` 之后才进入 `completed`。
+**当前实现的任务流转**：不启用任务级评测，`evaluation_*` 三态保留但当前不进入。`decomposed` →（首张履约单开始执行）`fulfillment_in_progress` →（全部必需子项验收通过，同一事务复核）`fulfillment_completed` →（无未决外部动作）`completed` 并写入 `finished_at`；还有子项未完成时留在 `fulfillment_in_progress`（单盒直投只有一个子项，完成即等价于全部完成）；当前方案无法继续时进入 `fulfillment_failed`；取消进入 `cancelled`。第二阶段启用任务级评测后，`fulfillment_completed` 之后按常规路径转入评测两态，`evaluation_completed` 之后才进入 `completed`。
 
 **并发更新与管理动作（已定）**
 
@@ -161,7 +161,7 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 
 ### 3.2 `beeos_task_item`（任务子项表）
 
-**已定**（多子项拆解与调度在第二阶段实现，字段与状态先行保留）。一行代表同一业务申请中一个可独立验收的交付目标。拆分时先问「哪一项交付可以单独算完成」。
+**已定**（多子项拆解与就绪调度已实现，见 §4.1 / §4.3）。一行代表同一业务申请中一个可独立验收的交付目标。拆分时先问「哪一项交付可以单独算完成」。
 例如一次申请优化三个商品的落地页，按商品分别验收就拆成三个子项。
 一个子项绑定一只 BeeBox；版本与作业路线由履约单锁定，需要不同盒子独立履约、验收的工作拆成多个子项。
 若商品 A 的中、英文页面分别验收，A 对应两个子项，两个子项可以关联同一个商品编号。
@@ -182,7 +182,7 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 | `expected_result` | 预期交付物 | 列明需要交付的产物类型、用途和数量，例如一份诊断报告和一份页面变更回执 |
 | `item_status` | 子项状态 | 由子项自身的状态机维护，初始值为 `pending` |
 | `version` | 子项版本号 | 乐观锁，初始值为 `0`，子项记录每次成功变更后递增 1 |
-| `item_ext_json` | 子项扩展信息 | 可选的 JSON 对象，保存特定业务的补充属性，避免重复存储已有字段 |
+| `item_ext_json` | 子项扩展信息 | 可选的 JSON 对象：保存 `box_task`（承接入口，供开单时解析）与可选的 `handoff` 声明（`{目标投料字段: 上游 item_key}`，按目标 schema 的 `ref:` 类型校验） |
 | `created_at` | 创建时间 | 子项随拆解结果提交的时间 |
 | `updated_at` | 更新时间 | 子项记录最近一次变更的时间，创建时与 `created_at` 相同 |
 | `finished_at` | 结束时间 | 进入 `completed` 时与 `item_status` 一起写入，其他状态下为空 |
@@ -391,10 +391,12 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 
 排序与判重：过程尝试按 `(order_id, op_id, retry_count)` 排序；结果记录同一 `result_key` 的多行按写入顺序排序，需要稳定分页时在实现阶段为过程/结果记录加表内自增序号（不属于对外业务字段），UUID 主键不承担排序。重复请求仍按业务动作标识判重。
 
-## 4. 单盒直投入口契约与版本锁定（第一阶段）
+## 4. 受理入口契约与版本锁定
 
-第一阶段只做**单盒直投**：调用方提交一次业务申请，运行时在一个事务内创建任务 + 一个子项 + 一张履约单。
-多子项拆解器、拆解 API 与任务级评测留到第二阶段；相关字段和状态枚举现在预留。
+受理支持两种形态，共用同一套表与幂等规则：
+- **单盒直投**：调用方提交一次业务申请，运行时在一个事务内创建任务 + 一个子项 + 一张履约单；
+- **拆解受理**：一次提交多个子项（`items`），`pre_item` 串起依赖；只有无前置的子项随受理开出履约单，上游验收通过后下游才开单（就绪调度，见 §4.1）。
+任务级评测与子项改派留待第二阶段；相关字段和状态枚举现在预留。
 
 ### 4.1 受理字段、唯一性与幂等
 
@@ -420,10 +422,11 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 
 **受理规则**
 
-- **一次事务**：同一事务内插入任务（`task_status=decomposed`；直投跳过 `created`）、唯一子项（`item_key` 可由调用方给出，缺省为 `"default"`；`item_status=pending`）与履约单（`order_status=pending`，`order_id` 由应用生成 UUID v4）。任务在首张履约单开始执行时转 `fulfillment_in_progress`。
+- **一次事务**：同一事务内插入任务（`task_status=decomposed`；跳过 `created`）、全部子项（直投是一个子项，`item_key` 缺省 `"default"`；`item_status=pending`）与已就绪子项的履约单（`order_status=pending`，`order_id` 由应用生成 UUID v4）。任务在首张履约单开始执行时转 `fulfillment_in_progress`。拆解受理时 `items` 为必填非空列表，每项给出 `item_key` / `box_id` / `box_task` / `payload` 与可选的 `pre_item` / `handoff`；`pre_item` 必须指向本次拆解内的子项，自指、悬空前置、成环均整份拒绝。
 - **重投判重**：先按 `(biz_source, biz_type, biz_id)` 查任务（含逻辑删除）。找到 → 直接返回已有任务/子项/履约单的当前状态，不新建也不重跑；同一申请号再次提交的内容不会修改已有任务，要发起新申请必须使用新的 `biz_id`。不能仅凭照片相同合并两次独立申请（不同 `biz_id` 必须各建任务）。
 - **并发受理**：依赖联合唯一索引兜底；两个请求同时插入同一业务申请时，只有一方提交成功，另一方按上述判重返回已有或冲突。
-- **拆解后置**：`item_key` 在任务内唯一；多子项拆解在第二阶段通过单独事务提交「完整子项集合 + 任务进入 `decomposed`」，与直投共用同一张状态表。
+- **就绪开单**：`pre_item` 全部验收通过前不开单，也不许执行（执行入口有依赖闸兜底）；上游子项验收通过后的同一事务里，把下游就绪子项开出待执行单；`POST /api/tasks/{id}/advance` 可手工触发同一次幂等开单。
+- **盒间接力**：子项 `item_ext_json.handoff = {目标投料字段: 上游 item_key}`，来源必须是它的 `pre_item`，目标字段必须是投料 schema 里的 `ref:` 类型；执行时按目标盒子自己声明的 schema 校验上游子项的已验收产出再接入，缺来源/形状不对/手填与接力同字段冲突都让该履约单失败（`handoff_failed`），不把缺字段的投料往下送。
 
 ### 4.2 版本锁定与解析
 
@@ -435,8 +438,8 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 
 | 阶段 | 范围 |
 | --- | --- |
-| 第一阶段 | PostgreSQL 迁移与仓储层（事务、乐观锁、advisory lock 互斥接管）、单盒直投（任务+子项+履约单、按业务申请号幂等受理）、履约单生命周期、过程/结果记录、人工判定接回、对象存储（§7.1）、旧 JSONL 只读历史视图 |
-| 第二阶段（字段与枚举已预留） | 任务拆解器与多子项依赖调度、任务暂停/恢复、取消语义、任务级评测流程、子项改派、逻辑删除保留策略、旧 JSONL 数据导入 |
+| 第一阶段（已实现） | PostgreSQL 迁移与仓储层（事务、乐观锁、advisory lock 互斥接管）、单盒直投与多子项拆解受理（任务+子项+履约单、按业务申请号幂等受理）、`task_item` 图就绪调度与盒间接力、履约单生命周期、过程/结果记录、人工判定接回、取消与重新履约、对象存储（§7.1）、旧 JSONL 只读历史视图 |
+| 第二阶段（待实现） | 任务暂停/恢复、任务级评测流程、子项改派、逻辑删除保留策略、旧 JSONL 数据导入 |
 
 ### 4.4 第一阶段实现落点（2026-12-20）
 
@@ -444,7 +447,8 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 | --- | --- | --- |
 | 五张表迁移与仓储（事务、乐观锁、执行互斥锁） | [runtime/persistence/](../runtime/persistence/) | [tests/test_runtime_persistence.py](../tests/test_runtime_persistence.py) |
 | 单盒直投、履约单生命周期、过程/结果记录、人工判定接回、接管恢复、取消与重新履约 | [runtime/service.py](../runtime/service.py) | [tests/test_runtime_service.py](../tests/test_runtime_service.py) |
-| 入口接线（看板 HTTP：`POST /api/tasks`、`GET /api/tasks/{id}`、`GET /api/orders/{id}`、`POST /api/orders/{id}/execute`、`POST /api/orders/{id}/decision`、`POST /api/tasks/{id}/cancel`） | [kanban/trigger.py](../kanban/trigger.py)、[kanban/web.py](../kanban/web.py) | [tests/test_runtime_service.py](../tests/test_runtime_service.py) |
+| `task_item` 图：拆解受理、就绪开单与依赖闸、上游完成后自动开下游单、盒间接力（`handoff` → `assemble_handoff()`） | [runtime/service.py](../runtime/service.py)、[runtime/handoff.py](../runtime/handoff.py) | [tests/test_task_graph.py](../tests/test_task_graph.py) |
+| 入口接线（看板 HTTP：`POST /api/tasks`（直投或 `items` 拆解）、`GET /api/tasks/{id}`、`POST /api/tasks/{id}/advance`、`GET /api/orders/{id}`、`POST /api/orders/{id}/execute`、`POST /api/orders/{id}/decision`、`POST /api/tasks/{id}/cancel`；旧 `POST /api/trigger` 已废弃） | [kanban/trigger.py](../kanban/trigger.py)、[kanban/web.py](../kanban/web.py) | [tests/test_runtime_service.py](../tests/test_runtime_service.py)、[tests/test_task_graph.py](../tests/test_task_graph.py) |
 | 旧 JSONL 只读历史视图 | [runtime/persistence/legacy.py](../runtime/persistence/legacy.py) | [tests/test_runtime_persistence.py](../tests/test_runtime_persistence.py) |
 
 测试库通过环境变量 `BEEOS_TEST_DATABASE_URL` 指定；未配置时 PostgreSQL 相关测试整组 skip。

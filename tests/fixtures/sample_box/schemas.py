@@ -16,6 +16,9 @@ SAMPLE_REQUEST = SchemaDef(
         FieldDef(name="sample_id", type="string"),
         FieldDef(name="kind", type="string"),
         FieldDef(name="amount", type="number", required=False),
+        # 可选的上游产出引用：盒间接力（handoff）按目标盒声明的这个 ref:
+        # 形状校验上游子项的产出再接进来。
+        FieldDef(name="prior", type="ref:schema_sample_result", required=False),
     ],
 )
 

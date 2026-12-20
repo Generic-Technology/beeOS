@@ -571,7 +571,7 @@ b.get_start_operations()                         # 入口 ops
 
 | 字段 | 含义 |
 |---|---|
-| `identity` | 创建瞬间固化的身份：`task_run_id` / `originator` / `intent` / `contract_ref` / `release_id` / `beeline_id` / `beeline_version` / `runtime_id` / `instance_id` / `subject_ref` / `subject_kind` / `chain_ref` / `chain_kind` / 时间戳 |
+| `identity` | 创建瞬间固化的身份：`task_run_id` / `originator` / `intent` / `contract_ref` / `release_id` / `beeline_id` / `beeline_version` / `runtime_id` / `instance_id` / `subject_ref` / `subject_kind` / 时间戳 |
 | `status` | 履约状态（9 状态机，见 §4.4）|
 | `current_op` | 当前执行的 op |
 | `operations` | 按 `op_id` 索引的 `OperationRecord`：`status` / `input` / `output` / `error` / `error_kind` / `attempts` / `handler_succeeded` / 时间戳 |
@@ -682,7 +682,7 @@ b.get_start_operations()                         # 入口 ops
 
 | 页面 | 位置 | 面向 | 能力 |
 |---|---|---|---|
-| **看板** | CLI（`python -m kanban.cli`）+ Web 控制台（`/`）| 运行观察 | 任务、履约拓扑、评测与 Agent Access；只读展示与投料，不改声明 |
+| **看板** | CLI（`python -m kanban.cli`）+ Web 控制台（`/`）| 运行观察 | 任务、盒子目录、履约评测与 Agent Access；只读展示与投料，不改声明 |
 | **体检台** | Workshop（`/workshop`）| 盒子声明检查 | 只读展示声明体检结论（三态：通过 / 有问题 / 没验到）|
 
 两者由同一个 Python 服务（`kanban/web.py`）托管，前端源码在 `frontend/`（React + TypeScript + Vite）。

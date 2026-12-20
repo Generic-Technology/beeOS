@@ -122,7 +122,7 @@ BUSINESS_WORDS = (
 
 
 # 跨盒 import 的登记簿。每条都要写清为什么可以豁免、怎么还。
-# 旧 WMS 7 只盒子与小票盒已移除，当前没有登记的跨盒 import。
+# 旧盒子已全部移除，当前没有登记的跨盒 import。
 KNOWN_CROSS_BOX_IMPORTS: set[str] = set()
 
 
@@ -189,8 +189,8 @@ class TestBoxIsSelfContained:
     def test_a_box_does_not_import_another_box(self):
         """盒子之间不许出现未登记的互相 import
 
-        它们在同一条价值流上，但那是 feeds_into 声明的关系，不是代码依赖。
-        代码依赖会让「删掉下游盒」变成不可能。
+        它们可以在同一个任务图里前后相接（`pre_item`），但那是编排层的关系，
+        不是代码依赖。代码依赖会让「删掉下游盒」变成不可能。
         """
         offenders = self._cross_box_imports()
         unexpected = [o for o in offenders if o not in KNOWN_CROSS_BOX_IMPORTS]

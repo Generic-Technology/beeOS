@@ -19,7 +19,7 @@ from typing import Any, Callable, Optional
 # 本盒的 runner.py 里。顶层一个 beelines/ 目录会让人以为存在一种可复用的
 # 跨盒路线，实际上一条都没有。
 #
-# 当前没有已注册的盒子（旧 WMS 7 只与小票盒已移除，等待 wxzm 新设计重建），
+# 当前没有已注册的盒子（旧盒已全部移除），
 # 下面四张注册表因此都是空的；新盒子按 new_box 脚手架把自己登记进来。
 from core import metrics as core_metrics
 from core.beeline_models import Beeline
@@ -44,8 +44,8 @@ from runtime.store import TaskRunStore
 
 
 # box_id → (definition 加载器, {beeline_id: beeline 加载器})
-# 注册表为空 = 看板不显示、trigger 不接收。旧 WMS 7 只盒子与小票盒已移除，
-# 新盒子（从 wxzm 起）按 new_box 脚手架登记进来。
+# 注册表为空 = 看板不显示、trigger 不接收。旧盒子已全部移除，
+# 新盒子按 new_box 脚手架登记进来。
 BOX_REGISTRY: dict[
     str,
     tuple[Callable[[], BeeBoxDefinition], dict[str, Callable[[], Beeline]]],
@@ -73,7 +73,7 @@ PLUGIN_CONTEXT_REGISTRY: dict[str, PluginContext] = {}
 # ~~Box 元信息（展示位）~~
 #
 # 原先这里有一张 BOX_META 表，写着每只盒子的 display_name / value_stream /
-# role / feeds_into。展示位搬回了各盒自己的 definition。
+# role。展示位搬回了各盒自己的 definition。
 #
 # **盒子之间没有固定接线表**：一次任务里的流转由该任务的 task_item 图决定
 # （`beebox_id` / `pre_item` / `input`）。
@@ -322,9 +322,8 @@ def _sample_field(field: FieldDef, schemas: Any = None) -> Any:
         # - 更早一步就拒：`subject_ref_field` 必须能取出**非空 id 串**，
         #   空串 = 「这次履约归不到任何工作单元」，intake 直接不收
         #
-        # 当时没被发现，是因为**有手写示例的那几只盒子**（旧学习类 3 只 +
-        # 设计盒）都绕过了这一层；没手写示例的 4 只 WMS 盒
-        # （analysis / development / ops / testing）全靠兜底生成，
+        # 当时没被发现，是因为**有手写示例的盒子**绕过了这一层；
+        # 没手写示例的盒子全靠兜底生成，
         # 于是在看板上「填入示例」给的是一份**投出去就报错**的东西。
         #
         # 给一个非空、带字段名的值：至少**投得出去**，
@@ -383,7 +382,7 @@ def _payload_kind(schema) -> str:
     - 必填字段里有 array / object / ref → "json"（嵌套结构，文本框会毁掉它）
     - 否则全是标量 → "text"（纯文本直接打字，别套一层 JSON 编辑器）
 
-    media 优先于 json：小票那种「一张照片 + 一段备注」应该是 media，
+    media 优先于 json：「一张照片 + 一段备注」的投料应该是 media，
     因为备注是可选的，真正的输入是图。
     """
     if schema is None:
@@ -410,8 +409,8 @@ def resolve_text_intake(
 ) -> tuple[str, str]:
     """解析「一段自然语言」该投给哪只盒子的哪个 task
 
-    按**能力**解析（谁吃 text），不按 id 硬编码。以前这里是写死
-    wms_requirement_box + capture_business_requirement 的——那等于让
+    按**能力**解析（谁吃 text），不按 id 硬编码。以前这里是写死某只盒子
+    的 task 类型的——那等于让
     调用方知道某一只盒子的 task 类型名，盒子就不再是可插拔单元：
     加一只吃自然语言的新盒，这条路不会跟着它走。
 
@@ -582,7 +581,7 @@ def box_manifest(box_id: str) -> dict[str, Any]:
             # 调用方来说和「不支持」长得一模一样）。
             #
             # 报 task 的声明值，不报 `_payload_kind`：payload_kind 是投料框
-            # **长什么样**，这里是**能不能直接喂人话**。wms_system_box 的
+            # **长什么样**，这里是**能不能直接喂人话**。某只盒子的
             # 投料全是非必填标量，形状上是文本框，但它不吃业务表述——
             # 报成 true 就等于告诉调用方「把需求描述发这儿」，然后我们
             # 去拿它当观测地址解析。
@@ -864,10 +863,12 @@ def trigger_task(
     store: TaskRunStore,
     originator: str = "kanban.web",
     handoff: Optional[dict[str, str]] = None,
-    chain_ref: Optional[str] = None,
-    chain_kind: Optional[str] = None,
 ) -> dict[str, Any]:
-    """触发 1 次履约：校验 → 执行 → 验收 → 落盘
+    """触发 1 次履约：校验 → 执行 → 验收 → 落盘（旧 JSONL 路径）
+
+    **已废弃，仅为历史只读视图与 `/api/trigger` 保留**；新的入口走
+    `trigger_task_direct` / `trigger_task_plan`（PostgreSQL 五张表，
+    任务图与盒间接力都由 `runtime/service.py` 负责）。
 
     Args:
         box_id: beeBox id（必须在 BOX_REGISTRY 注册）
@@ -877,8 +878,6 @@ def trigger_task(
         originator: 触发源标识
         handoff: {投料字段名: 上游 task_run_id}——把上游盒子的产出接到
             投料的 `ref:` 字段上（盒间接力）。见 runtime/handoff.py。
-        chain_ref / chain_kind: 这次履约**属于哪条链**（哪件活儿）。
-            只有编排者知道哪几跳是一条链——盒子自己不知道。
 
     Returns:
         {task_run_id, box_id, task_type, status, acceptance_status, result}
@@ -951,8 +950,6 @@ def trigger_task(
         instance_id="instance_kanban",
         subject_ref=subject_ref,
         subject_kind=subject_kind,
-        chain_ref=chain_ref,
-        chain_kind=chain_kind,
     )
     runner = RUNNER_REGISTRY.get(box_id)
     if runner is None:
@@ -1326,4 +1323,55 @@ def trigger_task_direct(
         }
     result = {"created": created}
     result.update(state)
+    return to_jsonable(result)
+
+
+def trigger_task_plan(
+    *,
+    biz_source: str,
+    biz_type: str,
+    biz_id: str,
+    task_type: str,
+    task_name: str,
+    task_content: str,
+    items: list[dict[str, Any]],
+    execute: bool = True,
+    service: Any = None,
+) -> dict[str, Any]:
+    """拆解受理入口：一次提交多个子项（任务的 `task_item` 图）→ 就绪子项自动执行
+
+    - 子项用 `item_key` 标识，`pre_item` 串起依赖，`handoff` 声明
+      `{目标投料字段: 上游 item_key}` 按目标盒子自己声明的 schema 接力；
+    - 只有没有未完成前置的子项会开出履约单；`execute=True` 时沿就绪链
+      逐项执行（上游验收通过后下游才开单，同一任务内串行推进）；
+    - 同一 `(biz_source, biz_type, biz_id)` 重投返回已有任务当前明细，
+      不新建也不重跑。
+    """
+    from runtime.service import to_jsonable
+
+    svc = service or create_runtime_service()
+    intake = svc.intake_task(
+        biz_source=biz_source,
+        biz_type=biz_type,
+        biz_id=biz_id,
+        task_type=task_type,
+        task_name=task_name,
+        task_content=task_content,
+        items=items,
+    )
+    created = bool(intake.get("created"))
+    task_id = intake["task"]["task_id"]
+    if created and execute:
+        for _ in range(1000):
+            detail = svc.advance_task(task_id)
+            pending = [
+                o for o in detail["orders"] if o["order_status"] == "pending"
+            ]
+            if not pending:
+                break
+            for order in pending:
+                svc.execute_order(order["order_id"])
+    detail = svc.get_task_detail(task_id)
+    result = {"created": created}
+    result.update(detail)
     return to_jsonable(result)
