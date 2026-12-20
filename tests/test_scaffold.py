@@ -700,8 +700,12 @@ class TestOnePathPerBox:
         """走了新路径的盒子，**必须真的在装配**——
         声明写在文件里却没人装它，等于没迁移
         """
+        modules = _all_modules()
+        if not modules:
+            # 当前没有已注册的盒子（旧 WMS 线已移除）——守卫没有对象
+            return
         migrated = []
-        for module in _all_modules():
+        for module in modules:
             if "BoxDeclaration(" not in _definition_source(module):
                 continue
             migrated.append(module)

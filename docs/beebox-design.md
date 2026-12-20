@@ -470,34 +470,31 @@ flowchart TB
 > 但产品侧暂时没有用到——「声明了分支能力」和「产品真有分支」是两件事，
 > 这里只说前者。
 
-#### 3.6.2 盒子目录布局（节选两例）
+#### 3.6.2 盒子目录布局
+
+> 2026-12-20 已删除旧 WMS 7 只盒子与小票盒，`boxes/` 下只留 `__init__.py`（等新设计重建）。
+> 下面是测试夹具盒 `tests/fixtures/sample_box` 的布局，可作新盒子的参照：
 
 ```
-boxes/
-  wms_requirement/
-    beeline.py               # 需求盒的作业路线（split → extract → build → verify → package）
-    definition.py
-    runner.py
-    schemas.py
-  wms_system/
-    beeline.py               # WMS System Box 的作业路线（system_intake → probe → packager）
-    definition.py
-    runner.py
-    schemas.py
-    baseline/                # 盒子自带的基线资产
+tests/fixtures/sample_box/
+  beeline.py                 # 作业路线（sample_classify → sample_resolve → notify / escalate）
+  definition.py
+  measure.py
+  runner.py
+  schemas.py
 ```
 
-其余盒子同构：每只一个 `beeline.py`，目录清单见仓库根 README 的盒子表。
+产品盒子同构：每只一个 `beeline.py`。
 
 ### 3.7 加载与字段约束
 
 #### 3.7.1 加载
 
 ```python
-from boxes.wms_requirement import get_beeline
+from tests.fixtures.sample_box import get_beeline
 
-b = get_beeline()                                # beeline_wms_requirement_v1 v1
-b.get_operation("extract_requirements")          # 查 operation
+b = get_beeline()                                # beeline_sample_v1 v1（测试夹具盒）
+b.get_operation("sample_resolve")                # 查 operation
 b.get_start_operations()                         # 入口 ops
 ```
 
@@ -531,7 +528,7 @@ b.get_start_operations()                         # 入口 ops
 | `idempotency.mode` | 决定这一跳传输类失败后能否重放：`forbidden` 不许重试；`optional` / `required` 可重试（有上限）。有副作用的 op 必须声明 `forbidden` |
 | `leaves_artifact` | 链没走完时决定落 `partially_completed`（现场有残留）还是 `failed`（什么都没留下）|
 
-当前注册的 8 只盒子都不声明 `idempotency.mode=required`（仅测试夹具 `tests/fixtures/sample_box` 演示该形态，带 `key`）；
+当前注册表为空（旧 WMS 7 只盒子与小票盒已于 2026-12-20 删除），仓库里只有测试夹具 `tests/fixtures/sample_box` 演示 `idempotency.mode=required` 形态（带 `key`）；
 但跨履约去重台账尚未实现——当前 `required` 只强制声明必须带 `key`，runtime 尚未按 key 跨履约去重。
 
 **`forbidden` 的用法**：不可重复的动作（发通知、扣库存）声明成
@@ -548,7 +545,7 @@ b.get_start_operations()                         # 入口 ops
 | `verify_graph_fidelity` | optional | — | 同上 |
 | `package_requirement_set` | optional | — | 同上 |
 
-> 当前注册的盒子（WMS 7 只 + 小票盒）全部是 `optional`；`required` 仅在
+> 上面这张表是当时 `wms_requirement` 盒子的例子（盒子已删）；`required` 仅在
 > `tests/fixtures/sample_box/beeline.py` 中演示。
 
 ---
@@ -649,9 +646,8 @@ b.get_start_operations()                         # 入口 ops
   无 handler）；递归组合把盒子变成最外层作用域。详见 [`component-plugin-model.md`](./component-plugin-model.md) §14。
 - **插件**：宿主是作业组件 / 复合组件 / 盒子三种；插件类型须在 `core/plugins.py` 登记，声明包含类型 id、
   扩展点与参数，装配后编译成可序列化的 `PluginBinding`。详见 [`component-plugin-model.md`](./component-plugin-model.md)。
-- 当前内置插件类型：`queen_escalation`（盒级升级决策，runtime 级）、`op_watchdog`（op 级 /
-  复合组件级超时看门狗，`watchdog_spec`），以及盒子自有插件 `wms_design_output_check`、
-  `wms_design_package_gate`、`receipt_output_check`。
+- 当前内置插件类型只有 `queen_escalation`（盒级升级决策，runtime 级）与 `op_watchdog`
+  （op 级 / 复合组件级超时看门狗，`watchdog_spec`）；旧盒子自带的业务插件已随盒子一起删除。
 
 ### 5.3 执行器与作业路线
 

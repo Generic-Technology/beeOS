@@ -217,9 +217,7 @@ class TestThePackagingListMatchesDisk:
 
         漏一个 → 装出来的 wheel 里没有那个文件，而本地照样绿：
         - 前端构建生成的 JS 和 CSS → 控制台与体检台无法呈现
-        - `boxes/wms_system/baseline/*.json` → 系统档案盒读不到基线
-        - `tests/fixtures/` 的图片和真值表 → 票据语料测试拿不到样本
-          （是「报错」，不是「跳过」）
+        - 盒子声明里用到的非 .py 数据文件（基线、样本等）
 
         **怎么判**：一个文件归哪个包，取决于它所在目录是不是一个包
         （带 `__init__.py`）。不是包的那些子目录（比如 `fixtures/receipts/`）

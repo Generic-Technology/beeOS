@@ -9,7 +9,7 @@ dependencies = [
     # 之前漏声明，本地 .venv 里碰巧装了所以一直没暴露；部署到干净
     # 环境时直接 ModuleNotFoundError 起不来。
     "httpx>=0.27",
-    # 小票盒收 HEIC（iPhone 拍的），盒子在 read_receipt 里转 JPEG。
+    # runtime/images.py 收 HEIC（iPhone 拍的）时转 JPEG。
     # 硬依赖不是图省事：macOS 开发机有 sips 兜底，Linux 服务端没有，
     # 只靠 sips 的版本在开发机全绿、到服务端第一次投 HEIC 就履约中止。
     # 声明它，那条路才是所有环境都真跑过的那条。libheif 打包在 wheel 里。
@@ -40,14 +40,6 @@ build-backend = "setuptools.build_meta"
 packages = [
     "core",
     "boxes",
-    "boxes.receipt",
-    "boxes.wms_analysis",
-    "boxes.wms_design",
-    "boxes.wms_development",
-    "boxes.wms_ops",
-    "boxes.wms_requirement",
-    "boxes.wms_system",
-    "boxes.wms_testing",
     "runtime",
     # runtime 持久化层（五张表迁移、仓储、CAS、旧 JSONL 只读视图）。
     "runtime.persistence",
@@ -56,12 +48,10 @@ packages = [
     "access",
     "kanban",
     "fulfillment_scopes",
-    "fulfillment_scopes.wms",
     "workshop",
     # **scripts 也要装**：装出来的环境里跑得动
-    # `tests/test_chain_script.py`（它按仓根找 scripts/run_chain.py）
-    # 和 `tests/test_new_box_scaffold.py`（它 import scripts.new_box）。
-    # 漏了 → 装好的环境里这两个测试**在收集阶段就炸**，
+    # `tests/test_new_box_scaffold.py`（它 import scripts.new_box）。
+    # 漏了 → 装好的环境里这个测试**在收集阶段就炸**，
     # 那是「装出来的包跑不了自己的测试」。
     "scripts",
     "tests",
@@ -79,16 +69,10 @@ packages = [
 # 迁移脚本是运行时资产（不是文档）——漏了它，装出来的环境里
 # `Database.apply_migrations()` 找不到任何迁移文件，建不出五张表。
 "runtime.persistence" = ["migrations/*.sql"]
-"boxes.wms_system" = ["baseline/*.json"]
 "kanban" = ["dist/index.html", "dist/workshop.html", "dist/console-assets/*.js", "dist/console-assets/*.css"]
 # 部署脚本：它是**运行产物的一部分**（不是文档）——
 # 漏了它，装出来的环境里没有部署入口。
 "scripts" = ["*.sh"]
-# 夹具里的**图片和真值表**：小票语料 + 样例图。
-# 漏了 → 装好的环境里票据相关的测试拿不到样本（不是「跳过」，是「报错」）。
-# 这里写目录通配而不是逐个文件名：漏一个文件名 = 装好的环境里那条测试直接炸，
-# 而「通配」让新增语料自动进包。
-"tests.fixtures" = ["*.jpg", "*.heic", "receipts/*"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

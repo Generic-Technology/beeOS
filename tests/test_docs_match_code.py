@@ -258,6 +258,23 @@ RETIRED_PATHS = {
     # 代码注释里提到它们是**历史说明**（说「从这儿搬来的」）。
     "runtime/mock_runner.py",
     "runtime/capture_runner.py",
+    # 2026-12-20 清空旧业务盒子：WMS 7 只盒子、小票盒与手写链脚本一起删除。
+    # 迁移/设计记录（docs/fulfillment-scope.md、docs/component-plugin-model.md）
+    # 仍以它们作历史举例，所以这些路径按退休处理，要求确实不在仓库里。
+    "boxes/wms_design",
+    "boxes/wms_design/beeline.py",
+    "boxes/wms_design/domain.py",
+    "boxes/wms_design/plugins.py",
+    "boxes/wms_design/schemas.py",
+    "boxes/wms_requirement/beeline.py",
+    "boxes/wms_requirement/definition.py",
+    "boxes/wms_requirement/runner.py",
+    "boxes/wms_testing/schemas.py",
+    "boxes/receipt/arithmetic.py",
+    "boxes/receipt/beeline.py",
+    "boxes/receipt/plugins.py",
+    "fulfillment_scopes/wms",
+    "scripts/run_chain.py",
 }
 # 退休的**测试文件名**（裸文件名形式）
 RETIRED_TEST_FILES = {
@@ -837,6 +854,9 @@ def test_the_root_readme_box_table_matches_the_definitions() -> None:
 
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     rows = list(_ROOT_TABLE_ROW.finditer(readme))
+    if not BOX_REGISTRY:
+        assert not rows, "注册表里没有盒子，根 README 的盒子清单表却还列着"
+        return
     assert rows, "根 README 的盒子清单表没解析出任何一行"
 
     bad: list[str] = []

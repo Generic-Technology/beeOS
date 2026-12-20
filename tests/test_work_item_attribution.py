@@ -18,7 +18,45 @@ import pytest
 from kanban.trigger import trigger_task
 from kanban.web import _collect_tasks
 from core.models import TaskDef
+from runtime.runner import HandlerRunner
 from runtime.store import TaskRunStore
+from tests.fixtures.sample_box import get_beeline as get_sample_beeline
+from tests.fixtures.sample_box import get_definition as get_sample_definition
+from tests.fixtures.sample_box.runner import RUNNER as SAMPLE_RUNNER
+
+
+def _claiming_definition():
+    """在夹具盒定义上复制一份：「产出里的 sample_id 就是它认领的工作项」"""
+    base = get_sample_definition()
+    task = base.task[0].model_copy(update={
+        "subject_ref_from_result": "sample_id",
+        "subject_kind": "requirement",
+    })
+    return base.model_copy(update={"task": [task]})
+
+
+@pytest.fixture
+def register_claiming_box(monkeypatch):
+    from core.plugins import freeze_plugin_context
+    from kanban import trigger as trigger_mod
+    import runtime.queen  # noqa: F401
+
+    def _register(runner=None):
+        definition = _claiming_definition()
+        monkeypatch.setitem(
+            trigger_mod.BOX_REGISTRY, "claiming_box",
+            (lambda: definition, {"beeline_sample_v1": get_sample_beeline}),
+        )
+        monkeypatch.setitem(
+            trigger_mod.RUNNER_REGISTRY, "claiming_box", runner or SAMPLE_RUNNER
+        )
+        monkeypatch.setitem(
+            trigger_mod.PLUGIN_CONTEXT_REGISTRY,
+            "claiming_box", freeze_plugin_context(),
+        )
+        return "claiming_box"
+
+    return _register
 
 
 # ---------- 声明 ----------
@@ -48,74 +86,64 @@ def test_a_task_that_produces_the_work_item_must_declare_its_kind():
     assert ok.subject_kind == "requirement"
 
 
-def test_the_requirement_box_declares_that_it_claims_what_it_produced():
-    """需求盒的声明要真的在位（这句话以前只是注释里的愿望）"""
-    from boxes.wms_requirement import get_definition
-
-    task = get_definition().get_task("capture_business_requirement")
-    assert task.subject_ref_from_result == "set_id", (
-        "需求盒造出需求集——它得声明「产出里的 set_id 就是它认领的工作项」"
+def test_a_box_can_declare_that_it_claims_what_it_produced():
+    """「产出里的某个键就是它认领的工作项」的声明要真的在位"""
+    task = _claiming_definition().get_task("handle_sample_request")
+    assert task.subject_ref_from_result == "sample_id", (
+        "它得声明「产出里的 sample_id 就是它认领的工作项」"
     )
     assert task.subject_kind == "requirement"
 
 
-# ---------- 产出认领（真跑一次需求盒） ----------
+# ---------- 产出认领（真跑一次合成盒子） ----------
 
-def test_the_run_that_created_the_work_item_claims_it(tmp_path: Path, monkeypatch):
-    """需求盒跑完之后，它的那条记录要认领自己造出来的需求集
-
-    这是「为什么这个任务只有 4 只盒子」的直接修复：
-    认领之前，这条记录 subject_ref 是空的。
-    """
-    from runtime import llm
-    from tests.conftest import stub_llm_dispatch
-
-    monkeypatch.setattr(llm, "complete_json", stub_llm_dispatch)
-
+def test_the_run_that_created_the_work_item_claims_it(
+    tmp_path: Path, register_claiming_box
+):
+    """盒子跑完之后，它的那条记录要认领自己造出来的工作项"""
+    box_id = register_claiming_box()
     store = TaskRunStore(path=tmp_path / "x.jsonl")
     cap = trigger_task(
-        "wms_requirement_box", "capture_business_requirement",
-        {"narrative": "增加库区管理功能：库区是仓库下的分区，库位归属在库区上。"},
+        box_id, "handle_sample_request",
+        {"sample_id": "s_item_1", "kind": "generic"},
         store,
     )
-    set_id = cap["result"]["set_id"]
+    set_id = cap["result"]["sample_id"]
     record = store.list_recent()[0]
     assert record["subject_ref"] == set_id, (
-        "需求盒认领了自己造出来的需求集——它就是这条工作项的来处"
+        "盒子认领了自己造出来的工作项——它就是这条工作项的来处"
     )
     assert record["subject_kind"] == "requirement"
-    # 触发结果里也带出来：编排者拿它认领「这条链」，
-    # 不在编排层另编一个 kind（编了就等于在脚本里声明业务事实）。
+    # 触发结果里也带出来：编排者拿它认领「这条链」
     assert cap["subject_ref"] == set_id
     assert cap["subject_kind"] == "requirement"
 
 
 def test_a_failed_run_is_not_blamed_on_the_claim_and_still_leaves_a_record(
-    tmp_path: Path, monkeypatch,
+    tmp_path: Path, register_claiming_box,
 ):
     """失败的履约：原因照旧，**记录不许消失**
 
     「产出认领」是给**跑完**的履约用的。失败的履约没有产出，
-    也就没有可认领的工作单元——这时报「产出里没有 set_id」是
-    拿不相干的错盖掉真正的失败原因（LLM 不可用 → 履约中止），
-    而且记录一丢，这次失败就没人看得见了。
+    也就没有可认领的工作单元——这时报「产出里没有 sample_id」是
+    拿不相干的错盖掉真正的失败原因，而且记录一丢，这次失败就没人看得见了。
     """
-    from runtime import llm
+    def _boom(input_data):
+        raise RuntimeError("simulated outage")
 
-    def _boom(*a, **kw):
-        raise llm.LLMError("simulated outage")
-
-    monkeypatch.setattr(llm, "complete_json", _boom)
-
+    runner = HandlerRunner(
+        {"sample_classify": _boom}, owner="claiming_box"
+    )
+    box_id = register_claiming_box(runner=runner)
     store = TaskRunStore(path=tmp_path / "y.jsonl")
     r = trigger_task(
-        "wms_requirement_box", "capture_business_requirement",
-        {"narrative": "库存数量不能为负。"}, store,
+        box_id, "handle_sample_request",
+        {"sample_id": "s_item_2", "kind": "generic"}, store,
     )
     assert r["status"] == "failed"
     bad = [o for o in r["op_trace"] if o["status"] == "failed"]
     assert bad and "simulated outage" in bad[0]["error"], (
-        "报的应该是真正的失败原因，不是「产出里没有 set_id」"
+        "报的应该是真正的失败原因，不是「产出里没有 sample_id」"
     )
     records = store.list_recent()
     assert records, "这次失败的履约记录不见了——凭空消失 = 没人看得见它挂过"

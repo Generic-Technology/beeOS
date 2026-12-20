@@ -9,7 +9,7 @@ const terms:Record<string,string> = {
   contract_compliance:'契约合规性',source_coverage:'原文覆盖率',trace_integrity:'溯源完整性',
   requirement_coverage:'需求覆盖率', reference_integrity:'引用完整性', requirement_count:'需求数量',
   graph_fidelity:'关系图保真度',graph_integrity:'图完整性',content_fidelity:'内容保真度',
-  document_integrity:'文档完整性', node_count:'节点数量', wms_binding:'仓储概念绑定',
+  document_integrity:'文档完整性', node_count:'节点数量',
 }
 const operators:Record<string,string> = {eq:'=',gte:'≥',gt:'>',lt:'<',lte:'≤',ne:'≠'}
 function fmt(value:unknown) {

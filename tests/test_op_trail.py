@@ -45,56 +45,57 @@ def test_the_record_carries_the_op_trail(tmp_path: Path):
                            "started_at", "finished_at"}
 
 
-def test_the_trail_reaches_the_dashboard_payload(tmp_path: Path):
+def test_the_trail_reaches_the_dashboard_payload(tmp_path: Path, monkeypatch):
     """看板数据里要有 op_trails，前端才画得出右侧轨迹面板
 
-    用一只**已注册**的盒子（效果分析盒）：看板只展示注册表里的盒子，
-    夹具盒的记录会被诚实地过滤掉——那是对的，所以这里不能用夹具盒。
+    看板只展示注册表里的盒子：临时把夹具盒登记进注册表，
+    让它的轨迹能进 payload。
     """
-    from boxes.wms_analysis import get_definition as get_analysis_def
-    from boxes.wms_analysis import get_beeline as get_analysis_beeline
-    from boxes.wms_analysis.runner import RUNNER as ANALYSIS_RUNNER
+    from kanban import trigger as trigger_mod
+    from tests.fixtures.sample_box.definition import get_definition as get_def
+    from tests.fixtures.sample_box.beeline import get_beeline as get_bl
+
+    monkeypatch.setitem(
+        trigger_mod.BOX_REGISTRY, "sample_box",
+        (get_def, {"beeline_sample_v1": get_bl}),
+    )
 
     store = TaskRunStore(path=tmp_path / "y.jsonl")
-    box = get_analysis_def()
-    beeline = get_analysis_beeline()
+    box = get_definition()
+    beeline = get_beeline()
     tr = create_task_run(
-        "o", "handle_effect_analysis_request", box.result.result_schema,
+        "o", "handle_sample_request", box.result.result_schema,
         f"{box.id}@v{box.version}", beeline.id, beeline.version, "rt", "in",
     )
-    payload = {
-        "analysis_id": "a1",
-        "requirement_ref": "req_1",
-        "expected_metrics": [{
-            "expectation_id": "e1",
-            "requirement_id": "req_1",
-            "wms_kind": "fefo",
-            "statement": "出库按批次失效日期升序取货",
-        }],
-        "observation_ref": {"observations": []},
-        "observed_window": "2026-10-29",
-    }
-    tr = BeelineExecutor(ANALYSIS_RUNNER).execute(tr, beeline, payload)
-    store.append(tr, box_id=box.id, acceptance_status="rejected")
+    tr = BeelineExecutor(RUNNER).execute(tr, beeline, {"sample_id": "s1"})
+    store.append(tr, box_id=box.id, acceptance_status="accepted")
 
     data = dashboard_data(store)
     assert "op_trails" in data, "看板数据里没有 op_trails——右侧面板就没数据源"
     trails = {t["box_id"]: t for t in data["op_trails"]}
     assert box.id in trails, "已注册盒子的轨迹没进 payload"
     assert [o["op_id"] for o in trails[box.id]["ops"]] == [
-        "analysis_intake", "analysis_compare", "analysis_packager",
+        "sample_classify", "sample_resolve", "sample_notify",
     ]
 
 
-def test_a_record_without_a_trail_is_reported_as_such(tmp_path: Path):
+def test_a_record_without_a_trail_is_reported_as_such(tmp_path: Path, monkeypatch):
     """旧记录没有轨迹就说没有——不拿别的数来凑"""
+    from kanban import trigger as trigger_mod
+    from tests.fixtures.sample_box.definition import get_definition as get_def
+    from tests.fixtures.sample_box.beeline import get_beeline as get_bl
+
+    monkeypatch.setitem(
+        trigger_mod.BOX_REGISTRY, "sample_box",
+        (get_def, {"beeline_sample_v1": get_bl}),
+    )
     store = TaskRunStore(path=tmp_path / "z.jsonl")
     store.append(
         create_task_run("o", "i", "c", "r", "b", 1, "rt", "in"),
-        box_id="wms_design_box",
+        box_id="sample_box",
         acceptance_status="accepted",
     )
     data = dashboard_data(store)
     trails = {t["box_id"]: t for t in data["op_trails"]}
     # 记录里没有 op_trace 字段 → 轨迹为空数组（不是伪造的几条）
-    assert trails["wms_design_box"]["ops"] == []
+    assert trails["sample_box"]["ops"] == []

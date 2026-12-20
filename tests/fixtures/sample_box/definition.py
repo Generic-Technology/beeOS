@@ -93,9 +93,24 @@ SAMPLE_BOX = BeeBoxDefinition(
     ],
 
     metrics=MetricsDef(
-        quality=[MetricDef(name="sample_pass_rate", definition="夹具盒通过率", target=1.0)],
-        latency=[MetricDef(name="sample_duration_ms", definition="单次耗时", target=100)],
-        cost=[MetricDef(name="sample_cost", definition="单次成本", target=0.01)],
+        quality=[
+            MetricDef(
+                name="sample_pass_rate",
+                definition="夹具盒通过率",
+                target=100.0,
+                unit="pct",
+                direction="higher_is_better",
+            ),
+        ],
+        latency=[
+            MetricDef(
+                name="sample_duration_ms",
+                definition="单次耗时",
+                target=10.0,
+                unit="s",
+                direction="lower_is_better",
+            ),
+        ],
     ),
 )
 

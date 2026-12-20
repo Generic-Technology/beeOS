@@ -1,19 +1,38 @@
 import { expect, test } from '@playwright/test'
-import type { Dashboard } from '../src/types'
+import { box, dashboard, inspection, layout } from './fixtures'
 
-test('the map accounts for every edge and shows only relevant legend entries', async ({ page, request }) => {
-  const data: Dashboard = await (await request.get('/api/data')).json()
-  const layouts = Object.values(data.scope_layouts).filter(layout => layout.layout === 'radial')
+test('the map accounts for every edge and shows only relevant legend entries', async ({ page }) => {
+  const ids = ['hub_box', 'a_box', 'b_box']
+  const demo = layout('demo', ids, {
+    layout: 'radial',
+    shape: 'ring',
+    center: 'hub_box',
+    ring: ['a_box', 'b_box'],
+    handoffs: [['a_box', 'b_box'], ['b_box', 'hub_box']],
+    feeds_center: ['a_box'],
+    feedback: [['b_box', 'a_box']],
+  })
+  const data = dashboard(
+    [box('hub_box', '枢纽盒'), box('a_box', '甲盒'), box('b_box', '乙盒')],
+    {
+      fulfillment_scopes: { demo: ids },
+      fulfillment_scope_names: { demo: '示例范围' },
+      scope_layouts: { demo },
+    },
+  )
+  await page.route('**/api/data', route => route.fulfill({ json: data }))
+  await page.goto('/?scope=demo')
+  const layouts = [demo]
   expect(layouts.length).toBeGreaterThan(0)
-  for (const layout of layouts) {
-    await page.goto('/?scope=' + encodeURIComponent(layout.scope))
+  for (const item of layouts) {
+    await page.goto('/?scope=' + encodeURIComponent(item.scope))
     const stage = page.locator('.topo-stage')
-    await expect(stage.locator('[data-box]')).toHaveCount(layout.boxes.length)
+    await expect(stage.locator('[data-box]')).toHaveCount(item.boxes.length)
     const edge = (from: string, to: string) => from + '→' + to
     const handoffs: string[] = []
     const extras = new Map<string, string[]>()
-    for (const [from, to] of layout.handoffs) {
-      if (layout.ring[layout.ring.indexOf(from) + 1] === to) handoffs.push(edge(from, to))
+    for (const [from, to] of item.handoffs) {
+      if (item.ring[item.ring.indexOf(from) + 1] === to) handoffs.push(edge(from, to))
       else extras.set(from, [...extras.get(from) ?? [], to])
     }
     const labels = await stage.locator('[data-box]').evaluateAll(nodes => Object.fromEntries(
@@ -25,8 +44,8 @@ test('the map accounts for every edge and shows only relevant legend entries', a
     const legend = page.locator('.topo-legend')
     const groups = {
       handoff: handoffs,
-      feed: layout.feeds_center.map(from => edge(from, layout.center!)),
-      feedback: layout.feedback.map(pair => edge(...pair)),
+      feed: item.feeds_center.map(from => edge(from, item.center!)),
+      feedback: item.feedback.map(pair => edge(...pair)),
     }
     for (const [kind, expected] of Object.entries(groups)) {
       const lines = stage.locator('line.' + kind)
@@ -40,14 +59,24 @@ test('the map accounts for every edge and shows only relevant legend entries', a
   }
 })
 
-test('Workshop shows the declared maturity, zero readings, units and sample size', async ({ page, request }) => {
-  const catalog = await (await request.get('/api/workshop')).json()
+test('Workshop shows the declared maturity, zero readings, units and sample size', async ({ page }) => {
+  const catalog = {
+    title: 'BeeOS Workshop',
+    subtitle: '盒子体检台 · 只读',
+    counts: { boxes: 2, failed: 0, unknown: 0, passed: 2 },
+    boxes: [
+      {
+        ...inspection('live_box', '运行盒', 'pass'),
+        maturity: 'live',
+        metrics: [{
+          name: 'failure_rate', definition: '失败率', actual: 0, target: 2, unit: 'pct',
+          direction: 'lower_is_better', sample_size: 6,
+        }],
+      },
+      { ...inspection('skeleton_box', '骨架盒', 'pass'), maturity: 'skeleton', metrics: [] },
+    ],
+  }
   const [live, skeleton] = catalog.boxes
-  live.maturity = 'live'
-  live.metrics = [{ name: 'failure_rate', definition: '失败率', actual: 0, target: 2, unit: 'pct',
-    direction: 'lower_is_better', sample_size: 6 }]
-  skeleton.maturity = 'skeleton'
-  skeleton.metrics = []
   await page.route('**/api/workshop', route => route.fulfill({ json: catalog }))
   await page.goto('/workshop?box=' + encodeURIComponent(live.box_id))
   const report = page.locator('article')
@@ -58,17 +87,19 @@ test('Workshop shows the declared maturity, zero readings, units and sample size
   await expect(report.getByText('未实现', { exact: true })).toBeVisible()
 })
 
-test('old artifacts use the manifest while unknown views keep the original JSON', async ({ page, request }) => {
-  const { boxes }: { boxes: { box_id: string; artifact_view: string }[] } = await (await request.get('/api/workshop')).json()
-  const box = boxes.find(b => b.artifact_view === 'flow_graph')!
+test('old artifacts use the manifest while unknown views keep the original JSON', async ({ page }) => {
+  const data = dashboard([box('flow_box', '流程盒')])
+  await page.route('**/api/data', route => route.fulfill({ json: data }))
+  await page.route('**/api/boxes/flow_box', route =>
+    route.fulfill({ json: { produces: { view: 'flow_graph' } } }))
   const artifact = { nodes: [{ node_id: '1', action: '入库核对' }] }
   for (const view of ['future_view', undefined]) {
     const id = view ?? 'old_record'
     await page.route('**/api/runs/' + id, route => route.fulfill({ json: {
-      task_run_id: id, box_id: box.box_id, status: 'completed', acceptance_status: 'accepted',
+      task_run_id: id, box_id: 'flow_box', status: 'completed', acceptance_status: 'accepted',
       created_at: '2026-10-01T00:00:00Z', artifact, artifact_view: view,
     } }))
-    await page.goto('/?box=' + encodeURIComponent(box.box_id) + '&run=' + id)
+    await page.goto('/?box=flow_box&run=' + id)
     await page.getByRole('button', { name: '查看履约资产' }).click()
     const dialog = page.getByRole('dialog')
     if (view) {

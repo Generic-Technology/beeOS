@@ -97,6 +97,9 @@ class TestBehaviourUnchanged:
         这是「搬迁没改行为」的证明：链路上任何一环走偏，
         决策就会不一样。
         """
+        from core.plugins import PluginBinding
+        from core.scaffold import freeze_plugin_context
+
         cases = [
             ({"build_failed": True},
              [{"trigger": "build_failed == true", "action": "escalate_to_human"}]),
@@ -108,10 +111,13 @@ class TestBehaviourUnchanged:
             ({"no_such_metric": 1},
              [{"trigger": "no_such_metric > 3", "action": "escalate_to_human"}]),
         ]
-        box_id = next(iter(BOX_REGISTRY))
-        context = PLUGIN_CONTEXT_REGISTRY[box_id]
-        get_def, _bl = BOX_REGISTRY[box_id]
-        binding = get_def().plugins[0]
+        context = freeze_plugin_context()
+        binding = PluginBinding(
+            id="queen_escalation",
+            extension_point=EXTENSION_ESCALATE,
+            params={"escalation_rules": []},
+            implementation_key="queen.escalation",
+        )
 
         for result, rules in cases:
             direct = decide_escalation(result, [], rules).to_dict()
@@ -176,9 +182,9 @@ class TestPluginMechanism:
         """绑定要进 definition（要落盘、要导出差分）→ 必须可序列化"""
         import json
 
-        box_id = next(iter(BOX_REGISTRY))
-        get_def, _bl = BOX_REGISTRY[box_id]
-        payload = json.loads(get_def().model_dump_json())
+        from tests.fixtures.sample_box import get_definition
+
+        payload = json.loads(get_definition().model_dump_json())
         assert payload["plugins"][0]["id"] == "queen_escalation"
         assert payload["plugins"][0]["implementation_key"] == "queen.escalation"
 

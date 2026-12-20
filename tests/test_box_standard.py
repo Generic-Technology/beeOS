@@ -17,32 +17,23 @@ import pathlib
 
 import pytest
 
-from boxes.wms_design import get_definition as get_design_definition
-from boxes.wms_requirement import get_definition as get_capture_definition
 from core.models import EdgeKind
 from fulfillment_scopes import fulfillment_scopes_of
 from kanban.trigger import (
     BOX_REGISTRY,
-    TriggerError,
     box_manifest,
     list_task_entries,
-    resolve_text_intake,
     trigger_task,
 )
 from kanban.trigger import fulfillment_scope_layout
 from kanban.web import dashboard_data
 from runtime.box_health import STATUS_FAIL, STATUS_PASS, inspect_box
 from runtime.store import TaskRunStore
-from tests.conftest import requires_checkout, stub_compliant_llm
+from tests.conftest import requires_checkout
 from workshop import workshop_payload
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 KANBAN_DIR = REPO / "kanban"
-
-
-CAPTURE = "wms_requirement_box"
-MODELING = "wms_design_box"
-RECEIPT = "receipt_capture_box"
 
 # 契约测试遍历注册表，而不是手抄盒子名单。
 # 手抄过一次就漏一次：receipt_capture_box 加进 BOX_REGISTRY 时，
@@ -97,12 +88,9 @@ def _assert_not_fail(box_id: str, check_id: str) -> None:
 
 
 class TestArtifactView:
-    @pytest.mark.parametrize(
-        "box_id, expected",
-        [(CAPTURE, "flow_graph"), (MODELING, "ddd_design")],
-    )
-    def test_every_box_declares_its_artifact_view(self, box_id, expected):
-        assert BOX_REGISTRY[box_id][0]().result.view == expected
+    def test_every_box_declares_its_artifact_view(self):
+        for box_id in ALL_BOXES:
+            assert BOX_REGISTRY[box_id][0]().result.view
 
     def test_manifest_and_workshop_expose_the_declared_artifact_view(self):
         """历史记录缺少视图时，前端通过盒子清单读取声明。"""
@@ -113,52 +101,6 @@ class TestArtifactView:
             assert box_manifest(box_id)["produces"]["view"] == view
             assert boxes[box_id]["artifact_view"] == view
 
-    def test_trigger_response_carries_the_artifact_kind(self, tmp_path, monkeypatch):
-        """产出响应要自带形态，API 消费方不必猜"""
-        from runtime import llm
-
-        monkeypatch.setattr(llm, "complete_json", stub_compliant_llm)
-        store = TaskRunStore(tmp_path / "runs.jsonl")
-        r = trigger_task(
-            CAPTURE, "capture_business_requirement",
-            {"narrative": "我们的目标是降本。\n每月盘点一次。\n库存低于安全库存触发补货。"},
-            store,
-        )
-        assert r["artifact_view"] == "flow_graph"
-        assert r["artifact_type"] == "business_requirement_captured"
-
-
-# ============================================================
-# TASK IN：按能力解析，不按 id 硬编码
-# ============================================================
-
-
-class TestTextIntakeResolution:
-    def test_resolves_by_capability_when_nothing_is_specified(self):
-        """不传 box_id 时，按「谁吃自然语言」解析，而不是写死某只盒子"""
-        box_id, task_type = resolve_text_intake()
-        assert box_id == CAPTURE
-        assert task_type == "capture_business_requirement"
-
-    def test_explicit_box_and_task_win(self):
-        assert resolve_text_intake(MODELING, "handle_design_request") == (
-            MODELING, "handle_design_request"
-        )
-
-    def test_box_without_text_intake_is_refused_with_a_reason(self):
-        with pytest.raises(TriggerError, match="no task taking plain text"):
-            resolve_text_intake(MODELING)
-
-    def test_unknown_box_is_refused(self):
-        with pytest.raises(TriggerError, match="unknown box_id"):
-            resolve_text_intake("no_such_box")
-
-    @requires_checkout
-    def test_composer_does_not_hardcode_the_text_intake_task(self):
-        composer = (REPO / "frontend/src/Composer.tsx").read_text(encoding="utf-8")
-        _, task_type = resolve_text_intake()
-        assert task_type not in composer
-
 
 # ============================================================
 # 盒子作为独立 API 单元：manifest 齐不齐五组件
@@ -166,7 +108,7 @@ class TestTextIntakeResolution:
 
 
 class TestManifest:
-    @pytest.mark.parametrize("box_id", [CAPTURE, MODELING])
+    @pytest.mark.parametrize("box_id", ALL_BOXES)
     def test_manifest_covers_all_five_components(self, box_id):
         m = box_manifest(box_id)
         assert m["box_id"] == box_id
@@ -187,19 +129,21 @@ class TestManifest:
             json.dumps(box_manifest(box_id))  # 不抛即通过
 
     def test_manifest_lists_the_beeline_pinned_by_the_task(self):
-        m = box_manifest(CAPTURE)
-        task_beeline = m["tasks"][0]["beeline_id"]
-        assert task_beeline in [b["id"] for b in m["beelines"]]
-        assert m["beelines"][0]["ops"], "BEELINE 要列出 op 清单"
+        for box_id in ALL_BOXES:
+            m = box_manifest(box_id)
+            task_beeline = m["tasks"][0]["beeline_id"]
+            assert task_beeline in [b["id"] for b in m["beelines"]]
+            assert m["beelines"][0]["ops"], "BEELINE 要列出 op 清单"
 
     def test_unknown_box_manifest_is_empty(self):
         assert box_manifest("no_such_box") == {}
 
     def test_manifest_metrics_are_declarations_without_fake_actuals(self):
         """manifest 不带履约历史：actual 必须是 None，不能编一个数出来"""
-        for r in box_manifest(CAPTURE)["metrics"]:
-            assert r["actual"] is None
-            assert r["sample_size"] == 0
+        for box_id in ALL_BOXES:
+            for r in box_manifest(box_id)["metrics"]:
+                assert r["actual"] is None
+                assert r["sample_size"] == 0
 
 
 # ============================================================
@@ -239,8 +183,9 @@ class TestDeclarationCoherence:
         _assert_pass(box_id, "acceptance_readable")
 
     def test_result_schema_is_listed_in_the_manifest(self):
-        d = get_capture_definition()
-        assert box_manifest(CAPTURE)["produces"]["schema"] == d.result.result_schema
+        for box_id in ALL_BOXES:
+            d = BOX_REGISTRY[box_id][0]()
+            assert box_manifest(box_id)["produces"]["schema"] == d.result.result_schema
 
 
 class TestExamplePayloadsAreSubmittable:
@@ -1000,7 +945,9 @@ class TestRadialLayoutIsDerived:
              if any(e.kind.value == "feedback" for e in d.edges)),
             None,
         )
-        assert declaration, "没有声明过反馈边的协作边界，这条守卫无从验证"
+        if declaration is None:
+            # 当前没有协作边界声明（旧 WMS 边界已移除）——守卫没有对象
+            return
 
         edge = next(e for e in declaration.edges if e.kind.value == "feedback")
         saved = edge.kind

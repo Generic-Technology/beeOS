@@ -80,15 +80,18 @@ measure / __init__）+ 在 `kanban/trigger.py` 注册 3 处 + 根 README 加一�
 
 ```bash
 # 只生成盒子文件（不碰 kanban/trigger.py）
-.venv/bin/python scripts/new_box.py wms_picking_box --scope WMS \
+.venv/bin/python scripts/new_box.py picking_box --scope picking \
     --display-name "拣货盒" --description "把订单拣成出库单"
 
 # 生成 + 注册（改 kanban/trigger.py 和根 README）
-.venv/bin/python scripts/new_box.py wms_picking_box --scope WMS --apply
+.venv/bin/python scripts/new_box.py picking_box --scope picking --apply
 
 # 生成到别处（自测用）
-.venv/bin/python scripts/new_box.py wms_picking_box --scope WMS --out /tmp/x
+.venv/bin/python scripts/new_box.py picking_box --scope picking --out /tmp/x
 ```
+
+协作边界声明（`fulfillment_scopes/<scope>/scope.py`）要先存在；当前注册表与协作边界为空，
+等 wxzm 的第一批盒子再按新设计建边界。
 
 **不许覆盖已存在的盒子**：已交付的盒子被脚手架冲掉，比没有脚手架更糟。
 """
@@ -185,7 +188,7 @@ def parse_box_id(box_id: str) -> tuple[str, str]:
     """box_id → (模块名, op 前缀)
 
     **为什么这么推**：模块名 = box_id 去掉 `_box` 后缀，op 前缀 = 模块名最后一段。
-    例如 `wms_picking_box` → (`wms_picking`, `picking`)。
+    例如 `picking_box` → (`picking`, `picking`)。
 
     推导出来的好处是**唯一**：不存在「盒子叫 A、op 叫 B」这种要人记的对应关系。
     """
@@ -1207,6 +1210,12 @@ def _insert_before_dict_close(text: str, dict_name: str, block: str) -> str:
     brace = text.find("{", start)
     if brace < 0:
         raise SystemExit(f"{dict_name} 后面找不到 '{{'")
+    # 注册表可能是空字面量 `{}`（仓库里一只盒子都没有的时期）——
+    # 直接把它展开成多行，不能按「收尾括号所在行」插（那样会插到 `{}` 前面）。
+    empty = re.match(r"\{\s*\}", text[brace:])
+    if empty:
+        end = brace + empty.end()
+        return text[:brace] + "{\n" + block + "}" + text[end:]
     # 逐字符找配对的收尾括号（跳过字符串里的括号——本仓的字面量里没有，
     # 但用行扫描更保守）
     lines = text[brace:].splitlines(keepends=True)
@@ -1224,14 +1233,14 @@ def _insert_before_dict_close(text: str, dict_name: str, block: str) -> str:
 
 
 def _insert_after_last_import(text: str, block: str) -> str:
-    """在最后一条 `from boxes.` import 之后插入"""
+    """在最后一条顶层 import 之后插入"""
     lines = text.splitlines(keepends=True)
     last = -1
     for index, line in enumerate(lines):
-        if line.startswith("from boxes."):
+        if line.startswith("from ") or line.startswith("import "):
             last = index
     if last < 0:
-        raise SystemExit("kanban/trigger.py 里找不到 `from boxes.` 的 import")
+        raise SystemExit("kanban/trigger.py 里找不到顶层 import")
     return "".join(lines[: last + 1]) + block + "".join(lines[last + 1:])
 
 
@@ -1349,10 +1358,10 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="造一只合规的新盒子（骨架：判据已声明，腿还没实现）",
     )
-    parser.add_argument("box_id", help="盒子 id，必须以 _box 结尾，如 wms_picking_box")
+    parser.add_argument("box_id", help="盒子 id，必须以 _box 结尾，如 picking_box")
     parser.add_argument(
         "--scope", required=True,
-        help="它属于哪个协作边界（如 WMS）。"
+        help="它属于哪个协作边界（如 picking）。"
              "以前这个参数叫 --domain——改名后旧命令会直接报错，"
              "不会静默按老语义跑。",
     )

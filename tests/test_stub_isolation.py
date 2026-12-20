@@ -10,37 +10,12 @@
 """
 from __future__ import annotations
 
-import tempfile
 from pathlib import Path
-
-import pytest
-
-from kanban.trigger import trigger_task
-from runtime.store import TaskRunStore
 
 TESTS_DIR = Path(__file__).resolve().parent
 
 
 class TestTheStubDoesNotEscape:
-    def test_捕获盒的桩用完就还原(self):
-        """跑完一次带桩的捕获，桩必须已经还原
-
-        这条守的是**捕获盒那个 helper**——它以前是直接赋值，
-        桩就留在了原地，后面 5 条 LLM 重试用例全被炸掉。
-        """
-        from runtime import llm
-        from tests.test_wms_requirement_extraction import _run_capture
-
-        original = llm.complete_json
-        store = TaskRunStore(Path(tempfile.mktemp(suffix=".jsonl")))
-        _run_capture(
-            store, "设计退款流程。",
-            llm_result={"nodes": [
-                {"action": "设计退款流程", "trace_to": "sent_1"},
-            ]},
-        )
-        assert llm.complete_json is original
-
     def test_仓库里没有直接给_llm_桩赋值(self):
         """桩只许用 monkeypatch.setattr 装
 

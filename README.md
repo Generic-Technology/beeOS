@@ -46,21 +46,22 @@ python -m kanban.web
 Python 服务直接托管两个页面的构建产物。缺少构建产物时，对应页面返回 HTTP 503 并提示构建，JSON API 仍可使用。开发与浏览器测试见[控制台说明](kanban/README.md)。
 新安装尚无履约历史，可在下方示例运行后刷新看板。停止服务使用 `Ctrl+C`；端口被占用时可用 `python -m kanban.web --port 8766`。
 
-启动页面和查看声明体检**不需要模型密钥**；真实调用自然语言抽取、WMS 概念绑定、照片识别需要 LLM，见[模型配置](#模型配置)。
+启动页面和查看声明体检**不需要模型密钥**；真实调用自然语言抽取等能力需要 LLM，见[模型配置](#模型配置)。
 
 ## 运行示例
 
-在另一个终端进入仓库并激活 `.venv`。不配密钥也可以先跑通一条守卫演示（模型调用由测试桩替代）：
+在另一个终端进入仓库并激活 `.venv`，运行守卫来自检框架与基础设施：
 
 ```bash
 source .venv/bin/activate
-python -m pytest tests/test_wms_requirement_box.py tests/test_receipt_box.py -q
+python -m pytest tests/ -q
 ```
 
-`test_wms_requirement_box.py` 覆盖需求捕获盒的完整作业路线（自然语言业务表述 → 抽取 → 机械校验 → 需求集合产出包，校验契约 / 覆盖 / 溯源 / 幻觉四项验收）；
-`test_receipt_box.py` 覆盖小票识别盒（图片 → 结构化小票 → 金额与格式自洽校验）。
+当前仓库**不包含业务盒子**：旧 WMS 7 只盒子与小票盒已整体移除，
+`boxes/` 与 `fulfillment_scopes/` 只剩下包入口，`BOX_REGISTRY` 为空。
+新的盒子（从 wxzm 起）将按新设计、用 `scripts/new_box.py` 脚手架重建。
 
-配置模型后，可在看板投料口选择对应盒子提交一次真实任务：
+配置模型后启动看板：
 
 ```bash
 export BEEOS_LLM_API_KEY='<你的真实密钥>'
@@ -68,25 +69,13 @@ export BEEOS_LLM_BASE_URL='https://api.minimaxi.com/v1'
 python -m kanban.web
 ```
 
-打开 [履约控制台](http://localhost:8765)，在投料口选择 `wms_requirement_box` 或 `receipt_capture_box`，查看输入与产出定义见[需求盒说明](boxes/wms_requirement/README.md)与[小票盒说明](boxes/receipt/README.md)。
-运行记录写入 `logs/task_runs.jsonl`。
+没有注册盒子时，投料口没有可选项；看板仍会展示注册表名册（空）与框架自身的运行观察面。
 
 ## 业务场景
 
-| 场景 | 当前仓库内容 | 入口 |
-|---|---|---|
-| WMS 软件履约 | 需求捕获、仓储设计、代码生成、场景验证、运维核对、效果分析与系统档案 | [需求盒](boxes/wms_requirement/README.md) |
-| 小票识别 | 从图片生成结构化小票，并检查金额等业务约束 | [小票盒](boxes/receipt/README.md) |
+当前仓库没有已注册的业务盒子。后续盒子由新设计逐只接入，
+接入方式见 [BeeBox 设计总稿](docs/beebox-design.md) 与 `scripts/new_box.py`。
 
-WMS 协作边界已定义并串联如下履约链，各阶段产物同时汇入系统档案盒：
-
-```text
-需求捕获 → 仓储设计 → 代码生成 → 场景验证 → 运维核对 → 效果分析
-   ↑                                                     │
-   └──────────────── 下一轮需求种子 ──────────────────────┘
-```
-
-完整链路需要模型服务及相应的 WMS 项目、构建和目标环境配置。上述本地示例只验证单盒闭环。
 各盒子的验收规则与声明成熟度见页尾[仓库参考](#仓库参考)，运行时体检结论可在 Workshop 查看。
 
 ## 架构概览
@@ -123,7 +112,7 @@ flowchart LR
 - **可本地验证**：契约校验、盒内执行、验收、人工等待与恢复、盒间交接、JSONL 记录、PostgreSQL 五张持久化表（单盒直投、履约单生命周期、过程/结果记录、人工判定接回、故障接管、CAS 对象存储）、CLI / Web 看板和只读体检台。
 - **生产接入仍需补齐**：Web 看板尚无认证；任务同步执行。新持久化入口在 `/api/tasks` 与 `/api/orders/*`，旧看板列表与 `/api/trigger` 仍走 JSONL 存储。请仅在可信本地环境启动体验服务。
 - **尚未完成**：补偿反向操作、独立发布与版本实体、第三方盒子安装与隔离、盒子市场及商业认证体系。
-- **业务验证边界**：WMS 的部分运营指标尚无真实生产流量可验证，链路运行成功与验收通过不能作为商业收益证明。
+- **业务验证边界**：当前仓库没有已注册的业务盒子，框架自检通过不代表任何具体业务已交付。
 
 架构与设计文档见 `docs/`；实现状态以本页、对应代码和可复现的检查结果为准。
 
@@ -213,10 +202,13 @@ Python 测试验证服务与数据契约，Playwright 测试使用构建后的�
 
 - **`fulfillment_scopes/`** — 协作边界声明（盒子之间关系的**唯一事实源**）
   - `__init__.py` — 协作边界注册表（**显式注册，不扫目录**）+ 编排层读边的入口
-  - `wms/scope.py` — WMS 协作边界的声明：成员 + 边（按 `kind` 分三类）+ 边界级规则
+    （当前注册表为空：旧 WMS 协作边界已移除，新边界待随 wxzm 接入）
 
-- **`boxes/`** — 业务履约盒子（产品层）。**全部已注册**（清单见下表）
-  - 每只盒子：`__init__.py` / `schemas.py` / `definition.py` / `runner.py`
+- **`boxes/`** — 业务履约盒子（产品层）。**当前没有已注册盒子**：
+  旧 WMS 7 只盒子与小票盒已移除，只剩包入口 `__init__.py`。
+  后续盒子（从 wxzm 起）按新设计用 `scripts/new_box.py` 重建并登记。
+
+  每只新盒子：`__init__.py` / `schemas.py` / `definition.py` / `runner.py`
     / `measure.py` / `beeline.py` / `README.md`
 
   **beeline 住在盒子里**（`boxes/<box>/beeline.py`），因为它跟盒子是 1:1
@@ -227,14 +219,8 @@ Python 测试验证服务与数据契约，Playwright 测试使用构建后的�
 
   | 目录 | box_id | 协作边界 | 判据 | 例外 | 状态 |
   |---|---|---|---|---|---|
-  | [`wms_requirement/`](boxes/wms_requirement/README.md) | `wms_requirement_box` | WMS | 4 | 2 | live |
-  | [`wms_design/`](boxes/wms_design/README.md) | `wms_design_box` | WMS | 8 | 5 | live |
-  | [`wms_development/`](boxes/wms_development/README.md) | `wms_development_box` | WMS | 4 | 2 | live |
-  | [`wms_testing/`](boxes/wms_testing/README.md) | `wms_testing_box` | WMS | 6 | 2 | live |
-  | [`wms_ops/`](boxes/wms_ops/README.md) | `wms_ops_box` | WMS | 5 | 2 | live |
-  | [`wms_analysis/`](boxes/wms_analysis/README.md) | `wms_analysis_box` | WMS | 4 | 2 | live |
-  | [`wms_system/`](boxes/wms_system/README.md) | `wms_system_box` | WMS | 5 | 3 | live |
-  | [`receipt/`](boxes/receipt/README.md) | `receipt_capture_box` | 未归范围 | 6 | 2 | live |
+
+  新盒子接入后再往这张表补一行（`scripts/new_box.py --apply` 会同步更新）。
 
 - **`runtime/`** — 执行运行时（**不含任何业务知识**）
   - `__init__.py` — 运行时公开面（`create_task_run` / `BeelineExecutor` / `evaluate_acceptance`）
@@ -286,7 +272,6 @@ Python 测试验证服务与数据契约，Playwright 测试使用构建后的�
 
 - **`scripts/`** — 部署与校验
   - `deploy.sh` — 部署上线（同步 → 合并履约历史 → 重启服务 → 线上自检）
-  - `run_chain.py` — 端到端串跑多只盒子
   - `new_box.py` — 造一只合规的新盒子（接新协作边界只写业务，不写样板）
   - `_sync_release.py` — 把**提交树**同步到服务器（不带工作区在途改动）
   - `_merge_run_history.py` — 合并本地与服务器的履约历史（两边会分叉，不能覆盖）
@@ -302,20 +287,20 @@ Python 测试验证服务与数据契约，Playwright 测试使用构建后的�
     `test_fulfillment_scope.py`（协作边界声明的守卫）/
     `test_new_box_scaffold.py` / `test_subject_ref.py` /
     `test_work_item_attribution.py` / `test_op_trail.py` /
-    `test_trail_matches_beeline.py` / `test_chain_script.py` /
+    `test_trail_matches_beeline.py` /
     `test_queen_decision.py` / `test_stub_isolation.py` /
-    `test_llm_structurer.py` / `test_migration_duplicate_table.py` /
-    `test_migration_version_allocation.py`
+    `test_box_health.py` / `test_box_verify_plugin.py` /
+    `test_contract_compatibility.py` / `test_fulfillment_scope_stability.py` /
+    `test_kanban_composer.py` / `test_op_around_and_timeout.py` /
+    `test_op_level_plugins.py` / `test_op_watchdog_plugin.py` /
+    `test_packaged_application.py` / `test_plugin_execution_record.py` /
+    `test_queen_escalation_plugin.py` / `test_recursive_composition.py` /
+    `test_runtime_persistence.py` / `test_runtime_plugins.py` /
+    `test_runtime_service.py`
   - 看板：`test_kanban.py` / `test_web_kanban.py` / `test_task_panel.py` /
-    `test_frontend_delivery.py`
-  - 盒子：`test_receipt_box.py` / `test_receipt_corpus.py` /
-    `test_wms_requirement_box.py` / `test_wms_requirement_extraction.py` /
-    `test_requirement_document.py` / `test_wms_design_box.py` /
-    `test_wms_design_binder.py` / `test_wms_design_expectations.py` /
-    `test_wms_development_box.py` / `test_wms_testing_box.py` /
-    `test_wms_ops_box.py` / `test_wms_analysis_box.py` / `test_wms_system_box.py`
+    `test_workshop.py`
   - 部署与文档：`test_docs_match_code.py`（本文档引用的每个路径都真实存在）/
-    `test_sync_release.py` / `test_verify_deploy_readiness.py`
+    `test_sync_release.py` / `test_merge_run_history.py`
 
   > 这份清单是**导航**，不是契约——真实的条数以
   > `.venv/bin/python -m pytest tests/ -q` 报的为准。

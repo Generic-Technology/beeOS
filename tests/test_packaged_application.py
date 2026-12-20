@@ -54,12 +54,10 @@ import kanban.web as web
 import workshop
 import fulfillment_scopes
 from kanban.trigger import fulfillment_scope_assemblies
-from boxes.wms_system.runner import load_baseline
 root = Path(sys.argv[1]).resolve()
 assert Path(web.__file__).resolve().is_relative_to(root)
 assert Path(workshop.__file__).resolve().is_relative_to(root)
 assert Path(fulfillment_scopes.__file__).resolve().is_relative_to(root)
-assert load_baseline()['baseline_id']
 assert web.CONSOLE_DIR == root / 'kanban' / 'dist'
 assemblies = fulfillment_scope_assemblies()
 assert all(a.ok for a in assemblies.values())
@@ -70,4 +68,4 @@ print(json.dumps(sorted(assemblies)))
         cwd=tmp_path, capture_output=True, text=True, timeout=30,
     )
     assert smoke.returncode == 0, smoke.stdout + smoke.stderr
-    assert json.loads(smoke.stdout) == ["WMS"]
+    assert json.loads(smoke.stdout) == []

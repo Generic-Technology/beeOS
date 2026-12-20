@@ -385,7 +385,7 @@ class TestWaitingExternal:
 
 
 class TestTheRunStatusAnswersDelivery:
-    def test_a_rejected_delivery_is_not_recorded_as_completed(self):
+    def test_a_rejected_delivery_is_not_recorded_as_completed(self, sample_box_registered):
         """一次没交付的履约，履约层不能写「跑完了」
 
         线上真跑出来过：status=completed + acceptance_status=rejected。
@@ -394,9 +394,9 @@ class TestTheRunStatusAnswersDelivery:
         from kanban.trigger import trigger_task
 
         store = TaskRunStore(path=Path("/tmp/beeos_states_probe.jsonl"))
-        # 用一只判据必过的盒子做对照
         result = trigger_task(
-            "wms_system_box", "sync_system_profile", {}, store,
+            sample_box_registered, "handle_sample_request",
+            {"sample_id": "s1", "kind": "generic"}, store,
         )
         assert result["status"] in ("completed", "rejected", "failed")
         if result["acceptance_status"] == "accepted":
@@ -406,12 +406,17 @@ class TestTheRunStatusAnswersDelivery:
                 "验收没过，履约层却写着 completed"
             )
 
-    def test_the_record_says_what_the_acceptance_says(self, tmp_path: Path):
+    def test_the_record_says_what_the_acceptance_says(
+        self, tmp_path: Path, sample_box_registered
+    ):
         """记录里两个状态都要在——读者不用猜"""
         from kanban.trigger import trigger_task
 
         store = TaskRunStore(path=tmp_path / "runs.jsonl")
-        trigger_task("wms_system_box", "sync_system_profile", {}, store)
+        trigger_task(
+            sample_box_registered, "handle_sample_request",
+            {"sample_id": "s1", "kind": "generic"}, store,
+        )
         record = store.list_recent()[-1]
         assert record["status"] in (
             "completed", "rejected", "failed", "partially_completed",
@@ -420,19 +425,17 @@ class TestTheRunStatusAnswersDelivery:
             "accepted", "rejected", "compensating_acceptance",
         )
 
-    def test_the_judgement_detail_is_stored_not_just_returned(self, tmp_path: Path):
-        """**判据明细要落盘**——不能只活在 HTTP 响应里
-
-        以前明细只在 trigger 那一瞬间的响应体里，
-        于是历史记录里查不到「哪条判据没过、实测值是多少」，
-        看板的验收栏对旧记录是空的（又一处「算了却看不见」）。
-
-        人要判「这次要不要放行」的时候，更需要它。
-        """
+    def test_the_judgement_detail_is_stored_not_just_returned(
+        self, tmp_path: Path, sample_box_registered
+    ):
+        """**判据明细要落盘**——不能只活在 HTTP 响应里"""
         from kanban.trigger import trigger_task
 
         store = TaskRunStore(path=tmp_path / "runs.jsonl")
-        trigger_task("wms_system_box", "sync_system_profile", {}, store)
+        trigger_task(
+            sample_box_registered, "handle_sample_request",
+            {"sample_id": "s1", "kind": "generic"}, store,
+        )
         record = store.list_recent()[-1]
         detail = record["acceptance_detail"]
         assert detail, "判据明细没落盘——历史记录里查不到为什么判红"

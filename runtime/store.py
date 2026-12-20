@@ -100,8 +100,8 @@ def task_run_to_record(
     # **产出本体落盘**（以前不落盘）。
     #
     # 当初不落的理由是「体积大且能从重放得到」——**后半句对 LLM 腿是错的**：
-    # receipt_capture_box / requirement_capture_box 都调 complete_json 带采样，
-    # 重放拿到的是**另一个**产出，不是这一个。也就是说不落盘 = 产出永久丢失，
+    # 调 complete_json 的盒子带采样，重放拿到的是**另一个**产出，不是这一个。
+    # 也就是说不落盘 = 产出永久丢失，
     # 只有 trigger 那一瞬间的 HTTP 响应里存在过。
     #
     # 「体积大」那半句仍然成立（nodes / edges 的图），所以这里设上限：
@@ -216,7 +216,7 @@ class TaskRunStore:
 
     用法：
         store = TaskRunStore(path="logs/task_runs.jsonl")
-        store.append(task_run, box_id="wms_design_box", acceptance_status="accepted")
+        store.append(task_run, box_id="sample_box", acceptance_status="accepted")
         recent = store.list_recent(limit=10)
     """
 

@@ -3,11 +3,6 @@
 from kanban.trigger import BOX_REGISTRY, list_task_entries
 
 
-def test_task_entries_carry_the_free_text_fact():
-    assert list_task_entries("wms_requirement_box")[0]["accepts_free_text"] is True
-    assert list_task_entries("wms_design_box")[0]["accepts_free_text"] is False
-
-
 def test_composer_inputs_follow_task_declarations():
     for box_id, (get_definition, _) in BOX_REGISTRY.items():
         definition = get_definition()

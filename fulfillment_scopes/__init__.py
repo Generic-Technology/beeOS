@@ -25,19 +25,16 @@ from typing import Mapping
 from core.fulfillment_scope import handoff_channels
 from core.models import FulfillmentScopeDeclaration, EdgeKind
 
-from fulfillment_scopes.wms.scope import SCOPE as WMS_SCOPE
-
 #: 协作边界 id → 协作边界声明
-FULFILLMENT_SCOPE_REGISTRY: dict[str, FulfillmentScopeDeclaration] = {
-    WMS_SCOPE.id: WMS_SCOPE,
-}
+#:
+#: 当前为空：旧 WMS 协作边界已随旧盒子一起移除，
+#: 后续按 wxzm 新设计重新声明。
+FULFILLMENT_SCOPE_REGISTRY: dict[str, FulfillmentScopeDeclaration] = {}
 
 #: 显式声明「不参与任何协作边界」的盒子。
 #:
-#: `receipt_capture_box`（票据识别）——它的产出是**给人直接读的**
-#: （商家、金额、税额、判据），没有盒子接它，**也没人规定它必须有下游**。
-#: 它连 `subject_ref` 都没有 → 不进归档分组。
-STANDALONE_BOXES: tuple[str, ...] = ("receipt_capture_box",)
+#: 当前为空：旧小票盒（`receipt_capture_box`）已移除。
+STANDALONE_BOXES: tuple[str, ...] = ()
 
 
 def get_fulfillment_scope(scope_id: str) -> FulfillmentScopeDeclaration | None:

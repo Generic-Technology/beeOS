@@ -1,22 +1,22 @@
 import { expect, test, type Page } from '@playwright/test'
-import { readFileSync } from 'node:fs'
 import type { Dashboard, Rule } from '../src/types'
+import { box, dashboard, entry, layout } from './fixtures'
 
-// Only mock the individual run. The dashboard and view names come from live declarations.
-async function preview(page: Page, box_id: string, artifact: Record<string, unknown>, acceptance_detail: Rule[] = []) {
-  const manifest = await page.request.get('/api/boxes/' + box_id)
-  const artifact_view = (await manifest.json()).produces.view
+// 合成夹具盒：不依赖已删除的产品盒子。
+async function preview(page: Page, artifact_view: string, artifact: Record<string, unknown>, acceptance_detail: Rule[] = []) {
+  const data = dashboard([box('demo_box', '示例盒')])
+  await page.route('**/api/data', route => route.fulfill({ json: data }))
   await page.route('**/api/runs/fixture', route => route.fulfill({ json: {
-    task_run_id: 'fixture', box_id, created_at: '2026-11-01T16:30:00Z', status: 'completed',
+    task_run_id: 'fixture', box_id: 'demo_box', created_at: '2026-11-01T16:30:00Z', status: 'completed',
     acceptance_status: 'accepted', artifact_view, artifact, acceptance_detail,
   }}))
-  await page.goto('/?view=grid&scope=__all__&box=' + box_id + '&run=fixture')
+  await page.goto('/?view=grid&scope=__all__&box=demo_box&run=fixture')
   await page.getByRole('button', { name: '查看履约资产' }).click()
   return page.getByRole('dialog')
 }
 
 test('receipt distinguishes a missing value, zero, printed discounts and unjudged rules', async ({ page }) => {
-  const dialog = await preview(page, 'receipt_capture_box', {
+  const dialog = await preview(page, 'receipt', {
     items: [
       { name: '外套', qty: 1, unit_price: 498, discount_rate: 5.83, amount: 290 },
       { name: '手套', qty: 1, unit_price: 10, discount_rate: null, amount: 10 },
@@ -38,7 +38,7 @@ test('receipt distinguishes a missing value, zero, printed discounts and unjudge
 })
 
 test('receipt shows discounts already in the subtotal without an empty discount column', async ({ page }) => {
-  const dialog = await preview(page, 'receipt_capture_box', {
+  const dialog = await preview(page, 'receipt', {
     items: [{ name: '面包', amount: 39.7 }], subtotal: 39.7, discount: 2.6, included_discount: 2.6, total: 39.7,
   })
   await expect(dialog.getByRole('columnheader', { name: '折扣' })).toHaveCount(0)
@@ -47,7 +47,7 @@ test('receipt shows discounts already in the subtotal without an empty discount 
 })
 
 test('requirement preview connects the document to the original source', async ({ page }) => {
-  const dialog = await preview(page, 'wms_requirement_box', {
+  const dialog = await preview(page, 'flow_graph', {
     document: {
       title: '出库规则',
       items: [{ doc_id: 'D1', description: '先进先出', source_quote: '出库要按先进先出' }],
@@ -60,7 +60,32 @@ test('requirement preview connects the document to the original source', async (
   await expect(dialog.getByRole('row', { name: /S1/ })).toContainText('D1')
 })
 
+function composerData(): Dashboard {
+  const plain = box('plain_box', '结构化盒')
+  const text = box('text_box', '文字盒', {
+    task_entries: [entry({ task_type: 'handle_text', accepts_free_text: true, sample_payload: { request: '示例描述' } })],
+  })
+  const media = box('media_box', '图片盒', {
+    task_entries: [entry({
+      task_type: 'upload_photo',
+      payload_kind: 'media',
+      media_fields: [{ name: 'photo', accept: ['image/jpeg', 'image/heic'] }],
+      fields: [{ name: 'photo', type: 'string', required: true, description: '', media: 'image' }],
+    })],
+  })
+  return dashboard([plain, text, media], {
+    fulfillment_scopes: { demo: ['plain_box', 'text_box'], media: ['media_box'] },
+    fulfillment_scope_names: { demo: '示例范围', media: '图片范围' },
+    scope_layouts: {
+      __all__: layout('__all__', ['plain_box', 'text_box', 'media_box']),
+      demo: layout('demo', ['plain_box', 'text_box']),
+      media: layout('media', ['media_box']),
+    },
+  })
+}
+
 async function composer(page: Page, scope: string) {
+  await page.route('**/api/data', route => route.fulfill({ json: composerData() }))
   // Neither path should trigger a live model call, even if the form picks the wrong API.
   await page.route(/\/api\/(trigger|structure)$/, route =>
     route.fulfill({ status: 400, json: { error: '请核对输入' } }))
@@ -70,36 +95,26 @@ async function composer(page: Page, scope: string) {
 }
 
 test('the current scope and declared text capability determine the destination', async ({ page }) => {
-  await page.route('**/api/data', async route => {
-    const data: Dashboard = await (await route.fetch()).json()
-    // Move this capability to a different box to catch hardcoded destinations.
-    for (const box of data.box_stats) {
-      for (const entry of box.task_entries) entry.accepts_free_text = box.box_id === 'wms_design_box'
-    }
-    await route.fulfill({ json: data })
-  })
-  const dialog = await composer(page, 'WMS')
+  const dialog = await composer(page, 'demo')
   const target = dialog.getByRole('combobox', { name: 'BeeBox' })
-  await expect(target).toHaveValue('wms_design_box')
-  await expect(target.locator('option[value="receipt_capture_box"]')).toHaveCount(0)
-  await dialog.getByLabel('任务描述').fill('  新增出库规则  ')
+  await expect(target).toHaveValue('text_box')
+  await expect(target.locator('option[value="media_box"]')).toHaveCount(0)
+  await dialog.getByLabel('任务描述').fill('  处理这段描述  ')
   const posted = page.waitForRequest('**/api/structure')
   await dialog.getByRole('button', { name: '提交任务' }).click()
   expect((await posted).postDataJSON()).toEqual({
-    box_id: 'wms_design_box', task_type: 'handle_design_request', text: '新增出库规则',
+    box_id: 'text_box', task_type: 'handle_text', text: '处理这段描述',
   })
   await expect(dialog.getByRole('alert')).toHaveText('请核对输入')
-  await expect(dialog.getByLabel('任务描述')).toHaveValue('  新增出库规则  ')
+  await expect(dialog.getByLabel('任务描述')).toHaveValue('  处理这段描述  ')
 })
 
-test('receipt upload uses the declared formats and keeps HEIC bytes for server decoding', async ({ page }) => {
-  const dialog = await composer(page, '__all__')
-  await dialog.getByRole('combobox', { name: 'BeeBox' }).selectOption('receipt_capture_box')
-  const manifest = await page.request.get('/api/boxes/receipt_capture_box')
-  const media = (await manifest.json()).tasks[0].media_fields[0]
+test('media upload uses the declared formats and keeps HEIC bytes for server decoding', async ({ page }) => {
+  const dialog = await composer(page, 'media')
+  await dialog.getByRole('combobox', { name: 'BeeBox' }).selectOption('media_box')
   const input = dialog.locator('input[type=file]:not([capture])')
-  await expect(input).toHaveAttribute('accept', media.accept.join(','))
-  const buffer = readFileSync(new URL('../../tests/fixtures/receipt_sample.heic', import.meta.url))
+  await expect(input).toHaveAttribute('accept', 'image/jpeg,image/heic')
+  const buffer = Buffer.from('fake-heic-bytes')
   await input.setInputFiles({ name: 'sample.heic', mimeType: 'image/heic', buffer })
   await expect(dialog.getByText('sample.heic')).toBeVisible()
   await expect(dialog.locator('img')).toHaveCount(0)

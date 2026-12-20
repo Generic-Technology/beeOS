@@ -17,6 +17,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from core.wiring import (
     ARCHIVE,
     FEEDBACK,
@@ -32,6 +34,72 @@ from kanban.trigger import (
     scope_layout,
 )
 from fulfillment_scopes import FULFILLMENT_SCOPE_REGISTRY
+
+
+@pytest.fixture()
+def test_scope(monkeypatch):
+    """一份受控的合成协作边界（TEST）：a → b，两者归档到汇点 c，b 反馈回 a"""
+    from core.models import (
+        BoxFacts,
+        Edge,
+        EdgeKind,
+        FieldDef,
+        FulfillmentScopeDeclaration,
+        Rule,
+        RuleKind,
+        SchemaDef,
+    )
+    from kanban import trigger as trigger_mod
+    from tests.fixtures.sample_box.beeline import get_beeline
+    from tests.fixtures.sample_box.definition import get_definition
+
+    declaration = FulfillmentScopeDeclaration(
+        id="TEST",
+        display_name="测试协作边界",
+        boxes=["a_box", "b_box", "c_box"],
+        edges=[
+            Edge(from_box="a_box", to_box="b_box",
+                 kind=EdgeKind.handoff, via="sample_ref"),
+            Edge(from_box="b_box", to_box="c_box", kind=EdgeKind.archive),
+            Edge(from_box="a_box", to_box="c_box", kind=EdgeKind.archive),
+            Edge(from_box="b_box", to_box="a_box",
+                 kind=EdgeKind.feedback, no_channel=True),
+        ],
+        rules=[Rule(kind=RuleKind.all_archived)],
+    )
+    monkeypatch.setitem(FULFILLMENT_SCOPE_REGISTRY, "TEST", declaration)
+    for bid in ("a_box", "b_box", "c_box"):
+        monkeypatch.setitem(
+            trigger_mod.BOX_REGISTRY, bid,
+            (get_definition, {"beeline_sample_v1": get_beeline}),
+        )
+    out = SchemaDef(id="schema_out", fields=[FieldDef(name="v", type="string")])
+    inp = SchemaDef(
+        id="schema_in",
+        fields=[FieldDef(name="sample_ref", type="ref:schema_out")],
+    )
+    facts = {
+        "a_box": BoxFacts(
+            box_id="a_box", task_types=("handle_sample_request",),
+            task_schemas={"handle_sample_request": "schema_in"},
+            result_schema="schema_out",
+            schemas={"schema_in": inp, "schema_out": out},
+        ),
+        "b_box": BoxFacts(
+            box_id="b_box", task_types=("handle_sample_request",),
+            task_schemas={"handle_sample_request": "schema_in"},
+            result_schema="schema_out",
+            schemas={"schema_in": inp, "schema_out": out},
+        ),
+        "c_box": BoxFacts(
+            box_id="c_box", task_types=("handle_sample_request",),
+            task_schemas={"handle_sample_request": "schema_in"},
+            result_schema="schema_out",
+            schemas={"schema_in": inp, "schema_out": out},
+        ),
+    }
+    monkeypatch.setattr(trigger_mod, "box_facts", lambda: facts)
+    return declaration
 
 
 def _e(src: str, dst: str, kind: str = HANDOFF) -> tuple[str, str, str]:
@@ -323,7 +391,7 @@ def test_two_independent_chains_are_still_refused():
     assert m.reason_code == "not_a_chain"
 
 
-def test_the_layout_tells_the_frontend_which_shape_it_is():
+def test_the_layout_tells_the_frontend_which_shape_it_is(test_scope):
     """看板布局里必须带 `shape` —— 前端要靠它选画法
 
     画错形状的后果不是「不好看」，是**暗示了不存在的接线关系**：
@@ -331,13 +399,13 @@ def test_the_layout_tells_the_frontend_which_shape_it_is():
     """
     from kanban.trigger import fulfillment_scope_layout
 
-    # 环形状的协作边界（WMS）
-    assert fulfillment_scope_layout("WMS")["shape"] == "ring"
+    # 环形状的协作边界（合成 TEST 边界）
+    assert fulfillment_scope_layout("TEST")["shape"] == "ring"
 
 
 # ---------- 它是一个结构，不只是一张图 ----------
 
-def test_the_registered_domains_all_have_a_wiring():
+def test_the_registered_domains_all_have_a_wiring(test_scope):
     """每个协作边界都推得出接线，盒子的集合 == 协作边界声明的盒子集合"""
     assert FULFILLMENT_SCOPE_REGISTRY, "一个协作边界都没有声明"
     for domain_id, declaration in FULFILLMENT_SCOPE_REGISTRY.items():
@@ -348,30 +416,33 @@ def test_the_registered_domains_all_have_a_wiring():
             assert m.drawable, f"{domain_id} 协作边界推不出接线：{m.reason}"
 
 
-def test_the_board_layout_is_the_same_wiring():
+def test_the_board_layout_is_the_same_wiring(test_scope):
     """看板用的布局 == 接线（同一份事实，不是两份推导）
 
     两边各推一次的话，改了协作边界声明其中一边会忘改——
     而看板上看不出来。
     """
-    m = fulfillment_scope_wiring("WMS")
-    lay = scope_layout("WMS")
+    m = fulfillment_scope_wiring("TEST")
+    lay = scope_layout("TEST")
     assert lay["center"] == m.center
     assert list(lay["ring"]) == list(m.ring)
     assert [list(e) for e in lay["handoffs"]] == [list(e) for e in m.handoffs]
     assert lay["layout"] == ("radial" if m.drawable else "flat")
 
 
-def test_the_wiring_is_readable_as_a_structure(tmp_path: Path):
+def test_the_wiring_is_readable_as_a_structure(test_scope, tmp_path: Path):
     """接线能被程序读出来（不是只能看图）"""
     from kanban.web import wirings_payload
 
     payload = wirings_payload()
     assert "maps" in payload and payload["maps"], "没有各协作边界的接线"
-    wms = payload["maps"]["WMS"]
-    assert wms["center"]
-    assert wms["handoffs"], "WMS 协作边界的交接边不该是空的"
-    assert wms["drawable"] is True
-    # 跨边界范围也有一条结论：没有图 + 原因
-    assert payload["scope_all"]["drawable"] is False
-    assert payload["scope_all"]["reason"]
+    test_map = payload["maps"]["TEST"]
+    assert test_map["center"]
+    assert test_map["handoffs"], "TEST 协作边界的交接边不该是空的"
+    assert test_map["drawable"] is True
+    # 「全部范围」也给一条结论
+    assert "scope_all" in payload
+    # 只有一个协作边界时，「全部范围」就退化成那一条接线的视图（scope=边界 id）；
+    # 跨多个协作边界时 scope 才是 "__all__" 并给出「没有图」的原因。
+    assert payload["scope_all"]["scope"] in ("__all__", "TEST")
+    assert payload["scope_all"]["boxes"], "「全部范围」至少要把盒子列出来"

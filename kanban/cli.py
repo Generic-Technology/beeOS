@@ -11,8 +11,8 @@ CLI 输出（终端友好的纯文本）：
   ====================================
   
   Boxes Registered
-    - wms_design_box (Warehouse Management)
-    - wms_testing_box (Warehouse Management)
+    - <box_id> (<协作边界>)
+    （当前注册表为空，等新盒子登记）
   
   Status Counts
     completed:  10
@@ -25,7 +25,7 @@ CLI 输出（终端友好的纯文本）：
   Recent Task Runs (last 10)
     task_run_id  box                 status     acceptance   duration  ops
     -----------  ------------------  ---------  -----------  --------  ---
-    a1b2c3d4     wms_design_box     completed  accepted     120ms     3
+    a1b2c3d4     sample_box         completed  accepted     120ms     3
     ...
   
   Active Exceptions
@@ -182,7 +182,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--box",
         default=None,
-        help="Filter to a single beeBox (by box_id, e.g. wms_design_box)",
+        help="Filter to a single beeBox (by box_id)",
     )
     args = parser.parse_args(argv)
 

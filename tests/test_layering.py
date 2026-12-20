@@ -122,15 +122,8 @@ BUSINESS_WORDS = (
 
 
 # 跨盒 import 的登记簿。每条都要写清为什么可以豁免、怎么还。
-#
-# 捕获盒 → 设计盒：捕获盒的产出必须满足设计盒的输入契约，而
-# schema 归消费者所有，所以它得去读设计盒声明的 schema，
-# 不能自己另立一套同形状的定义。这是「捕获盒换 LLM 设计盒零改动」的根据。
-# 代价：删掉设计盒，捕获盒 import 不动。要消除得把契约引用声明化
-#（捕获盒 definition 里写下游 box_id，由解析层查），本轮记债。
-KNOWN_CROSS_BOX_IMPORTS = {
-    "boxes/wms_requirement/runner.py → boxes.wms_design",
-}
+# 旧 WMS 7 只盒子与小票盒已移除，当前没有登记的跨盒 import。
+KNOWN_CROSS_BOX_IMPORTS: set[str] = set()
 
 
 class TestKernelHasNoBusinessKnowledge:
@@ -286,8 +279,7 @@ class TestRegistry:
 
     def test_a_runner_never_runs_another_boxes_ops(self):
         """跨盒执行要显式换 runner，不许一只盒子的 runner 顺手跑别人的 op"""
-        from boxes.wms_design.runner import RUNNER as MOD
-        from boxes.wms_requirement.runner import RUNNER as CAP
+        from tests.fixtures.sample_box.runner import RUNNER as SAMPLE_RUNNER
 
-        assert not MOD.supports("requirement_extractor")
-        assert not CAP.supports("design_generator")
+        assert SAMPLE_RUNNER.supports("sample_resolve")
+        assert not SAMPLE_RUNNER.supports("some_other_box_op")

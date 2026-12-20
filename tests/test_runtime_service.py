@@ -1,18 +1,18 @@
 """tests.test_runtime_service - 单盒直投、履约单生命周期、人工判定与接管
 
-使用小票盒做端到端验证（LLM 调用用桩替换，不花钱）。
+端到端驱动改用 `tests/fixtures/sample_box` 夹具盒（旧小票盒已删）：
+正常路线 classify → resolve → notify → accepted；
+把 resolve 换成「给出 escalated」的表即可走
+「验收不通过 → 例外 escalate → queen 判人工复核 → waiting_external」那条路。
 """
 
 from __future__ import annotations
 
-import base64
 import dataclasses
 import json
-import uuid
 
 import pytest
 
-from boxes.receipt import runner as receipt_runner
 from kanban.trigger import resolve_box_binding
 from runtime.persistence import (
     ContentAddressedStore,
@@ -25,41 +25,58 @@ from tests.pg_support import clean_db, pg_database, requires_pg  # noqa: F401
 
 pytestmark = requires_pg
 
-BOX_ID = "receipt_capture_box"
-BOX_TASK = "capture_receipt"
-PHOTO = "data:image/jpeg;base64," + base64.b64encode(b"x").decode()
+BOX_ID = "sample_box"
+BOX_TASK = "handle_sample_request"
+SAMPLE_PAYLOAD = {"sample_id": "S1", "kind": "generic"}
 
 
-def _parsed(**over):
-    base = {
-        "merchant_name": "阳光超市",
-        "receipt_no": "20261010-0847",
-        "receipt_date": "2026-10-10",
-        "receipt_time": "14:23",
-        "items": [
-            {"line_no": 1, "name": "可乐", "qty": 2, "unit_price": 3.5, "amount": 7.0},
-            {"line_no": 2, "name": "面包", "qty": 1, "unit_price": 12.8, "amount": 12.8},
-        ],
-        "subtotal": 19.8,
-        "tax": 1.19,
-        "total": 20.99,
-        "payment_method": "微信支付",
-    }
-    base.update(over)
-    return base
+# ============================================================
+# 夹具：夹具盒的几种 runner / resolver
+# ============================================================
 
 
-def _broken_maths():
-    return _parsed(
-        items=[{"line_no": 1, "name": "可乐", "qty": 2, "unit_price": 3.5, "amount": 7.5}],
-        subtotal=7.5,
-        tax=0.0,
-        total=8.5,
-    )
+def _runner_with(overrides: dict[str, object]):
+    from runtime.runner import HandlerRunner
+    from tests.fixtures.sample_box.runner import SAMPLE_HANDLERS
+
+    return HandlerRunner({**SAMPLE_HANDLERS, **overrides}, owner="sample_box")
+
+
+def _escalating_resolver():
+    """让 resolve 给出 escalated → 走 sample_escalate → 验收不通过 → 等人工复核"""
+    def _resolve_escalated(input_data):
+        return {
+            "sample_id": input_data.get("sample_id", "unknown"),
+            "sample_state": "escalated",
+            "notified": False,
+            "steps": ["resolve"],
+        }
+
+    runner = _runner_with({"sample_resolve": _resolve_escalated})
+
+    def resolver(box_id: str, box_task: str):
+        return dataclasses.replace(resolve_box_binding(box_id, box_task), runner=runner)
+
+    return resolver
+
+
+def _failing_resolver():
+    """第一跳就抛 LLMError → 履约失败、不得有产出的那条路"""
+    from runtime import llm
+
+    def _boom(input_data):
+        raise llm.LLMError("executor unavailable")
+
+    runner = _runner_with({"sample_classify": _boom})
+
+    def resolver(box_id: str, box_task: str):
+        return dataclasses.replace(resolve_box_binding(box_id, box_task), runner=runner)
+
+    return resolver
 
 
 @pytest.fixture()
-def service(clean_db, tmp_path):
+def service(clean_db, sample_box_registered, tmp_path):
     store = ContentAddressedStore(tmp_path / "cas")
     return RuntimeService(clean_db, resolve_box_binding, store)
 
@@ -67,14 +84,14 @@ def service(clean_db, tmp_path):
 def _intake(service: RuntimeService, biz_id: str = "B1", **over):
     kwargs = dict(
         biz_source="human",
-        biz_type="receipt_capture_request",
+        biz_type="sample_request",
         biz_id=biz_id,
-        task_type="receipt_capture",
-        task_name="识别餐馆小票",
-        task_content="提取餐品明细并核对实付金额",
+        task_type="sample_request",
+        task_name="处理样例请求",
+        task_content="处理一次样例请求并核对状态",
         box_id=BOX_ID,
         box_task=BOX_TASK,
-        payload={"photo": PHOTO},
+        payload=dict(SAMPLE_PAYLOAD),
     )
     kwargs.update(over)
     return service.intake_direct(**kwargs)
@@ -114,7 +131,7 @@ def test_intake_is_idempotent_and_does_not_merge_different_biz_ids(service):
     duplicate = _intake(service, "B1", task_name="换了个名字也不修改")
     assert duplicate["created"] is False
     assert duplicate["task"]["task_id"] == first["task"]["task_id"]
-    assert duplicate["task"]["task_name"] == "识别餐馆小票"
+    assert duplicate["task"]["task_name"] == "处理样例请求"
     assert duplicate["order"]["order_id"] == first["order"]["order_id"]
 
     other = _intake(service, "B2")
@@ -122,16 +139,16 @@ def test_intake_is_idempotent_and_does_not_merge_different_biz_ids(service):
     assert other["task"]["task_id"] != first["task"]["task_id"]
 
 
-def test_large_payload_goes_to_cas_and_restores_before_execution(service, monkeypatch):
-    large_photo = "data:image/jpeg;base64," + base64.b64encode(
-        b"A" * (70 * 1024)
-    ).decode()
-    result = _intake(service, "B-cas", payload={"photo": large_photo})
+def test_large_payload_goes_to_cas_and_restores_before_execution(service):
+    large_value = "A" * (70 * 1024)
+    result = _intake(
+        service, "B-cas",
+        payload={"sample_id": large_value, "kind": "generic"},
+    )
     stored = result["item"]["input"]
     assert stored["kind"] == "cas"
-    assert service._unpack(stored)["photo"] == large_photo
+    assert service._unpack(stored)["sample_id"] == large_value
 
-    monkeypatch.setattr(receipt_runner, "complete_json", lambda *a, **kw: _parsed())
     state = service.execute_order(result["order"]["order_id"])
     assert state["order"]["order_status"] == "completed"
 
@@ -141,8 +158,7 @@ def test_large_payload_goes_to_cas_and_restores_before_execution(service, monkey
 # ============================================================
 
 
-def test_successful_execution_records_process_and_result(service, monkeypatch):
-    monkeypatch.setattr(receipt_runner, "complete_json", lambda *a, **kw: _parsed())
+def test_successful_execution_records_process_and_result(service):
     intake = _intake(service, "B-ok")
     state = service.execute_order(intake["order"]["order_id"])
 
@@ -156,22 +172,22 @@ def test_successful_execution_records_process_and_result(service, monkeypatch):
 
     ops = [(p["op_id"], p["op_status"]) for p in state["process_records"]]
     assert ops == [
-        ("read_receipt", "succeeded"),
-        ("verify_receipt", "succeeded"),
-        ("package_receipt", "succeeded"),
+        ("sample_classify", "succeeded"),
+        ("sample_resolve", "succeeded"),
+        ("sample_notify", "succeeded"),
         ("@finalize_output", "succeeded"),
         ("@acceptance", "succeeded"),
     ]
     finalize = next(
         p for p in state["process_records"] if p["op_id"] == "@finalize_output"
     )
-    assert finalize["process_ext_json"]["output"]["merchant_name"] == "阳光超市"
+    assert finalize["process_ext_json"]["output"]["sample_id"] == "S1"
 
     assert len(state["result_records"]) == 1
     result = state["result_records"][0]
     assert result["result_type"] == "artifact"
-    assert result["result_key"] == "receipt_captured"
-    assert result["result_content"]["merchant_name"] == "阳光超市"
+    assert result["result_key"] == "sample_resolved"
+    assert result["result_content"]["sample_id"] == "S1"
     assert result["process_record_id"] == finalize["process_record_id"]
 
     acceptance = next(
@@ -179,7 +195,8 @@ def test_successful_execution_records_process_and_result(service, monkeypatch):
     )
     assert acceptance["input"]["conclusion"] == "accepted"
     assert acceptance["process_ext_json"]["passed_rules"]
-    assert acceptance["process_ext_json"]["observed"]["totals_match"] is True
+    assert acceptance["process_ext_json"]["observed"]["sample_state"] == "resolved"
+    assert acceptance["process_ext_json"]["observed"]["notified"] is True
 
     # 已是终态的单再次执行不产生新记录
     again = service.execute_order(intake["order"]["order_id"])
@@ -187,13 +204,10 @@ def test_successful_execution_records_process_and_result(service, monkeypatch):
     assert len(again["process_records"]) == len(state["process_records"])
 
 
-def test_execution_failure_lands_on_order_item_task(service, monkeypatch):
-    from runtime import llm
-
-    def boom(*a, **kw):
-        raise llm.LLMError("vision unavailable")
-
-    monkeypatch.setattr(receipt_runner, "complete_json", boom)
+def test_execution_failure_lands_on_order_item_task(clean_db, sample_box_registered, tmp_path):
+    service = RuntimeService(
+        clean_db, _failing_resolver(), ContentAddressedStore(tmp_path / "cas")
+    )
     intake = _intake(service, "B-fail")
     state = service.execute_order(intake["order"]["order_id"])
 
@@ -201,13 +215,17 @@ def test_execution_failure_lands_on_order_item_task(service, monkeypatch):
     assert state["item"]["item_status"] == "failed"
     assert state["task"]["task_status"] == "fulfillment_failed"
     failed = [p for p in state["process_records"] if p["op_status"] == "failed"]
-    assert failed and failed[0]["op_id"] == "read_receipt"
+    assert failed and failed[0]["op_id"] == "sample_classify"
     assert failed[0]["error_code"] == "llm_call"
     assert state["result_records"] == []
 
 
-def test_acceptance_escalation_waits_for_human_and_approve_completes(service, monkeypatch):
-    monkeypatch.setattr(receipt_runner, "complete_json", lambda *a, **kw: _broken_maths())
+def test_acceptance_escalation_waits_for_human_and_approve_completes(
+    clean_db, sample_box_registered, tmp_path
+):
+    service = RuntimeService(
+        clean_db, _escalating_resolver(), ContentAddressedStore(tmp_path / "cas")
+    )
     intake = _intake(service, "B-wait")
     order_id = intake["order"]["order_id"]
     state = service.execute_order(order_id)
@@ -224,16 +242,16 @@ def test_acceptance_escalation_waits_for_human_and_approve_completes(service, mo
     assert acceptance["input"]["conclusion"] == "waiting_human_review"
     assert acceptance["input"]["escalated_to_human"] is True
     failed = {f["metric"] for f in acceptance["input"]["failed_rules"]}
-    assert "line_arithmetic" in failed
+    assert {"sample_state", "notified"} <= failed
     assert len(state["result_records"]) == 1
 
-    decided = service.decide_order(order_id, "approve", note="人工对账放行")
+    decided = service.decide_order(order_id, "approve", note="人工复核放行")
     assert decided["order"]["order_status"] == "completed"
     assert decided["item"]["item_status"] == "completed"
     assert decided["task"]["task_status"] == "completed"
     assert decided["task"]["finished_at"] is not None
     assert len(decided["result_records"]) == 1  # 判定不产生新结果、不改结果内容
-    assert decided["result_records"][0]["result_content"]["total"] == 8.5
+    assert decided["result_records"][0]["result_content"]["sample_state"] == "escalated"
 
     ops = [(p["op_id"], p["op_status"]) for p in decided["process_records"]]
     assert ("@acceptance", "succeeded") in ops
@@ -246,12 +264,14 @@ def test_acceptance_escalation_waits_for_human_and_approve_completes(service, mo
     )
 
 
-def test_human_reject_keeps_result_for_trace(service, monkeypatch):
-    monkeypatch.setattr(receipt_runner, "complete_json", lambda *a, **kw: _broken_maths())
+def test_human_reject_keeps_result_for_trace(clean_db, sample_box_registered, tmp_path):
+    service = RuntimeService(
+        clean_db, _escalating_resolver(), ContentAddressedStore(tmp_path / "cas")
+    )
     intake = _intake(service, "B-reject")
     order_id = intake["order"]["order_id"]
     service.execute_order(order_id)
-    decided = service.decide_order(order_id, "reject", note="照片糊了，重拍")
+    decided = service.decide_order(order_id, "reject", note="样例不对，重新投料")
 
     assert decided["order"]["order_status"] == "rejected"
     assert decided["item"]["item_status"] == "failed"
@@ -265,8 +285,7 @@ def test_human_reject_keeps_result_for_trace(service, monkeypatch):
     assert acceptance["process_ext_json"]["human_decision"]["decision"] == "reject"
 
 
-def test_decision_rejects_wrong_state_and_unknown_choice(service, monkeypatch):
-    monkeypatch.setattr(receipt_runner, "complete_json", lambda *a, **kw: _parsed())
+def test_decision_rejects_wrong_state_and_unknown_choice(service, clean_db, tmp_path):
     a = _intake(service, "B-a")
     b = _intake(service, "B-b")
     service.execute_order(a["order"]["order_id"])
@@ -277,11 +296,13 @@ def test_decision_rejects_wrong_state_and_unknown_choice(service, monkeypatch):
     with pytest.raises(ValueError):
         service.decide_order(a["order"]["order_id"], "maybe")
 
-    monkeypatch.setattr(receipt_runner, "complete_json", lambda *a, **kw: _broken_maths())
-    w = _intake(service, "B-c")
-    service.execute_order(w["order"]["order_id"])
+    escalating = RuntimeService(
+        clean_db, _escalating_resolver(), ContentAddressedStore(tmp_path / "cas")
+    )
+    w = _intake(escalating, "B-c")
+    escalating.execute_order(w["order"]["order_id"])
     with pytest.raises(StateConflict):
-        service.decide_order(
+        escalating.decide_order(
             w["order"]["order_id"],
             "approve",
             result_record_id=a["order"]["order_id"],
@@ -293,7 +314,9 @@ def test_decision_rejects_wrong_state_and_unknown_choice(service, monkeypatch):
 # ============================================================
 
 
-def test_version_mismatch_waits_and_explicit_confirmation_upgrades(clean_db, tmp_path):
+def test_version_mismatch_waits_and_explicit_confirmation_upgrades(
+    clean_db, sample_box_registered, tmp_path
+):
     store = ContentAddressedStore(tmp_path / "cas")
     state = {"beebox_version": 1}
 
@@ -328,7 +351,6 @@ def test_version_mismatch_waits_and_explicit_confirmation_upgrades(clean_db, tmp
     check_after = confirmed["order"]["order_ext_json"]["version_check"]
     assert check_after["confirmed_by"] == "ops"
 
-    receipt_runner.complete_json = lambda *a, **kw: _parsed()
     done = service.execute_order(order_id)
     assert done["order"]["order_status"] == "completed"
 
@@ -338,7 +360,7 @@ def test_version_mismatch_waits_and_explicit_confirmation_upgrades(clean_db, tmp
 # ============================================================
 
 
-class _CrashOnVerifyRunner:
+class _CrashOnResolveRunner:
     def __init__(self, inner):
         self.inner = inner
         self.crashed = False
@@ -346,15 +368,18 @@ class _CrashOnVerifyRunner:
 
     def run(self, op_type, input_data=None):
         self.calls.append(op_type)
-        if op_type == "verify_receipt" and not self.crashed:
+        if op_type == "sample_resolve" and not self.crashed:
             self.crashed = True
             raise KeyboardInterrupt("worker died")
         return self.inner.run(op_type, input_data)
 
 
-def test_recover_running_order_interrupts_leftover_and_resumes(clean_db, tmp_path, monkeypatch):
-    monkeypatch.setattr(receipt_runner, "complete_json", lambda *a, **kw: _parsed())
-    crash_runner = _CrashOnVerifyRunner(receipt_runner.RUNNER)
+def test_recover_running_order_interrupts_leftover_and_resumes(
+    clean_db, sample_box_registered, tmp_path
+):
+    from tests.fixtures.sample_box.runner import RUNNER as SAMPLE_RUNNER
+
+    crash_runner = _CrashOnResolveRunner(SAMPLE_RUNNER)
 
     def crashing_resolver(box_id: str, box_task: str):
         base = resolve_box_binding(box_id, box_task)
@@ -372,8 +397,8 @@ def test_recover_running_order_interrupts_leftover_and_resumes(clean_db, tmp_pat
     assert running["item"]["item_status"] == "in_progress"
     assert running["task"]["task_status"] == "fulfillment_in_progress"
     assert [(p["op_id"], p["op_status"], p["retry_count"]) for p in running["process_records"]] == [
-        ("read_receipt", "succeeded", 0),
-        ("verify_receipt", "running", 0),
+        ("sample_classify", "succeeded", 0),
+        ("sample_resolve", "running", 0),
     ]
 
     healthy = RuntimeService(
@@ -390,17 +415,16 @@ def test_recover_running_order_interrupts_leftover_and_resumes(clean_db, tmp_pat
         for p in recovered["process_records"]
     ]
     assert records[:4] == [
-        ("read_receipt", "succeeded", 0, None),
-        ("verify_receipt", "failed", 0, "interrupted"),
-        ("verify_receipt", "succeeded", 1, None),
-        ("package_receipt", "succeeded", 0, None),
+        ("sample_classify", "succeeded", 0, None),
+        ("sample_resolve", "failed", 0, "interrupted"),
+        ("sample_resolve", "succeeded", 1, None),
+        ("sample_notify", "succeeded", 0, None),
     ]
-    # 恢复复用 read_receipt 的已成功输出，不再重跑第一跳
-    assert crash_runner.calls.count("read_receipt") == 1
+    # 恢复复用 sample_classify 的已成功输出，不再重跑第一跳
+    assert crash_runner.calls.count("sample_classify") == 1
 
 
-def test_recover_skips_orders_held_by_another_executor(service, monkeypatch):
-    monkeypatch.setattr(receipt_runner, "complete_json", lambda *a, **kw: _parsed())
+def test_recover_skips_orders_held_by_another_executor(service):
     intake = _intake(service, "B-held")
     order_id = intake["order"]["order_id"]
     # 人工把单置为 running，模拟已有一张运行中的单
@@ -424,8 +448,12 @@ def test_recover_skips_orders_held_by_another_executor(service, monkeypatch):
 # ============================================================
 
 
-def test_cancel_task_closes_active_order_and_open_process_records(service, monkeypatch):
-    monkeypatch.setattr(receipt_runner, "complete_json", lambda *a, **kw: _broken_maths())
+def test_cancel_task_closes_active_order_and_open_process_records(
+    clean_db, sample_box_registered, tmp_path
+):
+    service = RuntimeService(
+        clean_db, _escalating_resolver(), ContentAddressedStore(tmp_path / "cas")
+    )
     intake = _intake(service, "B-cancel")
     service.execute_order(intake["order"]["order_id"])
     detail = service.cancel_task(
@@ -449,15 +477,19 @@ def test_cancel_task_closes_active_order_and_open_process_records(service, monke
         service.cancel_task(intake["task"]["task_id"])
 
 
-def test_failed_item_can_refill_with_new_order_and_fresh_versions(service, monkeypatch):
-    monkeypatch.setattr(receipt_runner, "complete_json", lambda *a, **kw: _broken_maths())
-    intake = _intake(service, "B-refill")
+def test_failed_item_can_refill_with_new_order_and_fresh_versions(
+    clean_db, sample_box_registered, tmp_path
+):
+    escalating = RuntimeService(
+        clean_db, _escalating_resolver(), ContentAddressedStore(tmp_path / "cas")
+    )
+    intake = _intake(escalating, "B-refill")
     order_id = intake["order"]["order_id"]
-    service.execute_order(order_id)
-    service.decide_order(order_id, "reject", note="重拍")
-    assert service.get_state(order_id)["task"]["task_status"] == "fulfillment_failed"
+    escalating.execute_order(order_id)
+    escalating.decide_order(order_id, "reject", note="重新投料")
+    assert escalating.get_state(order_id)["task"]["task_status"] == "fulfillment_failed"
 
-    refill = service.open_refill_order(intake["item"]["task_item_id"])
+    refill = escalating.open_refill_order(intake["item"]["task_item_id"])
     assert refill["created"] is True
     new_order = refill["order"]
     assert new_order["order_id"] != order_id
@@ -466,16 +498,18 @@ def test_failed_item_can_refill_with_new_order_and_fresh_versions(service, monke
     assert refill["item"]["item_status"] == "in_progress"
     assert refill["task"]["task_status"] == "fulfillment_in_progress"
 
-    again = service.open_refill_order(intake["item"]["task_item_id"])
+    again = escalating.open_refill_order(intake["item"]["task_item_id"])
     assert again["created"] is False
     assert again["order"]["order_id"] == new_order["order_id"]
 
-    monkeypatch.setattr(receipt_runner, "complete_json", lambda *a, **kw: _parsed())
-    done = service.execute_order(new_order["order_id"])
+    healthy = RuntimeService(
+        clean_db, resolve_box_binding, ContentAddressedStore(tmp_path / "cas")
+    )
+    done = healthy.execute_order(new_order["order_id"])
     assert done["order"]["order_status"] == "completed"
     assert done["task"]["task_status"] == "completed"
     # 同一子项两张履约单（历史失败单保留证据）
-    detail = service.get_task_detail(intake["task"]["task_id"])
+    detail = healthy.get_task_detail(intake["task"]["task_id"])
     assert len(detail["orders"]) == 2
     assert {o["order_status"] for o in detail["orders"]} == {"rejected", "completed"}
 
@@ -485,20 +519,19 @@ def test_failed_item_can_refill_with_new_order_and_fresh_versions(service, monke
 # ============================================================
 
 
-def test_trigger_task_direct_is_idempotent_and_does_not_rerun(service, monkeypatch):
+def test_trigger_task_direct_is_idempotent_and_does_not_rerun(service):
     from kanban.trigger import trigger_task_direct
 
-    monkeypatch.setattr(receipt_runner, "complete_json", lambda *a, **kw: _parsed())
     request = dict(
         biz_source="human",
-        biz_type="receipt_capture_request",
+        biz_type="sample_request",
         biz_id="B-wrapper",
-        task_type="receipt_capture",
-        task_name="识别餐馆小票",
-        task_content="核对实付金额",
+        task_type="sample_request",
+        task_name="处理样例请求",
+        task_content="处理一次样例请求",
         box_id=BOX_ID,
         box_task=BOX_TASK,
-        payload={"photo": PHOTO},
+        payload=dict(SAMPLE_PAYLOAD),
     )
     first = trigger_task_direct(**request, service=service)
     assert first["created"] is True
@@ -510,17 +543,20 @@ def test_trigger_task_direct_is_idempotent_and_does_not_rerun(service, monkeypat
     assert len(second["process_records"]) == len(first["process_records"])
 
 
-def test_http_tasks_and_decision_routes(service, clean_db, tmp_path, monkeypatch):
+def test_http_tasks_and_decision_routes(
+    clean_db, sample_box_registered, tmp_path, monkeypatch
+):
     import socket
     import threading
-    import time
     from http.client import HTTPConnection
     from http.server import ThreadingHTTPServer
 
     from kanban.web import KanbanRequestHandler
     from runtime.store import TaskRunStore
 
-    monkeypatch.setattr(receipt_runner, "complete_json", lambda *a, **kw: _broken_maths())
+    service = RuntimeService(
+        clean_db, _escalating_resolver(), ContentAddressedStore(tmp_path / "cas")
+    )
     monkeypatch.setattr(KanbanRequestHandler, "runtime_service", service, raising=False)
     monkeypatch.setattr(
         KanbanRequestHandler,
@@ -537,14 +573,14 @@ def test_http_tasks_and_decision_routes(service, clean_db, tmp_path, monkeypatch
     try:
         body = json.dumps({
             "biz_source": "human",
-            "biz_type": "receipt_capture_request",
+            "biz_type": "sample_request",
             "biz_id": "B-http",
-            "task_type": "receipt_capture",
-            "task_name": "识别餐馆小票",
-            "task_content": "核对实付金额",
+            "task_type": "sample_request",
+            "task_name": "处理样例请求",
+            "task_content": "处理一次样例请求",
             "box_id": BOX_ID,
             "box_task": BOX_TASK,
-            "payload": {"photo": PHOTO},
+            "payload": dict(SAMPLE_PAYLOAD),
         })
         conn = HTTPConnection("127.0.0.1", port, timeout=5)
         conn.request("POST", "/api/tasks", body=body, headers={"Content-Type": "application/json"})

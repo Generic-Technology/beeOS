@@ -264,15 +264,3 @@ class TestWatchdogDeclaration:
         assert ptype.allowed_hosts == ("op", "composite")
         assert EXTENSION_OP_AROUND in ptype.extension_points
         assert ptype.implementation_key == "op_watchdog"
-
-    def test_the_receipt_box_mounts_it(self):
-        """**票据盒的 LLM 腿挂了看门狗 + 预算**（第一个业务用户）"""
-        from boxes.receipt.beeline import COMPONENTS
-
-        read = next(c for c in COMPONENTS if c.op_id == "read_receipt")
-        assert read.timeout_seconds, "这一跳没声明时间预算"
-        ids = [p.id for p in read.plugins]
-        assert WATCHDOG_TYPE_ID in ids, "票据盒的 LLM 腿没挂看门狗"
-        spec = next(p for p in read.plugins if p.id == WATCHDOG_TYPE_ID)
-        assert spec.extension_point == EXTENSION_OP_AROUND
-        assert spec.params["seconds"] > 0

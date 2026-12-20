@@ -34,8 +34,8 @@ runtime/
 # CLI 看板（默认读 logs/task_runs.jsonl）
 .venv/bin/python -m kanban.cli
 
-# 只看业务设计盒
-.venv/bin/python -m kanban.cli --box wms_design_box
+# 只看一只盒子（当前注册表为空，等新盒子登记）
+.venv/bin/python -m kanban.cli --box <box_id>
 
 # 自定义 store + recent 数量
 .venv/bin/python -m kanban.cli --store path/to/store.jsonl --recent 20
@@ -106,11 +106,11 @@ TaskRunStore 用 JSONL 追加写（每行一条 record）：
 ```json
 {
   "task_run_id": "abc-123",
-  "box_id": "wms_analysis_box",
-  "beeline_id": "beeline_wms_analysis_v1",
+  "box_id": "sample_box",
+  "beeline_id": "beeline_sample_v1",
   "beeline_version": 1,
-  "intent": "handle_effect_analysis_request",
-  "originator": "analysis.api",
+  "intent": "handle_sample_request",
+  "originator": "sample.api",
   "status": "completed",
   "acceptance_status": "accepted",
   "started_at": "2026-09-23T23:00:00+00:00",
@@ -122,13 +122,15 @@ TaskRunStore 用 JSONL 追加写（每行一条 record）：
 }
 ```
 
+> 示例里的 `sample_box` 是测试夹具盒（`tests/fixtures/sample_box/`），不是产品盒子。
+
 ## 手动 record 示例
 
 ```python
 from runtime.store import TaskRunStore
 from runtime import create_task_run, BeelineExecutor, evaluate_acceptance
-from boxes.wms_analysis import get_definition, get_beeline
-from boxes.wms_analysis.runner import RUNNER
+from tests.fixtures.sample_box import get_definition, get_beeline
+from tests.fixtures.sample_box.runner import RUNNER
 
 box = get_definition()
 beeline = get_beeline()

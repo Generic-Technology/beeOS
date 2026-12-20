@@ -1,16 +1,28 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import type { Run } from '../src/types'
+import { box, dashboard, layout } from './fixtures'
+
+const data = dashboard([box('demo_box', '设计盒')], {
+  fulfillment_scopes: { demo: ['demo_box'] },
+  fulfillment_scope_names: { demo: '示例范围' },
+  scope_layouts: { demo: layout('demo', ['demo_box']) },
+})
 
 const run: Run = {
-  box_id: 'wms_design_box', task_run_id: 'historical', created_at: '2026-10-10T08:00:00Z',
+  box_id: 'demo_box', task_run_id: 'historical', created_at: '2026-10-10T08:00:00Z',
   status: 'completed', acceptance_status: 'rejected', originator: 'test-agent',
   subject_ref: 'sales-order-10', rejection_class: '未满足验收条件',
   artifact_view: 'ddd_design', artifact: { model_elements: { entities: [{ name: '订单明细' }] } },
   op_trace: [{ op_id: 'generate_model_elements', status: 'completed' }],
 }
-const link = '/?scope=WMS&view=grid&box=' + run.box_id + '&run=' + run.task_run_id
+const link = '/?scope=demo&view=grid&box=' + run.box_id + '&run=' + run.task_run_id
+
+async function mockData(page: Page) {
+  await page.route('**/api/data', route => route.fulfill({ json: data }))
+}
 
 test('a rejected historical run keeps its original asset, trace and business context', async ({ page }) => {
+  await mockData(page)
   await page.route('**/api/runs/historical', route => route.fulfill({ json: run }))
   await page.goto(link)
   const report = page.getByRole('region', { name: '任务履约评测' })
@@ -32,6 +44,7 @@ test('a rejected historical run keeps its original asset, trace and business con
 })
 
 test('execution errors and plugin calls appear on the same run without implying rejection', async ({ page }) => {
+  await mockData(page)
   const failed: Run = {
     ...run, status: 'failed', acceptance_status: null, rejection_class: null, artifact: null,
     error_reason: '取数超时', op_trace: [{ op_id: 'parse', status: 'failed', error: 'ReadTimeout' }],
@@ -53,11 +66,12 @@ test('execution errors and plugin calls appear on the same run without implying 
 test('four regions keep separate scroll positions and selections across polling', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 800 })
   await page.clock.install()
+  await mockData(page)
   const trace = Array.from({ length: 50 }, (_, i) => ({ op_id: 'step-' + i, status: 'completed' }))
   let reads = 0
   await page.route('**/api/runs/historical', route => route.fulfill({ json: {
     ...run, op_trace: trace, plugin_trace: [], originator: 'actor-' + ++reads,
-  }}))
+  } }))
   await page.goto(link)
   await expect(page.getByRole('heading', { name: '履约控制台' })).toBeVisible()
   const [tasks, map, report, access] = await Promise.all(
@@ -65,7 +79,8 @@ test('four regions keep separate scroll positions and selections across polling'
       const region = page.getByRole('region', { name, exact: true })
       await expect(region).toBeInViewport()
       return (await region.boundingBox())!
-    }))
+    })
+  )
   expect(tasks.x + tasks.width).toBeLessThan(map.x)
   expect(map.x + map.width).toBeLessThan(report.x)
   expect(map.y + map.height).toBeLessThan(access.y)

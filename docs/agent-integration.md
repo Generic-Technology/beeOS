@@ -134,11 +134,11 @@ agent ──HTTP / CLI / MCP──▶ BeeOS（一个进程）
 | HTTP 面 | `POST /api/trigger`、`POST /api/structure`、`POST /api/runs/{id}/decision` | `kanban/web.py` |
 | 发现面 | `box_manifest()` 的 docstring 明写「盒子的完整自描述——它作为独立 API 单元时对外的全部契约」 | `kanban/trigger.py` |
 | 盒间接力 | `handoff_payload()` 按声明里的边接产出，不是抄的第二份 | `fulfillment_scopes/__init__.py` |
-| **链序可推导** | `derive_wiring()` 从协作边界声明的交接边做拓扑排序——**推导出的 WMS 环序与 `scripts/run_chain.py` 实际跑的六步一致** | `core/wiring.py` |
+| **链序可推导** | `derive_wiring()` 从协作边界声明的交接边做拓扑排序 | `core/wiring.py` |
 | **每跳跑哪个 task** | `Edge.to_task`（下游多 task 时必填，单 task 唯一推断）+ `Edge.via`（投料通道名） | `core/models.py` |
 | 升级闭环 | queen 判 `escalate` → `waiting_external` → `resume_waiting_run` 等一个说法 | `runtime/queen.py`、`runtime/resume.py` |
 | 「已接受、还没开跑」的状态 | `triggered` 是 TaskRun 的初始状态，转 `running` 才真开跑 | `runtime/models.py` |
-| 手写编排原型 | 六跳的 WMS 链手写在一个脚本里——**但它的顺序与声明推导一致**，所以它能被声明投影替换掉 | `scripts/run_chain.py` |
+| 手写编排原型 | 旧的手写链脚本已随旧盒子一起删除；链序只由协作边界声明推导 | — |
 
 **结论**：地基比想象的厚。**不需要新造「盒子是什么」「怎么投料」「产出长什么样」
 「链怎么排」**——这四件事都已经是对外契约，或者已经能从声明推导出来。
@@ -386,8 +386,7 @@ WMS 有三条捷径边（需求→测试、设计→测试、开发→运维）�
 
 **`advance_chain` 不另写链定义**：它从协作边界声明投影出结构
 （`core/wiring.py` 的推导 + `Edge.to_task` / `Edge.via`），
-再叠加执行状态。**手写的那份链**（`scripts/run_chain.py` 的六跳）
-最终要被投影替换掉——两者顺序今天一致，正是替换的前提。
+再叠加执行状态。旧的手写链脚本已随旧盒子一起删除，链结构只由声明投影给出。
 
 ### 4.3 幂等键语义
 

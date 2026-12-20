@@ -60,8 +60,7 @@ def stub_compliant_llm(prompt: str, **kw) -> dict:
 
     **roles 也要给**：句子的角色由模型判（机械层只守下限），
     缺了 roles 的输出会被抽取腿判成「模型没按要求履约」→ 中止。
-    这里原样回抄 prompt 里的机械初判——测试关心的是机械层的行为，
-    角色的语义判断由 tests/test_wms_requirement_extraction.py 单独测。
+    这里原样回抄 prompt 里的机械初判——测试关心的是机械层的行为。
     """
     nodes, goal, title = [], "", ""
     roles: dict[str, str] = {}
@@ -102,154 +101,20 @@ def auto_roles(prompt: str) -> dict[str, str]:
 
 
 # ============================================================
-# WMS 概念绑定的桩
-# ============================================================
-
-def _match_keyword(text: str, keywords):
-    """在**原文**里找第一个命中的关键词，返回 (概念用的词, 原文里的那一段)
-
-    返回原文里的那一段（不是词表里的大小写形式）——
-    因为机械层要求 evidence **逐字**出现在需求描述里。
-    词表里写 "sku"、原文写 "SKU" 时，回 "sku" 会被判成「证据不是原文」。
-    """
-    low = text.lower()
-    for kw in keywords:
-        idx = low.find(kw.lower())
-        if idx >= 0:
-            return kw, text[idx:idx + len(kw)]
-    return None, None
-
-
-def stub_wms_binder(prompt: str, **kw) -> dict:
-    """按词表造一份 WMS 绑定结果（**测试桩，不是产品逻辑**）
-
-    它复刻的是**改造前**的关键词绑定行为，所以既有测试的期望值不用改。
-    真实路径走 LLM（boxes/wms_design/binder.py），语义质量由那组测试真测。
-
-    桩也守机械层的要求：evidence 必须是原文里真实出现的那一段。
-    """
-    from boxes.wms_design.domain import (
-        WMS_CONSTRAINTS,
-        WMS_ENTITIES,
-        WMS_METRICS,
-        WMS_REPORTS,
-        requirement_sentences,
-    )
-
-    tail = prompt.split("需求列表：")[-1]
-    bindings = []
-    for line in tail.strip().split("\n"):
-        line = line.strip()
-        if not line.startswith("- id="):
-            continue
-        m = re.match(r"- id=(\S+)\s+type=([^\s（(]+)", line)
-        if not m:
-            continue
-        rid, rtype = m.group(1), m.group(2)
-        # 描述在「描述：」之后（类型后面可能带位置提示，别把它吃进描述里）
-        desc_m = re.search(r"描述：(.*)$", line)
-        description = desc_m.group(1) if desc_m else ""
-
-        kinds = []
-        # 报表概念**不看类型**——「临期 SKU 要能在库存看板看到」这句话
-        # 放在需求盒的哪个位置上都不影响它讲的是一张报表。
-        # （真实路径里类型只是提示，桩也得跟上，否则桩比产品还严。）
-        for kind, spec in WMS_REPORTS.items():
-            _, evidence = _match_keyword(description, spec["keywords"])
-            if evidence:
-                kinds.append({"kind": kind, "evidence": evidence})
-                break
-        if rtype in ("object", "process", "event"):
-            for kind, spec in WMS_ENTITIES.items():
-                _, evidence = _match_keyword(description, spec["keywords"])
-                if evidence:
-                    kinds.append({"kind": kind, "evidence": evidence})
-                    break
-        elif rtype == "rule":
-            for sentence in requirement_sentences(description):
-                for kind, spec in WMS_CONSTRAINTS.items():
-                    _, evidence = _match_keyword(sentence, spec["keywords"])
-                    if evidence:
-                        if not any(k["kind"] == kind for k in kinds):
-                            kinds.append({"kind": kind, "evidence": evidence})
-                        break
-        elif rtype == "metric":
-            # **例词从 WMS_METRICS 读，不另抄一份**——
-            # 桩和产品共用同一张表，桩才不会比产品多知道/少知道一个指标。
-            for m in WMS_METRICS:
-                _, evidence = _match_keyword(description, m["keywords"])
-                if evidence:
-                    kinds.append({"kind": m["name"], "evidence": evidence})
-                    break
-        bindings.append({"requirement_id": rid, "kinds": kinds})
-    return {"bindings": bindings}
-
-
-# ============================================================
-# 分流桩：仓里有几条 LLM 腿，就集中在这里认全
+# LLM 桩：显式申请，不做 autouse
 # ============================================================
 
 def stub_llm_dispatch(prompt: str, **kw) -> dict:
-    """按 prompt 里的标记分流到对应的桩
+    """兼容旧名字：当前仓里只剩一条桩（`stub_compliant_llm`）。
 
-    仓里有两条 LLM 腿：
-    - 需求抽取（boxes/wms_requirement）—— prompt 里有「原文句子：」
-    - WMS 概念绑定（boxes/wms_design/binder）—— prompt 里有「需求列表：」
-
-    各写各的桩必然漂移：一条 prompt 改了格式，另一条还按老格式造，
-    最后挂掉的是没人改过的那组测试。
+    旧 WMS 盒子已删，不再按 prompt 标记分流多条腿。
     """
-    if "需求列表：" in prompt:
-        return stub_wms_binder(prompt, **kw)
-    if "原文句子：" in prompt:
-        return stub_compliant_llm(prompt, **kw)
-    from runtime import llm
-
-    raise llm.LLMError("test: no stub for this prompt")
-
-
-def stub_receipt_reader(prompt: str, **kw) -> dict:
-    """票据盒读图那一腿的桩：返回一份**算得开**的票
-
-    **为什么票据盒要单独打桩**：它的 runner 是
-    `from runtime.llm import complete_json`（**直接绑定**）——
-    改 `runtime.llm.complete_json` 对它**没用**（名字早绑好了）。
-    所以桩要打在它自己身上（见下面的 `stub_llm` 夹具）。
-
-    这份票是**算得开**的（10.00 + 8.50 = 18.50 = 实付），
-    所以票据盒的自检插件会通过——它验的正是「自报的标志位与金额对不对得上」。
-    """
-    if "只修正这几处" in prompt:
-        # 第二遍（复核）：没什么要改的
-        return {"修正": [], "补字段": {}}
-    return {
-        "merchant_name": "测试商户",
-        "receipt_no": "T-001",
-        "receipt_date": "2026-11-15",
-        "receipt_time": "10:00",
-        "items": [
-            {
-                "name": "牛奶", "qty": 2, "unit_price": 5.0,
-                "amount": 10.0, "discount_rate": None,
-            },
-            {
-                "name": "面包", "qty": 1, "unit_price": 8.5,
-                "amount": 8.5, "discount_rate": None,
-            },
-        ],
-        "subtotal": 18.5,
-        "tax": None,
-        "discount": None,
-        "included_discount": None,
-        "total": 18.5,
-        "payment_method": "cash",
-        "low_confidence_fields": [],
-    }
+    return stub_compliant_llm(prompt, **kw)
 
 
 @pytest.fixture
 def stub_llm(monkeypatch):
-    """装上分流桩（**显式**申请，不做 autouse）
+    """装上合规 LLM 桩（**显式**申请，不做 autouse）
 
     为什么不做 autouse：autouse 的执行顺序在 conftest 与模块之间并不可靠，
     而本仓有两组测试对 LLM 的要求正好相反——
@@ -258,15 +123,37 @@ def stub_llm(monkeypatch):
     """
     from runtime import llm
 
-    monkeypatch.setattr(llm, "complete_json", stub_llm_dispatch)
-    # **直接 import 的调用方要单独打**——
-    # 票据盒的 runner 是 `from runtime.llm import complete_json`，
-    # 名字在 import 时就绑好了，改模块属性对它没用。
-    # （这是「打桩漏了一类调用方」的教训：不是所有调用都走模块属性。）
-    monkeypatch.setattr(
-        "boxes.receipt.runner.complete_json", stub_receipt_reader
+    monkeypatch.setattr(llm, "complete_json", stub_compliant_llm)
+    return stub_compliant_llm
+
+
+
+
+@pytest.fixture
+def sample_box_registered(monkeypatch):
+    """把夹具盒临时登记进四张注册表（投料 / 执行 / 指标 / 插件上下文）
+
+    旧业务盒子已删，机制测试统一用 `tests/fixtures/sample_box` 驱动。
+    monkeypatch 负责测试结束自动撤回登记。
+    """
+    from core.plugins import freeze_plugin_context
+    from kanban import trigger as trigger_mod
+    from tests.fixtures.sample_box import get_beeline, get_definition
+    from tests.fixtures.sample_box.measure import COMPUTERS
+    from tests.fixtures.sample_box.runner import RUNNER
+    import runtime.queen  # noqa: F401  # 登记插件实现，供插件上下文冻结使用
+
+    monkeypatch.setitem(
+        trigger_mod.BOX_REGISTRY,
+        "sample_box",
+        (get_definition, {"beeline_sample_v1": get_beeline}),
     )
-    return stub_llm_dispatch
+    monkeypatch.setitem(trigger_mod.RUNNER_REGISTRY, "sample_box", RUNNER)
+    monkeypatch.setitem(trigger_mod.METRIC_COMPUTERS, "sample_box", COMPUTERS)
+    monkeypatch.setitem(
+        trigger_mod.PLUGIN_CONTEXT_REGISTRY, "sample_box", freeze_plugin_context()
+    )
+    return "sample_box"
 
 
 @pytest.fixture

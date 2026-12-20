@@ -120,16 +120,8 @@ export type Dashboard = {
   exceptions: Run[]
 }
 
-// Keep the original display name for inspection, with compact labels on the map.
-const labels: Record<string,string> = {
-  'WMS Requirement Box': '需求捕获', 'WMS Design Box': '仓储设计',
-  'WMS Development Box': '代码开发', 'WMS Testing Box': '场景测试',
-  'WMS Ops Box': '运维核对', 'WMS Analysis Box': '效果分析',
-  'WMS System Box': '系统档案', 'Receipt Capture Box': '小票识别',
-}
-
 export function boxName(box: Box) {
-  return labels[box.meta.display_name] ?? (box.meta.display_name || box.box_id)
+  return box.meta.display_name || box.box_id
 }
 
 export function stateText(status?: string | null, acceptance?: string | null) {

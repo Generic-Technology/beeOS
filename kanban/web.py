@@ -61,7 +61,6 @@ from kanban.trigger import (
     resolve_text_intake,
     scope_wiring,
     scope_layout,
-    structure_business_text_with_llm,
     trigger_task,
 )
 from runtime.resume import ResumeError, ResumeNotFound, resume_waiting_run

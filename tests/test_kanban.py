@@ -26,10 +26,6 @@ from runtime import (
 from tests.fixtures.sample_box import get_definition as get_sample_def
 from tests.fixtures.sample_box.beeline import get_beeline as get_sample_beeline
 from tests.fixtures.sample_box.runner import RUNNER as SAMPLE_RUNNER
-from boxes.wms_design.runner import RUNNER as DESIGN_RUNNER
-from boxes.wms_design import ASSEMBLED as DESIGN_ASSEMBLED
-from boxes.wms_design import get_definition as get_mod_def
-from boxes.wms_design import get_beeline as get_mod_beeline
 from kanban.cli import render_dashboard
 
 
@@ -105,8 +101,8 @@ class TestTaskRunStore:
         所以这一条 note 得单独带出去，否则「这个业务目标是谁写的」
         事后无从回答。这里盯的就是别再退回"只在 raw JSON 里"的状态。
         """
-        box = get_mod_def()
-        beeline = get_mod_beeline()
+        box = get_sample_def()
+        beeline = get_sample_beeline()
         tr = create_task_run(
             "o", "i", box.result.result_schema, f"{box.id}@v{box.version}",
             beeline.id, beeline.version, "rt", "in",
@@ -152,10 +148,9 @@ class TestTaskRunStore:
     def test_list_recent_filter_by_box(self, store: TaskRunStore):
         inv_def = get_sample_def()
         inv_beeline = get_sample_beeline()
-        mod_def = get_mod_def()
-        mod_beeline = get_mod_beeline()
+        other_box_id = "other_sample_box"
 
-        # 2 inv + 1 mod
+        # 2 inv + 1 other
         for _ in range(2):
             tr = create_task_run(
                 "o", "i", inv_def.result.result_schema, f"{inv_def.id}@v{inv_def.version}",
@@ -165,14 +160,11 @@ class TestTaskRunStore:
             store.append(tr, box_id=inv_def.id)
 
         tr = create_task_run(
-            "pm", "i", mod_def.result.result_schema, f"{mod_def.id}@v{mod_def.version}",
-            mod_beeline.id, mod_beeline.version, "rt", "in",
+            "pm", "i", inv_def.result.result_schema, f"{inv_def.id}@v{inv_def.version}",
+            inv_beeline.id, inv_beeline.version, "rt", "in",
         )
-        BeelineExecutor(DESIGN_RUNNER, plugin_context=DESIGN_ASSEMBLED.plugin_context).execute(tr, mod_beeline, {
-            "set_id": "s1", "business_goal": "x",
-            "requirements": [{"requirement_id": "r1", "description": "x", "requirement_type": "object", "priority": "must_have"}],
-        })
-        store.append(tr, box_id=mod_def.id)
+        BeelineExecutor(SAMPLE_RUNNER).execute(tr, inv_beeline, {"sample_id": "s_002"})
+        store.append(tr, box_id=other_box_id)
 
         # 全部
         assert len(store.list_recent(limit=10)) == 3
@@ -216,32 +208,24 @@ class TestTaskRunStore:
     def test_list_boxes(self, store: TaskRunStore):
         inv_def = get_sample_def()
         inv_beeline = get_sample_beeline()
-        mod_def = get_mod_def()
-        mod_beeline = get_mod_beeline()
+        other_box_id = "other_sample_box"
 
-        for box, beeline, intent in [
-            (inv_def, inv_beeline, "handle_sample_request"),
-            (mod_def, mod_beeline, "handle_design_request"),
-        ]:
-            input_data = (
-                {"sample_id": "s_001"} if intent == "handle_sample_request"
-                else {"set_id": "s1", "business_goal": "x", "requirements": [{"requirement_id": "r1", "description": "x", "requirement_type": "object", "priority": "must_have"}]}
-            )
+        for box_id in [inv_def.id, other_box_id]:
             tr = create_task_run(
-                "o", intent, box.result.result_schema, f"{box.id}@v{box.version}",
-                beeline.id, beeline.version, "rt", "in",
+                "o", "handle_sample_request", inv_def.result.result_schema,
+                f"{inv_def.id}@v{inv_def.version}",
+                inv_beeline.id, inv_beeline.version, "rt", "in",
             )
-            BeelineExecutor(DESIGN_RUNNER, plugin_context=DESIGN_ASSEMBLED.plugin_context).execute(tr, beeline, input_data)
-            store.append(tr, box_id=box.id)
+            BeelineExecutor(SAMPLE_RUNNER).execute(tr, inv_beeline, {"sample_id": "s_001"})
+            store.append(tr, box_id=box_id)
 
-        assert set(store.list_boxes()) == {inv_def.id, mod_def.id}
+        assert set(store.list_boxes()) == {inv_def.id, other_box_id}
 
     def test_view_filters_unregistered_boxes(self, store: TaskRunStore):
         """view() 返回只含指定 box 的内存视图；原 store 不受影响"""
         inv_def = get_sample_def()
         inv_beeline = get_sample_beeline()
-        mod_def = get_mod_def()
-        mod_beeline = get_mod_beeline()
+        other_box_id = "other_sample_box"
 
         tr = create_task_run(
             "o", "i", inv_def.result.result_schema, f"{inv_def.id}@v{inv_def.version}",
@@ -251,22 +235,19 @@ class TestTaskRunStore:
         store.append(tr, box_id=inv_def.id)
 
         tr = create_task_run(
-            "pm", "i", mod_def.result.result_schema, f"{mod_def.id}@v{mod_def.version}",
-            mod_beeline.id, mod_beeline.version, "rt", "in",
+            "pm", "i", inv_def.result.result_schema, f"{inv_def.id}@v{inv_def.version}",
+            inv_beeline.id, inv_beeline.version, "rt", "in",
         )
-        BeelineExecutor(DESIGN_RUNNER, plugin_context=DESIGN_ASSEMBLED.plugin_context).execute(tr, mod_beeline, {
-            "set_id": "s1", "business_goal": "x",
-            "requirements": [{"requirement_id": "r1", "description": "x", "requirement_type": "object", "priority": "must_have"}],
-        })
-        store.append(tr, box_id=mod_def.id)
+        BeelineExecutor(SAMPLE_RUNNER).execute(tr, inv_beeline, {"sample_id": "s_002"})
+        store.append(tr, box_id=other_box_id)
 
-        v = store.view({mod_def.id})
-        assert v.list_boxes() == [mod_def.id]
+        v = store.view({other_box_id})
+        assert v.list_boxes() == [other_box_id]
         assert len(v.list_recent()) == 1
         assert v.aggregate_metrics()["total"] == 1
         # 原 store 不受影响
         assert len(store.list_recent()) == 2
-        assert set(store.list_boxes()) == {inv_def.id, mod_def.id}
+        assert set(store.list_boxes()) == {inv_def.id, other_box_id}
 
 
 # ============================================================

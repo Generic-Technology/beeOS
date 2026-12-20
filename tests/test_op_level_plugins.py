@@ -598,37 +598,3 @@ class TestTheConclusionAndTheFactAreSeparate:
         ]
 
 
-# ============================================================
-# 四、业务侧真的在用（设计盒的打包闸）
-# ============================================================
-
-
-class TestTheBusinessGate:
-    def test_the_design_box_mounts_the_package_gate(self):
-        """设计盒的打包腿挂了准入闸 ✓"""
-        from boxes.wms_design.beeline import COMPONENTS
-
-        gate = next(
-            c for c in COMPONENTS if c.op_id == "package_design"
-        )
-        assert [p.id for p in gate.plugins] == ["wms_design_package_gate"]
-        assert gate.plugins[0].extension_point == EXTENSION_OP_BEFORE
-
-    def test_the_gate_rejects_an_incomplete_evidence(self):
-        """证据缺了 → 准入拒绝（不进打包）"""
-        from boxes.wms_design.plugins import gate_design_package
-
-        problems = gate_design_package(
-            {"input": {"requirement_count": 3}},  # 少了别的
-            {"required_fields": ["requirement_count", "expectations"]},
-        )
-        assert problems is not None
-        assert any("expectations" in p for p in problems["problems"]), problems
-
-    def test_a_complete_evidence_passes(self):
-        from boxes.wms_design.plugins import gate_design_package
-
-        assert gate_design_package(
-            {"input": {"requirement_count": 3, "expectations": []}},
-            {"required_fields": ["requirement_count", "expectations"]},
-        ) is None

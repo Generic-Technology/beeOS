@@ -5,6 +5,9 @@
 - HTTP /api/data 返回完整 JSON（boxes / status / acceptance / metrics / recent / exceptions）
 - HTTP /api/data?box=xxx 按 box 过滤
 - HTTP /notfound 返回 404
+
+旧 WMS 盒子已删：端到端驱动统一改用 `tests/fixtures/sample_box` 夹具盒
+（通过 `sample_box_registered` 夹具临时登记进注册表）。
 """
 
 from __future__ import annotations
@@ -21,8 +24,6 @@ from pathlib import Path
 
 import pytest
 
-from tests.fixtures.sample_box.runner import RUNNER as SAMPLE_RUNNER
-from boxes.wms_design.runner import RUNNER as DESIGN_RUNNER
 from kanban.trigger import box_manifest
 from kanban.web import (
     KanbanRequestHandler,
@@ -33,23 +34,11 @@ from runtime.store import TaskRunStore
 from runtime import create_task_run, BeelineExecutor
 from tests.fixtures.sample_box import get_definition as get_sample_def
 from tests.fixtures.sample_box.beeline import get_beeline as get_sample_beeline
-from boxes.wms_design import get_definition as get_mod_def
-from boxes.wms_design import get_beeline as get_mod_beeline
+from tests.fixtures.sample_box.runner import RUNNER as SAMPLE_RUNNER
 
 
 def _registry_roster() -> list[str]:
-    """看板名册 = 注册表按业务流向排出来的那一串（**从注册表推**，不手抄）
-
-    **为什么不能手抄**：手抄的那份是**第二份事实**。
-    仓里多一只盒子（一次再正常不过的产品变化）那份抄的就过期了，
-    而红的不是它，是「名册该从注册表来」这条守卫——
-    改产品的人不该替守卫还债。
-
-    真发生过：脚手架接一个新协作边界（= 加一只盒子），
-    4 条看板守卫一起红，红的却是一条「手抄的名单」。
-    名册是**机械事实**（注册表里有哪些盒子），
-    产品事实（WMS 链长什么样）另有守卫钉着，不该混在一起。
-    """
+    """看板名册 = 注册表按业务流向排出来的那一串（**从注册表推**，不手抄）"""
     from kanban.trigger import order_boxes_by_flow, registered_box_ids
 
     return order_boxes_by_flow(registered_box_ids())
@@ -61,37 +50,59 @@ def _find_free_port() -> int:
         return s.getsockname()[1]
 
 
+def _append_run(store: TaskRunStore, *, acceptance: str, sample_id: str = "s_001"):
+    """往 store 里灌一条夹具盒的运行记录（形状按夹具盒 beeline 跑出来）"""
+    inv_def = get_sample_def()
+    inv_beeline = get_sample_beeline()
+    tr = create_task_run(
+        "o", "i", inv_def.result.result_schema, f"{inv_def.id}@v{inv_def.version}",
+        inv_beeline.id, inv_beeline.version, "rt", "in",
+    )
+    BeelineExecutor(SAMPLE_RUNNER).execute(tr, inv_beeline, {"sample_id": sample_id})
+    store.append(tr, box_id=inv_def.id, acceptance_status=acceptance)
+    return tr
+
+
+def _append_unregistered_run(store: TaskRunStore, box_id: str, acceptance: str = "accepted"):
+    inv_def = get_sample_def()
+    inv_beeline = get_sample_beeline()
+    tr = create_task_run(
+        "o", "i", inv_def.result.result_schema, "unregistered@v1",
+        inv_beeline.id, inv_beeline.version, "rt", "in",
+    )
+    store.append(tr, box_id=box_id, acceptance_status=acceptance)
+    return tr
+
+
+def _escalating_runner():
+    """夹具盒的「升级」变体：resolve 直接给出 escalated → 验收不通过 → 等人判"""
+    from runtime.runner import HandlerRunner
+    from tests.fixtures.sample_box.runner import SAMPLE_HANDLERS
+
+    def _resolve_escalated(input_data):
+        return {
+            "sample_id": input_data.get("sample_id", "unknown"),
+            "sample_state": "escalated",
+            "notified": False,
+            "steps": ["resolve"],
+        }
+
+    return HandlerRunner(
+        {**SAMPLE_HANDLERS, "sample_resolve": _resolve_escalated}, owner="sample_box"
+    )
+
+
 @pytest.fixture
-def server_url(tmp_path: Path, monkeypatch):
+def server_url(tmp_path: Path, monkeypatch, sample_box_registered):
     """启动一个临时 Kanban server，返回 base url"""
     # Each server starts without a Vite build, independent of the developer's checkout.
     monkeypatch.setattr("kanban.web.CONSOLE_DIR", tmp_path / "dist")
     store = TaskRunStore(path=tmp_path / "task_runs.jsonl")
 
-    # 灌入测试数据
-    inv_def = get_sample_def()
-    inv_beeline = get_sample_beeline()
-    mod_def = get_mod_def()
-    mod_beeline = get_mod_beeline()
-
-    # 2 个 inv + 1 个 mod
-    for _ in range(2):
-        tr = create_task_run(
-            "o", "i", inv_def.result.result_schema, f"{inv_def.id}@v{inv_def.version}",
-            inv_beeline.id, inv_beeline.version, "rt", "in",
-        )
-        BeelineExecutor(SAMPLE_RUNNER).execute(tr, inv_beeline, {"sample_id": "s_001"})
-        store.append(tr, box_id=inv_def.id, acceptance_status="accepted")
-
-    tr = create_task_run(
-        "pm", "i", mod_def.result.result_schema, f"{mod_def.id}@v{mod_def.version}",
-        mod_beeline.id, mod_beeline.version, "rt", "in",
-    )
-    BeelineExecutor(DESIGN_RUNNER).execute(tr, mod_beeline, {
-        "set_id": "s1", "business_goal": "x",
-        "requirements": [{"requirement_id": "r1", "description": "x", "requirement_type": "object", "priority": "must_have"}],
-    })
-    store.append(tr, box_id=mod_def.id, acceptance_status="rejected")
+    # 1 条已注册夹具盒记录（accepted）+ 2 条未注册盒子的历史记录（应被隐藏）
+    _append_run(store, acceptance="accepted")
+    _append_run(store, acceptance="accepted")
+    _append_unregistered_run(store, "legacy_unregistered_box", "accepted")
 
     # 起 server
     port = _find_free_port()
@@ -127,12 +138,9 @@ class TestDashboardData:
             "box_stats",
             "fulfillment_scopes",
             # fulfillment_scope_names：协作边界**给人看的名字**（id → display_name）。
-            # id 是机器用的，界面上摆的是名字——协作边界的 id 摆出来读者分不出
-            # 是协作边界还是价值流（盒子的 value_stream 也可能叫同一个名字）。
             "fulfillment_scope_names",
             # scope_layouts 不是 fulfillment_scope_layouts：键是**范围**，除了每个协作边界
-            # 还带一条「全部范围」。以前只有真协作边界，「全部范围」查不到布局，
-            # 视图于是被协作边界隐式决定了。
+            # 还带一条「全部范围」。
             "scope_layouts",
             "status_counts",
             "acceptance_counts",
@@ -141,17 +149,11 @@ class TestDashboardData:
             "recent",
             "exceptions",
             # op_trails：每只盒子最近一次履约的 op 执行顺序。
-            # 以前 op 轨迹只活在 trigger 那一瞬间的响应里——刷新就没了，
-            # 右侧「操作轨迹」面板因此没有数据源。
             "op_trails",
         }
 
     def test_the_all_domains_scope_is_in_the_layout_table(self, tmp_path: Path):
-        """「全部范围」必须有一份诚实的布局，而不是让前端自行猜测
-
-        缺了它，前端拿不到 `scope_layouts['__all__']`，就退回到
-        「有没有 radial 记录」来判断视图——范围于是又偷偷决定了视图。
-        """
+        """「全部范围」必须有一份诚实的布局，而不是让前端自行猜测"""
         from kanban.trigger import ALL_SCOPES
 
         store = TaskRunStore(path=tmp_path / "x.jsonl")
@@ -167,12 +169,7 @@ class TestDashboardData:
     def test_a_cross_domain_scope_never_becomes_a_ring(self, tmp_path: Path):
         """跨边界范围一律不出环——而且不能只靠「碰巧推不出来」
 
-        「全部范围」确实算得出唯一汇点（wms_system_box），因为边界内汇点
-        那条规则跨了几条互不相干的流水线之后**照样成立**：它只看图结构。
-        于是费用报销线的 receipt_capture_box 会被画成 WMS 流水线的一环，
-        还画了条边投给它——**假的**，而图上看不出任何异常。
-
-        看板一旦这么画，就是在替业务声明一条没人声明过的拓扑。
+        看板一旦把跨边界范围画成环，就是在替业务声明一条没人声明过的拓扑。
         """
         from kanban.trigger import ALL_SCOPES
 
@@ -187,74 +184,39 @@ class TestDashboardData:
             "跨边界范围不该画出任何边——边是接线的事实，跨边界的边没人声明过"
         )
 
-    def test_box_filter_applied(self, tmp_path: Path):
+    def test_box_filter_applied(self, tmp_path: Path, sample_box_registered):
         store = TaskRunStore(path=tmp_path / "x.jsonl")
-        inv_def = get_sample_def()
-        inv_beeline = get_sample_beeline()
-        mod_def = get_mod_def()
-        mod_beeline = get_mod_beeline()
+        mod_def = get_sample_def()
 
-        # 1 inv
-        tr = create_task_run(
-            "o", "i", inv_def.result.result_schema, f"{inv_def.id}@v{inv_def.version}",
-            inv_beeline.id, inv_beeline.version, "rt", "in",
-        )
-        BeelineExecutor(SAMPLE_RUNNER).execute(tr, inv_beeline, {"sample_id": "s_001"})
-        store.append(tr, box_id=inv_def.id, acceptance_status="accepted")
-
-        # 2 mod
+        # 1 条已注册夹具盒记录 + 2 条未注册盒子的记录
+        _append_run(store, acceptance="accepted")
         for _ in range(2):
-            tr = create_task_run(
-                "pm", "i", mod_def.result.result_schema, f"{mod_def.id}@v{mod_def.version}",
-                mod_beeline.id, mod_beeline.version, "rt", "in",
-            )
-            BeelineExecutor(DESIGN_RUNNER).execute(tr, mod_beeline, {
-                "set_id": "s1", "business_goal": "x",
-                "requirements": [{"requirement_id": "r1", "description": "x", "requirement_type": "object", "priority": "must_have"}],
-            })
-            store.append(tr, box_id=mod_def.id, acceptance_status="rejected")
+            _append_unregistered_run(store, "legacy_unregistered_box", "rejected")
 
-        # 无 filter：未注册盒子的记录被隐藏，只剩 2 条 mod。
-        # 名单是注册表（7 只都在），运行记录只影响计数。
+        # 无 filter：未注册盒子的记录被隐藏，只剩 1 条夹具盒。
+        # 名单是注册表，运行记录只影响计数。
         data = dashboard_data(store)
-        assert data["metrics"]["total"] == 2
+        assert data["metrics"]["total"] == 1
         assert data["boxes"] == _registry_roster()
-        # 过滤 mod
+        # 过滤已注册盒子
         data_mod = dashboard_data(store, box_filter=mod_def.id)
-        assert data_mod["metrics"]["total"] == 2
+        assert data_mod["metrics"]["total"] == 1
         assert data_mod["box_filter"] == mod_def.id
         assert data_mod["boxes"] == [mod_def.id]
         # 过滤未注册盒子：空
-        data_inv = dashboard_data(store, box_filter=inv_def.id)
+        data_inv = dashboard_data(store, box_filter="legacy_unregistered_box")
         assert data_inv["metrics"]["total"] == 0
         assert data_inv["boxes"] == []
 
-    def test_box_stats_per_box(self, tmp_path: Path):
+    def test_box_stats_per_box(self, tmp_path: Path, sample_box_registered):
         """box_stats 只含已注册盒子的聚合数据（未注册盒子隐藏）"""
         store = TaskRunStore(path=tmp_path / "x.jsonl")
-        inv_def = get_sample_def()
-        inv_beeline = get_sample_beeline()
-        mod_def = get_mod_def()
-        mod_beeline = get_mod_beeline()
+        mod_def = get_sample_def()
 
-        # 1 inv (accepted) —— 未注册，应被隐藏
-        tr = create_task_run(
-            "o", "i", inv_def.result.result_schema, f"{inv_def.id}@v{inv_def.version}",
-            inv_beeline.id, inv_beeline.version, "rt", "in",
-        )
-        BeelineExecutor(SAMPLE_RUNNER).execute(tr, inv_beeline, {"sample_id": "s_001"})
-        store.append(tr, box_id=inv_def.id, acceptance_status="accepted")
-
-        # 1 mod (rejected)
-        tr = create_task_run(
-            "pm", "i", mod_def.result.result_schema, f"{mod_def.id}@v{mod_def.version}",
-            mod_beeline.id, mod_beeline.version, "rt", "in",
-        )
-        BeelineExecutor(DESIGN_RUNNER).execute(tr, mod_beeline, {
-            "set_id": "s1", "business_goal": "x",
-            "requirements": [{"requirement_id": "r1", "description": "x", "requirement_type": "object", "priority": "must_have"}],
-        })
-        store.append(tr, box_id=mod_def.id, acceptance_status="rejected")
+        # 1 条未注册盒子的记录（应被隐藏）
+        _append_unregistered_run(store, "legacy_unregistered_box", "accepted")
+        # 1 条已注册夹具盒记录（rejected）
+        _append_run(store, acceptance="rejected")
 
         stats = dashboard_data(store)["box_stats"]
         # 所有注册盒子都在，哪怕只有 1 只跑过——「没跑过」读成 0 次运行，
@@ -315,28 +277,23 @@ class TestKanbanServer:
         resp = conn.getresponse()
         assert resp.status == 200
         data = json.loads(resp.read())
-        # 只展示已注册盒子：2 条 inv 历史记录被隐藏，只剩 1 条 mod
-        assert data["metrics"]["total"] == 1
-        # **名单是注册表，不是运行记录**：三只注册盒子全在，哪怕只有 1 只跑过。
-        # 以前这里断言 ["wms_design_box"]——它把「只显示跑过的盒子」
-        # 也写死了，于是清一次 RUNS 整个看板就空成「没有盒子」。
-        # 「没跑过」该读成 0 次运行，不是读成不存在。
-        # 顺序 = WMS 生命周期链 + 费用报销线。
-        # 传 set 会让同层顺序随进程哈希随机化变，所以这里必须是稳定顺序。
+        # 只展示已注册盒子：未注册盒子的 1 条历史记录被隐藏，只剩夹具盒的 2 条
+        assert data["metrics"]["total"] == 2
+        # **名单是注册表，不是运行记录**：注册盒子全在，哪怕只有 1 只跑过。
         assert data["boxes"] == _registry_roster()
         assert data["box_filter"] is None
         conn.close()
 
     def test_api_data_box_filter(self, server_url: tuple[str, TaskRunStore]):
         url, store = server_url
-        mod_box_id = get_mod_def().id
+        mod_box_id = get_sample_def().id
         conn = HTTPConnection(url.replace("http://", ""))
         conn.request("GET", f"/api/data?box={mod_box_id}")
         resp = conn.getresponse()
         assert resp.status == 200
         data = json.loads(resp.read())
         assert data["box_filter"] == mod_box_id
-        assert data["metrics"]["total"] == 1
+        assert data["metrics"]["total"] == 2
         # 所有 recent 的 box_id 必须匹配
         for r in data["recent"]:
             assert r["box_id"] == mod_box_id
@@ -376,11 +333,7 @@ class TestKanbanServer:
         conn.close()
 
     def test_llm_error_keeps_the_actual_cause(self):
-        """降级原因要能读：traceback 头部全是路径，答案在最后一两行。
-
-        按字符截前 300 会把真正的原因（httpx.ReadTimeout / 401）切掉，
-        看板上就只剩一串文件路径——那不叫原因。
-        """
+        """降级原因要能读：traceback 头部全是路径，答案在最后一两行。"""
         from runtime.llm import _readable_error
 
         tb = (
@@ -401,30 +354,24 @@ class TestKanbanServer:
 
     def test_box_context_exposes_box_level_facts(self, server_url: tuple[str, TaskRunStore]):
         """盒子上下文是四栏共同依赖的底座——不是第五个先后步骤。
-        上游从**协作边界声明**反推，不另写一遍。"""
+        接线从**协作边界声明**反推；夹具盒不属于任何协作边界 → 四个邻居栏都是空的。"""
         url, _ = server_url
         conn = HTTPConnection(url.replace("http://", ""))
-        conn.request("GET", "/api/data?box=wms_design_box")
+        conn.request("GET", "/api/data?box=sample_box")
         body = json.loads(conn.getresponse().read().decode("utf-8"))
         conn.close()
         ctx = body["box_stats"][0]["box_context"]
-        assert ctx["self_name"] == "WMS Design Box"
-        # 上游 = 协作边界声明里把产出交给本盒的那只盒
-        assert [h["id"] for h in ctx["fed_by"]] == ["wms_requirement_box"]
-        # 上游名字必须跟着 id 出，不能让前端自己补——单盒过滤时它只有一只盒的名字表
-        assert ctx["fed_by"][0]["name"] == "WMS Requirement Box"
-        # **交接和归档分两栏**：档案盒不收上游产出，混在一起读者会看错
-        assert [h["id"] for h in ctx["handoffs"]] == [
-            "wms_development_box",
-            "wms_testing_box",
-        ]
-        assert [h["id"] for h in ctx["archive"]] == ["wms_system_box"]
+        assert ctx["self_name"] == "Sample Fixture Box"
+        # 夹具盒没有协作边界声明 → 上游 / 交接 / 归档都是空的（不是伪造的关系）
+        assert ctx["fed_by"] == []
+        assert ctx["handoffs"] == []
+        assert ctx["archive"] == []
         # 退休的两个键不许再出现
         assert "feeds_into" not in ctx
         assert "feedback_into" not in ctx
-        assert ctx["consumes"][0]["task_type"] == "handle_design_request"
-        assert ctx["produces"]["type"] == "business_design_produced"
-        assert "design_elements" in ctx["produces"]["fields"]
+        assert ctx["consumes"][0]["task_type"] == "handle_sample_request"
+        assert ctx["produces"]["type"] == "sample_resolved"
+        assert "sample_id" in ctx["produces"]["fields"]
         # 判据不进上下文：声明值和实测值都归 ACCEPTANCE 栏
         assert "acceptance" not in ctx
 
@@ -447,41 +394,24 @@ class TestTriggerApi:
         conn.close()
         return resp.status, data
 
-    def test_trigger_modeling_box_accepted(self, server_url: tuple[str, TaskRunStore],
-                                           stub_llm):
-        """有效触发：设计盒走完整履约链 → completed + accepted，并落盘"""
+    def test_trigger_sample_box_accepted(self, server_url: tuple[str, TaskRunStore]):
+        """有效触发：夹具盒走完整履约链 → completed + accepted，并落盘"""
         url, store = server_url
         before = len(store._cache)
         status, data = self._post(url, {
-            "box_id": "wms_design_box",
-            "task_type": "handle_design_request",
-            "payload": {"requirement_set_ref": {
-                "set_id": "req_api_1",
-                "business_goal": "把入库上架和拣货出库管清楚",
-                # description 是真 WMS 需求。以前这里是 "x" 和「设计退款流程」——
-                # 现在盒子只服务 WMS 协作边界，喂非 WMS 需求被 wms_binding 打回是对的，
-                # 而这条测试要验的是「有效触发 → accepted」，所以得给真需求。
-                "requirements": [
-                    {"requirement_id": "r_obj", "description": "库存按 SKU 和库位记账",
-                     "requirement_type": "object", "priority": "must_have"},
-                    {"requirement_id": "r_met", "description": "拣货准确率要达到 99.5%",
-                     "requirement_type": "metric", "priority": "must_have"},
-                ],
-            }},
+            "box_id": "sample_box",
+            "task_type": "handle_sample_request",
+            "payload": {"sample_id": "req_api_1", "kind": "generic"},
         })
         assert status == 200
         assert data["status"] == "completed"
         assert data["acceptance_status"] == "accepted"
-        assert data["result"]["requirement_coverage"] == 100.0
-        # 真实执行轨迹：7 个 op 按顺序全部 completed
+        assert data["result"]["sample_id"] == "req_api_1"
+        # 真实执行轨迹：3 个 op 按顺序全部 completed
         assert [s["op_id"] for s in data["op_trace"]] == [
-            "parse_requirements",
-            "classify_requirements",
-            "generate_design_elements",
-            "verify_coverage",
-            "check_consistency",
-            "generate_evidence",
-            "package_design",
+            "sample_classify",
+            "sample_resolve",
+            "sample_notify",
         ]
         assert all(s["status"] == "completed" for s in data["op_trace"])
         # 已追加到 store
@@ -489,31 +419,22 @@ class TestTriggerApi:
         assert store._cache[-1]["task_run_id"] == data["task_run_id"]
         assert store._cache[-1]["acceptance_status"] == "accepted"
 
-    def test_trigger_rejected_flow(self, server_url: tuple[str, TaskRunStore],
-                                   stub_llm):
+    def test_trigger_rejected_flow(
+        self, server_url: tuple[str, TaskRunStore], monkeypatch
+    ):
         """履约跑完了但验收没过 → **停在等判定** + 验收层 rejected
 
-        **为什么履约层不是 completed、也不是 rejected**（2026-11-01 产品决定）：
-        - 不是 completed：判据在验收层、交付在履约层，
-          履约层的终态要说「交付了没有」，不能各说各话。
-        - 也不是 rejected：这次投料里的需求**一条都绑不上 WMS 概念**，
-          盒子的例外写的是 `action="escalate"`——
-          **升级的意思就是交给人看**（是投料错了，不是建模失败）。
-          直接拒掉就是一次**没人看的拒绝**：读者看到「没交付」，却没人被叫来。
-
-        所以这次履约停在 `waiting_external`，等人给判定。
+        夹具盒的例外写的是 `action="escalate"` + 插件规则
+        「sample_state == escalated → 交给人」：所以停在 `waiting_external`，等人给判定。
         """
+        from kanban import trigger as trigger_mod
+
+        monkeypatch.setitem(trigger_mod.RUNNER_REGISTRY, "sample_box", _escalating_runner())
         url, _ = server_url
         status, data = self._post(url, {
-            "box_id": "wms_design_box",
-            "task_type": "handle_design_request",
-            "payload": {"requirement_set_ref": {
-                "set_id": "req_api_2",
-                "business_goal": "x",
-                "requirements": [
-                    {"requirement_id": "r_obj", "description": "x", "requirement_type": "object", "priority": "must_have"},
-                ],
-            }},
+            "box_id": "sample_box",
+            "task_type": "handle_sample_request",
+            "payload": {"sample_id": "req_api_2", "kind": "generic"},
         })
         assert status == 200
         assert data["status"] == "waiting_external", data["status"]
@@ -524,11 +445,7 @@ class TestTriggerApi:
         assert data["policy_decision"]["decision"] == "human_review"
 
     def test_removed_box_not_triggerable(self, server_url: tuple[str, TaskRunStore]):
-        """未注册 = trigger 拒收
-
-        退役的样例盒（order_exception_box）也走这条路：它连代码都没了，
-        更不可能接得到投料。
-        """
+        """未注册 = trigger 拒收"""
         url, _ = server_url
         status, data = self._post(url, {
             "box_id": "not_a_registered_box",
@@ -549,7 +466,7 @@ class TestTriggerApi:
     def test_unknown_task_type_400(self, server_url: tuple[str, TaskRunStore]):
         url, _ = server_url
         status, data = self._post(url, {
-            "box_id": "wms_design_box",
+            "box_id": "sample_box",
             "task_type": "handle_unknown_task",
             "payload": {},
         })
@@ -564,37 +481,29 @@ class TestTriggerApi:
 
     def test_missing_fields_400(self, server_url: tuple[str, TaskRunStore]):
         url, _ = server_url
-        status, data = self._post(url, {"box_id": "wms_design_box"})
+        status, data = self._post(url, {"box_id": "sample_box"})
         assert status == 400
         assert "error" in data
 
-    def test_task_entries_in_dashboard_data(self, tmp_path: Path):
+    def test_task_entries_in_dashboard_data(
+        self, tmp_path: Path, sample_box_registered
+    ):
         """dashboard_data 的 box_stats 带 task 入口（task_type + 示例 payload）"""
         store = TaskRunStore(path=tmp_path / "x.jsonl")
-        mod_def = get_mod_def()
-        tr = create_task_run(
-            "pm", "i", mod_def.result.result_schema, f"{mod_def.id}@v{mod_def.version}",
-            "beeline_wms_design_v1", 1, "rt", "in",
-        )
-        store.append(tr, box_id=mod_def.id, acceptance_status="accepted")
+        _append_run(store, acceptance="accepted")
 
-        stats = dashboard_data(store, box_filter=mod_def.id)["box_stats"]
+        stats = dashboard_data(store, box_filter=sample_box_registered)["box_stats"]
         entries = stats[0]["task_entries"]
         assert len(entries) == 1
-        assert entries[0]["task_type"] == "handle_design_request"
+        assert entries[0]["task_type"] == "handle_sample_request"
         # 示例 payload 符合 task_schema 顶层字段
-        # （设计盒的需求集走 ref: 通道 → 顶层只有 requirement_set_ref）
-        assert set(entries[0]["sample_payload"]) >= {"requirement_set_ref"}
-        assert "requirements" in entries[0]["sample_payload"]["requirement_set_ref"]
-        # 内部工位图：beeline 7 个 op 按声明顺序
+        assert set(entries[0]["sample_payload"]) >= {"sample_id", "kind"}
+        # 内部工位图：beeline 全部 op 按声明顺序
         assert entries[0]["beeline_ops"] == [
-            "parse_requirements",
-            "classify_requirements",
-            "generate_design_elements",
-            "verify_coverage",
-            "check_consistency",
-            "generate_evidence",
-            "package_design",
+            "sample_classify",
+            "sample_resolve",
+            "sample_notify",
+            "sample_escalate",
         ]
 
 # ============================================================
@@ -603,11 +512,7 @@ class TestTriggerApi:
 
 
 class TestDecisionApi:
-    """「停在等判定」的履约，得有一个**能回答**的口子
-
-    没有这个口子，它就永远停着——比直接拒绝还糟：
-    读者看到一个永远不动的任务，却不知道该干什么。
-    """
+    """「停在等判定」的履约，得有一个**能回答**的口子"""
 
     def _post_decision(self, url: str, run_id: str, body: dict):
         conn = HTTPConnection(url.replace("http://", ""))
@@ -638,7 +543,7 @@ class TestDecisionApi:
             "decidable_by": "human",
         }
         store.append(
-            tr, box_id="wms_design_box", acceptance_status="rejected",
+            tr, box_id="sample_box", acceptance_status="rejected",
             acceptance_detail=[{
                 "metric": "review_coverage", "outcome": "failed", "passed": False,
             }],
@@ -662,10 +567,7 @@ class TestDecisionApi:
     def test_the_release_leaves_a_trace(
         self, server_url: tuple[str, TaskRunStore],
     ):
-        """**放行要留痕**：放行了哪条没过、谁放的、为什么
-
-        「人放行了」和「判据过了」是两件事，混成一件就是造假信号。
-        """
+        """**放行要留痕**：放行了哪条没过、谁放的、为什么"""
         url, store = server_url
         run = self._waiting_run(store)
         _status, data = self._post_decision(
@@ -711,7 +613,7 @@ class TestDecisionApi:
         """**别的状态不许接回去**——否则就是随便改历史"""
         url, store = server_url
         tr = create_task_run("pm", "i", "schema", "rel", "b", 1, "rt", "in")
-        store.append(tr, box_id="wms_design_box", acceptance_status="accepted")
+        store.append(tr, box_id="sample_box", acceptance_status="accepted")
         status, data = self._post_decision(
             url, tr.identity.task_run_id, {"decision": "approve", "note": ""},
         )
@@ -731,10 +633,7 @@ class TestDecisionApi:
     def test_an_unknown_run_is_404_not_409(
         self, server_url: tuple[str, TaskRunStore],
     ):
-        """**没有这次履约**（404）跟「有，但此刻不接受回答」（409）是两回事
-
-        混成一个码，读者分不清「我 id 写错了」还是「时机不对」。
-        """
+        """**没有这次履约**（404）跟「有，但此刻不接受回答」（409）是两回事"""
         url, _store = server_url
         status, data = self._post_decision(
             url, "no_such_run_id", {"decision": "approve", "note": ""},
@@ -759,132 +658,33 @@ class TestStructureApi:
         conn.close()
         return resp.status, data
 
-    def test_structure_llm_failure_is_explicit(self, server_url: tuple[str, TaskRunStore], monkeypatch):
-        """LLM 不可用 → 履约中止，调用方能一眼看出"没成"。
-
-        这里原先断言降级路径能产出合规投料（extractor == "rule"）。
-        降级删掉之后那条断言是错的：规则版语义最差却能过全部机械判据，
-        拿绿灯、被放行下游。
-
-        注意返回码仍是 200：投料被结构契约拒才是 400，
-        LLM 失败是履约跑到一半中止——TaskRun 已经产生了（记着失败原因），
-        这是执行结果不是请求错误。所以判断依据是 status == "failed"，
-        而 error 必须跟着 op_trace 带出来，否则等于什么都没说。
-        """
-        from runtime import llm
-        # **用 monkeypatch 装桩**：直接赋值会漏到下一个测试文件去——
-        # 那边以为自己调的是真 LLM，其实调的是这里留下的桩。
-        monkeypatch.setattr(
-            llm, "complete_json",
-            lambda *a, **kw: (_ for _ in ()).throw(
-                llm.LLMError("stubbed in web-layer test")
-            ),
-        )
-        url, _ = server_url
-        status, data = self._post(url, {
-            "text": "设计订单退款流程。退款必须在 7 天内完成。退款申请走主管审批流程。",
-        })
-        assert status == 200
-        assert data["status"] == "failed"
-        # 没有产出，也没有验收判定
-        assert data["acceptance_status"] is None
-        assert data["payload"] == {}
-        # 失败原因随 op_trace 带出来
-        failed = [s for s in data["op_trace"] if s["status"] == "failed"]
-        assert len(failed) == 1
-        assert "stubbed in web-layer test" in failed[0]["error"]
-
     def test_structure_empty_text_400(self, server_url: tuple[str, TaskRunStore]):
         url, _ = server_url
         status, data = self._post(url, {"text": "   "})
         assert status == 400
         assert "text" in data["error"]
 
-    def test_structured_payload_fulfills_end_to_end(self, server_url: tuple[str, TaskRunStore], monkeypatch):
-        """结构化产物可以直接履约：structure → trigger 全链路
-
-        LLM 路径被 stub 掉——web 层只测编排，LLM 行为在 test_llm_structurer 覆盖。
-        这里 stub 的是**一份合规输出**：降级删掉之后捕获盒没有"LLM 挂了
-        也能出东西"这条路了，编排要验就得喂一份真能过判据的产出。
-        设计盒同样没有降级——它没参与就是履约中止，不会产出粗糙模型。
-        """
-        from runtime import llm
-        # **用 monkeypatch 装桩**（直接赋值会漏到下一个测试文件）
-        monkeypatch.setattr(llm, "complete_json", lambda *a, **kw: {
-            # **roles 也要给**：句子的角色由模型判（机械层只守下限）。
-            # 缺了 roles 的输出会被抽取腿判成「模型没按要求履约」→ 中止。
-            "roles": {
-                "sent_1": "goal", "sent_2": "fact", "sent_3": "fact",
-                "sent_4": "fact", "sent_5": "fact",
-            },
-            "goal": "设计订单退款流程",
-            "nodes": [
-                # **首句也是内容句**：它本身就是那句需求，必须有节点指向它。
-                # （旧契约把首句当「不计入覆盖率分母」的目标，
-                #   于是「需求写在第一句」整条需求都不见了。）
-                {"action": "设计订单退款流程", "writes": [],
-                 "reads": [], "measures": [], "trace_to": "sent_1"},
-                {"action": "退款申请走审批流程", "writes": ["退款单"],
-                 "reads": [], "measures": [], "trace_to": "sent_3"},
-                {"action": "通知财务", "writes": [], "reads": ["退款单"],
-                 "measures": ["退款处理时长要可度量"], "trace_to": "sent_4"},
-            ],
-            "edges": [
-                {"from": "node_1", "to": "node_2", "guard": "退款必须在 7 天内完成",
-                 "trace_to": "sent_2"},
-            ],
-        })
+    def test_no_text_capable_box_is_refused_with_a_reason(
+        self, server_url: tuple[str, TaskRunStore]
+    ):
+        """没有盒子声明「吃自然语言」→ 明确 400，不猜盒子、不静默降级"""
         url, _ = server_url
-        _, structured = self._post(url, {
-            "text": "设计订单退款流程。退款必须在 7 天内完成。退款申请走审批流程。"
-                    "通知财务。退款处理时长要可度量。",
-        })
-        assert structured["status"] == "completed"
-        assert structured["acceptance_status"] == "accepted"
-        conn = HTTPConnection(url.replace("http://", ""))
-        conn.request(
-            "POST", "/api/trigger",
-            body=json.dumps({
-                "box_id": "wms_design_box",
-                "task_type": "handle_design_request",
-                # **走接力通道**：需求集整个从需求盒的产出接过来。
-                # 以前这里是手工把产出的字段摊进 payload——
-                # 需求集改一次形状，抄的地方就漏一次。
-                "payload": {},
-                "handoff": {"requirement_set_ref": structured["task_run_id"]},
-            }).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
-        )
-        resp = conn.getresponse()
-        data = json.loads(resp.read())
-        conn.close()
-        assert resp.status == 200
-        # 设计盒的 LLM 也被 stub 了，但没有降级路径可走：
-        # 要么按这份产出履约完成，要么直接中止——不能"假装成功"
-        if data["status"] == "failed":
-            bad = [s for s in data["op_trace"] if s["status"] == "failed"]
-            assert bad and bad[0].get("error")
-        else:
-            assert data["status"] == "completed"
-            assert data["acceptance_status"] in ("accepted", "rejected")
+        status, data = self._post(url, {"text": "随便一句话"})
+        assert status == 400
+        assert "stage" in data and data["stage"] == "intake"
+        assert "text" in data["error"]
 
 
 class TestTheRosterComesFromTheRegistry:
-    """看板列哪些盒子，由注册表说了算，不由运行记录说了算
-
-    以前 `all_boxes = order_boxes_by_flow(store.list_boxes())`，
-    而 `list_boxes()` 返回「跑过过的盒子」。后果是：一只还没跑过的盒子
-    在看板上根本不存在——清一次 RUNS 就能让整个看板空成「没有盒子」。
-
-    「没跑过」该读成 **0 次运行**，不是读成 **不存在**。前者是诚实的读数，
-    后者是谎报，而且没人会注意到。
-    """
+    """看板列哪些盒子，由注册表说了算，不由运行记录说了算"""
 
     def _fresh_store(self, tmp_path: Path) -> TaskRunStore:
         return TaskRunStore(path=tmp_path / "empty.jsonl")
 
-    def test_an_empty_store_still_lists_every_registered_box(self, tmp_path: Path):
-        """刚开箱、一条都没跑过的看板，该是「3 只盒子 · 0 次运行」"""
+    def test_an_empty_store_still_lists_every_registered_box(
+        self, tmp_path: Path, sample_box_registered
+    ):
+        """刚开箱、一条都没跑过的看板，该是「注册盒子都在 · 0 次运行」"""
         from kanban.trigger import BOX_REGISTRY, registered_box_ids
 
         data = dashboard_data(self._fresh_store(tmp_path))
@@ -900,27 +700,13 @@ class TestTheRosterComesFromTheRegistry:
         assert "order_exception_box" not in data["boxes"]
         assert "order_exception_box" not in registered_box_ids()
 
-    def test_ordering_is_the_same_for_a_set_as_for_a_list(self):
-        """本函数的结果不许依赖调用方传进来的迭代顺序
-
-        以前 `order_boxes_by_flow` 直接用传入顺序分层，而
-        `registered_box_ids()` 返回 set——Python 的字符串哈希按进程
-        随机化，于是同层里哪只盒子排前面会随进程重启而变。看板照常渲染，
-        只是顺序悄悄换了，而且没有任何东西会报错。
-
-        排序收进函数之后，「传 set 还是传 list」不再是调用方的隐含约定。
-        这条在**单进程内**就能确定性地验：同一个 set 和同样内容的 list
-        必须给出同一个答案。以前则会分道扬镳（看 PYTHONHASHSEED）。
-        """
+    def test_ordering_is_the_same_for_a_set_as_for_a_list(self, sample_box_registered):
+        """本函数的结果不许依赖调用方传进来的迭代顺序"""
         from kanban.trigger import order_boxes_by_flow, registered_box_ids
 
         ids = registered_box_ids()
         assert not isinstance(ids, (list, tuple)), "前提变了：它现在不是 set 了"
 
-        # **倒序 list 而不是 set**：set 的迭代顺序随进程哈希变，
-        # 用它当对照，测试在某些 PYTHONHASHSEED 下会「碰巧」抓不到回退
-        # （实测 8 个 seed 里只有 4 个红）。倒序 list 一定跟正序不同，
-        # 不管哈希怎么随机化，回退都 100% 被逮住。
         ascending = sorted(ids)
         descending = sorted(ids, reverse=True)
         assert order_boxes_by_flow(descending) == order_boxes_by_flow(ascending), (
@@ -930,28 +716,9 @@ class TestTheRosterComesFromTheRegistry:
             "传 set 和传同样内容的 list 结果不同"
         )
 
-    def test_the_names_land_in_flow_order(self):
-        """名册按**流程**排：谁把产出投给谁，谁就在前面
-
-        **问性质，不钉名单**：钉名单 = 第二份事实（仓里多一只盒子就过期）。
-        改成问两件从 placement 推得出、又能真正逮住回退的事：
-
-        ① 每条已声明的交接边，上游都排在下游前面
-        ② 同层（没有上游的）按 box_id 字母序
-
-        ① 对**按字母序排**立刻红：analysis 按字母排在 requirement 前面，
-        而链上 requirement 在前。
-        ② 对**同层乱序**立刻红。
-        WMS 链本身的结构（哪只接哪只）由
-        `tests/test_wms_requirement_box.py::TestFeedInto` 钉着——
-        **产品事实归产品事实的守卫**，名册是机械事实，不混在一起。
-
-        分析盒在这条链上，但它**反馈**给需求盒那条边不进排序：
-        闭环塞进线性列表就成环，而成环时 `order_boxes_by_flow` 会
-        静默按原顺序收尾。反馈由 fulfillment_scope_layout 单独处理。
-        """
+    def test_the_names_land_in_flow_order(self, sample_box_registered):
+        """名册按**流程**排：谁把产出投给谁，谁就在前面"""
         from kanban.trigger import (
-            BOX_REGISTRY,
             order_boxes_by_flow,
             registered_box_ids,
         )
@@ -984,52 +751,8 @@ class TestTheRosterComesFromTheRegistry:
         )
 
 
-class TestTheRenameKeepsHistoryReadable:
-    """改名（建模 → 设计）不许把历史变成一片空白
-
-    **产出字段和 op id 都落在盘上**：老记录的产出里是 `model_elements`，
-    老记录的 op_trace 里是 `generate_model_elements`。改完名之后，
-    读它们的地方必须**两个名字都认**——不然服务器上那批历史运行会显示成
-    「这个盒子从没产出过东西」「这次一跳都没跑到」。
-    """
-
-    def test_the_old_artifact_field_is_still_readable(self):
-        """旧产出（model_elements）还得读得出来"""
-        dev_runner = Path(__file__).resolve().parent.parent / (
-            "boxes/wms_development/runner.py"
-        )
-        src = dev_runner.read_text(encoding="utf-8")
-        assert '"model_elements"' in src, (
-            "开发盒读不到旧产出的 model_elements——旧设计包接不进开发盒"
-        )
-        assert '"design_elements"' in src
-
-    def test_new_design_runs_use_the_current_op_names(self):
-        from boxes.wms_design import get_beeline as get_design_beeline
-
-        ops = {op.op_id for op in get_design_beeline().operations}
-        assert not any("model" in op for op in ops), (
-            f"op id 里还留着「建模」：{sorted(o for o in ops if 'model' in o)}"
-        )
-
-    def test_the_design_package_no_longer_speaks_of_models(self):
-        """产出契约里不许再有「model」字样的字段"""
-        from boxes.wms_design.schemas import ALL_SCHEMAS
-
-        pkg = next(s for s in ALL_SCHEMAS if s.id == "schema_business_design_package")
-        offenders = [f.name for f in pkg.fields if "model" in f.name]
-        assert not offenders, f"产出契约里还留着「建模」的字段：{offenders}"
-
-
 class TestABoxIsAQueryableUnit:
-    """盒子作为独立 API 单元：能调、能读回产出
-
-    以前 `GET /api/boxes/{id}` 只答「它是什么」，产出没有读取接口——
-    唯一入口是 `GET /api/data?box=`，那是**看板渲染载荷**
-    （scope_layouts / domains / box_stats 都只为渲染存在）。
-    程序要拿到产出只能整个吞下去再刨：渲染接口不能当查询接口用。
-    而且产出当时**根本没落盘**——只在 trigger 那一瞬间的响应体里存在过。
-    """
+    """盒子作为独立 API 单元：能调、能读回产出"""
 
     def _api(self, tmp_path):
         store = TaskRunStore(path=str(Path(tmp_path) / "runs.jsonl"))
@@ -1058,38 +781,35 @@ class TestABoxIsAQueryableUnit:
         body = json.loads(resp.read() or b"{}")
         return resp.status, body
 
-    def test_the_produced_artifact_survives_the_response(self, tmp_path):
-        """产出必须落盘——不然「引用一次产出」根本无从谈起
-
-        当初不落盘的理由是「体积大且能从重放得到」，**后半句对 LLM 腿是错的**：
-        receipt_capture / requirement_capture 都调 complete_json 带采样，
-        重放出来的是另一个产出。于是不落盘 = 产出永久丢失。
-        """
-        box = get_mod_def()
-        beeline = get_mod_beeline()
+    def test_the_produced_artifact_survives_the_response(self, tmp_path, sample_box_registered):
+        """产出必须落盘——不然「引用一次产出」根本无从谈起"""
+        box = get_sample_def()
+        beeline = get_sample_beeline()
         tr = create_task_run(
             "o", "i", box.result.result_schema, f"{box.id}@v{box.version}",
             beeline.id, beeline.version, "rt", "in",
         )
-        tr.result = {"_extractor": "llm", "business_goal": "把 WMS 讲清楚"}
+        tr.result = {"sample_id": "s_001", "sample_state": "resolved"}
         server, store = self._api(tmp_path)
         try:
             store.append(tr, box_id=box.id, acceptance_status="accepted")
             rec = store.list_recent()[0]
             assert rec["artifact"] == {
-                "_extractor": "llm", "business_goal": "把 WMS 讲清楚",
+                "sample_id": "s_001", "sample_state": "resolved",
             }, f"产出没落盘：{rec}"
             assert rec["artifact_truncated"] is False
         finally:
             server.shutdown()
             server.server_close()
 
-    def test_an_oversized_artifact_is_truncated_loudly_not_silently(self, tmp_path):
+    def test_an_oversized_artifact_is_truncated_loudly_not_silently(
+        self, tmp_path, sample_box_registered
+    ):
         """超限要**显式标 truncated**——静默丢字段就是「算了却看不见」"""
         from runtime.store import ARTIFACT_MAX_BYTES
 
-        box = get_mod_def()
-        beeline = get_mod_beeline()
+        box = get_sample_def()
+        beeline = get_sample_beeline()
         tr = create_task_run(
             "o", "i", box.result.result_schema, f"{box.id}@v{box.version}",
             beeline.id, beeline.version, "rt", "in",
@@ -1107,11 +827,13 @@ class TestABoxIsAQueryableUnit:
             server.server_close()
         assert ARTIFACT_MAX_BYTES > 0
 
-    def test_the_artifacts_endpoint_answers_what_the_box_produced(self, tmp_path):
+    def test_the_artifacts_endpoint_answers_what_the_box_produced(
+        self, tmp_path, sample_box_registered
+    ):
         server, store = self._api(tmp_path)
         try:
-            box = get_mod_def()
-            beeline = get_mod_beeline()
+            box = get_sample_def()
+            beeline = get_sample_beeline()
 
             def _run(n: int, acceptance: str):
                 tr = create_task_run(
@@ -1119,7 +841,7 @@ class TestABoxIsAQueryableUnit:
                     f"{box.id}@v{box.version}", beeline.id, beeline.version,
                     "rt", "in",
                 )
-                tr.result = {"business_goal": f"目标{n}"}
+                tr.result = {"sample_id": f"s_{n}"}
                 store.append(tr, box_id=box.id, acceptance_status=acceptance)
 
             _run(1, "accepted")
@@ -1139,23 +861,23 @@ class TestABoxIsAQueryableUnit:
             server.shutdown()
             server.server_close()
 
-    def test_a_single_run_is_retrievable_by_id(self, tmp_path):
+    def test_a_single_run_is_retrievable_by_id(self, tmp_path, sample_box_registered):
         server, store = self._api(tmp_path)
         try:
-            box = get_mod_def()
-            beeline = get_mod_beeline()
+            box = get_sample_def()
+            beeline = get_sample_beeline()
             tr = create_task_run(
                 "o", "i", box.result.result_schema, f"{box.id}@v{box.version}",
                 beeline.id, beeline.version, "rt", "in",
             )
-            tr.result = {"business_goal": "可被引用的那次产出"}
+            tr.result = {"sample_id": "s_001"}
             store.append(tr, box_id=box.id, acceptance_status="accepted")
             rid = tr.identity.task_run_id
 
             status, body = self._get(server, f"/api/runs/{rid}")
             assert status == 200, body
             assert body["task_run_id"] == rid
-            assert body["artifact"] == {"business_goal": "可被引用的那次产出"}
+            assert body["artifact"] == {"sample_id": "s_001"}
 
             status, _ = self._get(server, "/api/runs/does-not-exist")
             assert status == 404, "不存在的 run 必须 404，不能静默返空"
@@ -1163,13 +885,15 @@ class TestABoxIsAQueryableUnit:
             server.shutdown()
             server.server_close()
 
-    def test_the_artifacts_route_does_not_swallow_the_single_box_route(self, tmp_path):
+    def test_the_artifacts_route_does_not_swallow_the_single_box_route(
+        self, tmp_path, sample_box_registered
+    ):
         """/api/boxes/{id} 和 /api/boxes/{id}/artifacts 两条路由都得活着"""
         server, _store = self._api(tmp_path)
         try:
-            assert self._get(server, "/api/boxes/wms_system_box")[0] == 200
+            assert self._get(server, "/api/boxes/sample_box")[0] == 200
             assert self._get(
-                server, "/api/boxes/wms_system_box/artifacts"
+                server, "/api/boxes/sample_box/artifacts"
             )[0] == 200
             assert self._get(server, "/api/boxes/no_such_box/artifacts")[0] == 404
         finally:
@@ -1177,12 +901,7 @@ class TestABoxIsAQueryableUnit:
             server.server_close()
 
     def test_limit_is_clamped_so_a_query_cannot_drain_the_store(self):
-        """`limit` 要夹在 [1, 200]——不然 `?limit=999999` 把整份 store 吐出去
-
-        上一版这条守卫写成了同义反复（拿默认参数和显式默认值比，两边都是
-        False），所以把夹取整个删掉它照样绿。回退验证时才发现的。
-        判据得**直接打在被测函数上**，不是打在一个碰巧相等的比较上。
-        """
+        """`limit` 要夹在 [1, 200]"""
         assert _int_param({}, "limit", 20) == 20
         assert _int_param({"limit": ["5"]}, "limit", 20) == 5
         # 坏参数退回默认值，而不是抛异常变成 500
@@ -1193,19 +912,21 @@ class TestABoxIsAQueryableUnit:
         assert _int_param({"limit": ["-5"]}, "limit", 20, maximum=200) == 1
         assert _int_param({"limit": ["999999"]}, "limit", 20, maximum=200) == 200
 
-    def test_the_artifacts_route_honours_the_limit(self, tmp_path):
+    def test_the_artifacts_route_honours_the_limit(
+        self, tmp_path, sample_box_registered
+    ):
         """接口本身也要真的按 limit 截断——夹取在两层都得成立"""
         server, store = self._api(tmp_path)
         try:
-            box = get_mod_def()
-            beeline = get_mod_beeline()
+            box = get_sample_def()
+            beeline = get_sample_beeline()
             for i in range(5):
                 tr = create_task_run(
                     "o", "i", box.result.result_schema,
                     f"{box.id}@v{box.version}", beeline.id, beeline.version,
                     "rt", "in",
                 )
-                tr.result = {"i": i}
+                tr.result = {"sample_id": f"s_{i}"}
                 store.append(tr, box_id=box.id, acceptance_status="accepted")
 
             _, body = self._get(server, f"/api/boxes/{box.id}/artifacts?limit=2")
@@ -1216,35 +937,26 @@ class TestABoxIsAQueryableUnit:
             server.shutdown()
             server.server_close()
 
-    def test_the_manifest_declares_what_the_http_layer_actually_accepts(self):
+    def test_the_manifest_declares_what_the_http_layer_actually_accepts(
+        self, sample_box_registered
+    ):
         """manifest 里的能力声明不能和 HTTP 层脱节
 
-        `accepts_free_text` 声明的是「这只盒子能直接吃一段自然语言」——
-        以前这件事只在 HTTP 层的 /api/structure 里，声明里查不到，
-        调用方只能试一次。而 `write_mode: trigger_only` 是**如实标注**
-        「write 没有独立实现」，不是留白。
+        `accepts_free_text` 声明的「这只盒子能不能直接吃一段自然语言」——
+        夹具盒的 schema 有两个必填标量字段、没有声明 accepts_free_text →
+        manifest 必须如实说 False / text，且 write 结论标注为 trigger_only。
         """
-        m = box_manifest("wms_requirement_box")
-        assert m["tasks"][0]["accepts_free_text"] is True, (
-            "吃自然语言的盒子必须在 manifest 里声明"
+        m = box_manifest("sample_box")
+        assert m["tasks"][0]["accepts_free_text"] is False, (
+            "不吃自然语言的盒子不能在 manifest 里声称能吃"
         )
         assert m["tasks"][0]["payload_kind"] == "text"
-
-        m2 = box_manifest("wms_ops_box")
-        assert m2["tasks"][0]["accepts_free_text"] is False
-        for task in (m["tasks"][0], m2["tasks"][0]):
-            assert task["write_mode"] == "trigger_only", (
-                "write 没有「只存不跑」的实现，必须如实标注而不是留白"
-            )
+        assert m["tasks"][0]["write_mode"] == "trigger_only", (
+            "write 没有「只存不跑」的实现，必须如实标注而不是留白"
+        )
 
     def test_the_http_layer_knows_no_single_box_output_field(self):
-        """HTTP 层不许出现某一只盒子的产出字段名
-
-        投料路径早就按能力解析、不写死 box_id 了；但响应形状里还留着
-        `requirement_count` / `_extractor_note` —— 那等于看板服务器仍然知道
-        某一只盒子的产出长什么样，换个盒子这条路就撒谎。
-        """
-        # 读 Python 源码并剥掉行注释，解释「为什么删掉」的那段注释里就写着这个字段名。
+        """HTTP 层不许出现某一只盒子的产出字段名"""
         src = inspect.getsource(sys.modules[KanbanRequestHandler.__module__])
         body = "\n".join(
             ln.split("#", 1)[0] for ln in src.splitlines()
