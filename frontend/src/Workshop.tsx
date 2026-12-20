@@ -19,7 +19,6 @@ type Inspection = {
   version: number
   description: string
   value_stream: string
-  fulfillment_scope: string
   maturity: string
   health: {
     verdict: Verdict
@@ -28,9 +27,6 @@ type Inspection = {
   acceptance: { metric: string; op: string; expected: unknown }[]
   exceptions: { condition: string; action: string; reason: string }[]
   metrics: { name: string; definition: string; actual: number | null; target: number; unit: string; sample_size: number }[]
-  handoffs: string[]
-  feedback: string[]
-  archive: string[]
   tasks: { type: string }[]
   beelines: { id: string; version: number; ops: { id: string; leaves_artifact: boolean }[] }[]
 }
@@ -65,7 +61,7 @@ function Directory({ boxes, counts, current, choose }: Catalog & {
   const previous = useRef(current)
   const search = query.trim().toLowerCase()
   const matches = boxes.filter(b =>
-    [b.display_name, b.box_id, b.fulfillment_scope].some(text => text.toLowerCase().includes(search)))
+    [b.display_name, b.box_id].some(text => text.toLowerCase().includes(search)))
   const issues = boxes.filter(b => b.health.verdict !== 'pass')
 
   useEffect(() => {
@@ -86,13 +82,13 @@ function Directory({ boxes, counts, current, choose }: Catalog & {
       </div>
     </div>
     <div className="search-row">
-      <label><Search size={16}/><input type="search" aria-label="搜索盒子" placeholder="搜索名称、ID 或协作边界"
+      <label><Search size={16}/><input type="search" aria-label="搜索盒子" placeholder="搜索名称或 ID"
         value={query} onChange={e => setQuery(e.target.value)}/></label>
     </div>
     <div className="box-list list-scroll" ref={list}>
       {matches.map(box => <button key={box.box_id} aria-pressed={current === box.box_id}
         onClick={() => choose(box.box_id)}>
-        <span>{box.display_name}<small>{box.fulfillment_scope || box.value_stream || box.box_id}</small></span>
+        <span>{box.display_name}<small>{box.value_stream || box.box_id}</small></span>
         <Status value={box.health.verdict}/>
       </button>)}
       {!matches.length && <Empty text="没有匹配的盒子"/>}
@@ -123,15 +119,10 @@ function Table({ title, headers, rows, empty }: {
   </section>
 }
 
-function Wiring({ box }: { box: Inspection }) {
-  const connections = [
-    ['接收任务', box.tasks.map(t => t.type).join('、')],
-    ['交给', box.handoffs.join('、')],
-    ['反馈给', box.feedback.join('、')],
-    ['产物进档案', box.archive.join('、')],
-  ].filter(([, value]) => value)
+function Routes({ box }: { box: Inspection }) {
   return <>
-    <Table title="接线" headers={['关系', '任务类型 / 目标盒子']} rows={connections} empty="没有声明接线"/>
+    <Table title="接收任务" headers={['任务类型']} empty="没有声明任务"
+      rows={box.tasks.map(t => [t.type])}/>
     {box.beelines.map(path => <Table key={path.id} title={'作业路线 · ' + path.id + ' v' + path.version}
       headers={['步骤', '操作', '保留产物']} empty="没有声明操作"
       rows={path.ops.map((op, i) => [String(i + 1), op.id, op.leaves_artifact ? '是' : '否'])}/>)}
@@ -158,13 +149,11 @@ function Report({ box }: { box: Inspection }) {
       </div>
       <div className="box-attributes">
         {box.value_stream && <span>价值流 · {box.value_stream}</span>}
-        {box.fulfillment_scope && box.fulfillment_scope !== box.value_stream &&
-          <span>协作边界 · {box.fulfillment_scope}</span>}
         <span>{box.maturity === 'skeleton' ? '未实现' : '已实现'}</span>
       </div>
       {box.description && <p>{inline(box.description)}</p>}
     </div>
-    <Tabs options={['体检结论', '判据与例外', '指标', '接线']} current={tab} onChange={selectTab}/>
+    <Tabs options={['体检结论', '判据与例外', '指标', '任务与路线']} current={tab} onChange={selectTab}/>
     <div className="inspection-body" role="tabpanel" key={tab} ref={body}>
       {tab === 0 && box.health.checks.map(c =>
         <section className="health-check" key={c.id}>
@@ -184,7 +173,7 @@ function Report({ box }: { box: Inspection }) {
           return [m.name, m.definition, m.actual == null ? '没测到' : m.actual + suffix,
             m.target + suffix, m.sample_size + ' 次']
         })}/>}
-      {tab === 3 && <Wiring box={box}/>}
+      {tab === 3 && <Routes box={box}/>}
     </div>
   </article>
 }

@@ -6,7 +6,7 @@ tests.test_workshop - BeeOS Workshop（工作台）的守卫
 这组守卫盯三件事：
 
 1. **页面里不许出现某一只盒子的名字**——加盒子不用改页面；
-2. **页面不许把业务事实的值重新敲一遍**——归属、价值流、协作边界的值都住在盒子里；
+2. **页面不许把业务事实的值重新敲一遍**——归属、价值流的值都住在盒子里；
 3. **页面和守卫说的是同一件事**——它们读的是同一份判定
    （`runtime/box_health.py`），不是各说各话。
 
@@ -27,7 +27,6 @@ from http.server import ThreadingHTTPServer
 
 import pytest
 
-from fulfillment_scopes import fulfillment_scope_display_name, fulfillment_scopes_of
 from kanban.catalog import catalog_health
 from kanban.trigger import BOX_REGISTRY
 from kanban.web import KanbanRequestHandler
@@ -45,8 +44,6 @@ def _business_facts() -> set[str]:
     for box_id, (get_def, _bl) in BOX_REGISTRY.items():
         d = get_def()
         facts.update((d.display_name, d.value_stream, d.role))
-        for scope in fulfillment_scopes_of(box_id):
-            facts.update((scope, fulfillment_scope_display_name(scope)))
     return {fact for fact in facts if fact}
 
 
@@ -159,8 +156,8 @@ class TestHealthEndpoints:
         for box in data["boxes"]:
             assert box["health"]["box_id"] == box["box_id"]
             assert box["metrics"] == [{"box_id": box["box_id"]}]
-            assert {"tasks", "beelines", "acceptance", "exceptions",
-                    "handoffs", "feedback", "archive", "fulfillment_scope"} <= box.keys()
+            assert {"tasks", "beelines", "acceptance", "exceptions"} <= box.keys()
+            assert not {"handoffs", "feedback", "archive", "fulfillment_scope"} & box.keys()
 
     def test_workshop_serves_vite_entry_independently_of_the_console(self, server_url, tmp_path):
         dist = tmp_path / "dist"
@@ -191,39 +188,3 @@ class TestHealthEndpoints:
         with pytest.raises(urllib.error.HTTPError) as error:
             urllib.request.urlopen(req)
         assert error.value.code == 404
-
-
-class TestTheWorkshopShowsTheScopeName:
-    """工作台上的协作边界得是**名字**，不是 id
-
-    同一个事实，看板和工作台不能两种说法。
-
-    id 是机器用的（URL / API / 接线）；摆到界面上的是声明里的
-    `display_name`——协作边界的 id 摆出来，读者分不出它是
-    协作边界还是价值流（盒子的 `value_stream` 也许正好也叫同一个名字）。
-    """
-
-    def test_the_scope_is_shown_by_name_not_by_id(self):
-        from fulfillment_scopes import FULFILLMENT_SCOPE_REGISTRY
-
-        names = {
-            d.display_name
-            for d in FULFILLMENT_SCOPE_REGISTRY.values()
-            if d.display_name
-        }
-        ids = set(FULFILLMENT_SCOPE_REGISTRY)
-
-        payload = workshop_payload()
-        if not payload["boxes"]:
-            # 当前没有已注册的盒子（旧 WMS 线已移除）——守卫没有对象
-            return
-        for box in payload["boxes"]:
-            shown = box["fulfillment_scope"]
-            assert shown not in ids, (
-                f"{box['box_id']} 摆的是协作边界的 **id**（{shown!r}）——"
-                f"界面上该摆名字（{sorted(names)}）"
-            )
-            assert shown == "" or shown in names, (
-                f"{box['box_id']} 摆的 {shown!r} 不是任何协作边界声明的名字——"
-                f"该是 {sorted(names)} 里的一个，或者空（没归范围）"
-            )

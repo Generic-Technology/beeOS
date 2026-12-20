@@ -3,9 +3,9 @@ import { expect, test } from '@playwright/test'
 function box(box_id: string, display_name: string, verdict: 'pass' | 'fail' | 'unknown') {
   return {
     box_id, display_name, version: 1, description: '检查 **字段** 与 `类型`，保留 <em> 原文',
-    value_stream: '测试', role: '测试角色', fulfillment_scope: '测试范围',
+    value_stream: '测试', role: '测试角色',
     maturity: 'live', artifact_view: 'generic',
-    handoffs: ['next_box'], feedback: [], archive: [], tasks: [], beelines: [],
+    tasks: [{ type: 'run_demo' }], beelines: [],
     acceptance: [{ metric: 'score', op: 'gte', expected: 0 }],
     exceptions: [{ condition: 'score < 0', action: 'reject', reason: '分数越界' }],
     metrics: [{ name: 'coverage', definition: '覆盖率', target: 90, actual: null, sample_size: 0 }],
@@ -101,8 +101,8 @@ test('mobile picker handles stale links and keeps issues visible across tabs', a
   await article.getByText('指标', { exact: true }).click()
   await expect(article).toContainText('覆盖率')
   await expect(article).toContainText('没测到')
-  await article.getByText('接线', { exact: true }).click()
-  await expect(article).toContainText('next_box')
+  await article.getByText('任务与路线', { exact: true }).click()
+  await expect(article).toContainText('run_demo')
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
 })
 

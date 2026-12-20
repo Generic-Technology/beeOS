@@ -45,7 +45,6 @@ from runtime.box_health import (
     BoxInspection,
     inspect_box,
     inspect_catalog,
-    wiring_problems,
 )
 
 
@@ -103,7 +102,7 @@ def _definition(**over) -> BeeBoxDefinition:
         ),
         metrics=MetricsDef(),
         # **展示位摊平在顶层**（原来住在 placement 里，退休后搬上来）。
-        # **没有接线**——接线是协作边界的事实，不在盒子的声明里。
+        # **没有盒子间依赖**——流转由任务的 task_item 图决定，不在盒子的声明里。
         display_name="样例盒",
         value_stream="样例价值流",
         role="做样例",
@@ -349,18 +348,6 @@ class TestEveryCheckCanGoRed:
 
 
 class TestCatalog:
-    def test_wiring_is_not_judged_here(self):
-        """接线**不在盒子的体检项里**——它是协作边界的事实
-
-        「指着一个不存在的盒子」由**协作边界装配器**判（D2：边两端都得在
-        协作边界的成员清单里）。这里再判一遍 = 两份判定，
-        而两份判定迟早给出不同答案。
-
-        所以这条守卫盯的是「这里**不**判接线」这件事本身——
-        哪天有人手痒把接线检查搬回来，这条会红。
-        """
-        assert wiring_problems([_inspection(_definition())]) == []
-
     def test_catalog_health_counts_every_box(self):
         catalog = inspect_catalog([_inspection(), _inspection(box_id="other_box")])
         assert len(catalog.boxes) == 2

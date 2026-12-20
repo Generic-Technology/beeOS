@@ -1,4 +1,4 @@
-import type { Box, Dashboard, Run, ScopeLayout, TaskEntry } from '../src/types'
+import type { Box, Dashboard, Run, TaskEntry } from '../src/types'
 
 export function entry(overrides: Partial<TaskEntry> = {}): TaskEntry {
   return {
@@ -20,7 +20,6 @@ export function box(box_id: string, display_name: string, overrides: Partial<Box
     meta: { display_name, role: '示例角色', value_stream: '示例' },
     task_entries: [entry()],
     box_context: {
-      handoffs: [],
       produces: { type: 'sample_result', result_schema: 'schema_sample_result', fields: [] },
       metrics: [],
     },
@@ -35,31 +34,12 @@ export function box(box_id: string, display_name: string, overrides: Partial<Box
   }
 }
 
-export function layout(scope: string, ids: string[], overrides: Partial<ScopeLayout> = {}): ScopeLayout {
-  return {
-    scope,
-    layout: 'flat',
-    reason: '',
-    shape: '',
-    center: null,
-    boxes: ids,
-    ring: [],
-    handoffs: [],
-    feeds_center: [],
-    feedback: [],
-    ...overrides,
-  }
-}
-
 export function dashboard(boxes: Box[], overrides: Partial<Dashboard> = {}): Dashboard {
   const ids = boxes.map(item => item.box_id)
   return {
     boxes: ids,
     tasks: [],
     box_stats: boxes,
-    fulfillment_scopes: {},
-    fulfillment_scope_names: {},
-    scope_layouts: { '__all__': layout('__all__', ids) },
     recent: [],
     exceptions: [],
     ...overrides,
@@ -88,12 +68,8 @@ export function inspection(box_id: string, display_name: string, verdict: Verdic
     description: '检查 **字段** 与 `类型`，保留 <em> 原文',
     value_stream: '测试',
     role: '测试角色',
-    fulfillment_scope: '测试范围',
     maturity: 'live',
     artifact_view: 'generic',
-    handoffs: ['next_box'],
-    feedback: [],
-    archive: [],
     tasks: [],
     beelines: [],
     acceptance: [{ metric: 'score', op: 'gte', expected: 0 }],

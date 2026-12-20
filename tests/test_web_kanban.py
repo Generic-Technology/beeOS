@@ -38,10 +38,10 @@ from tests.fixtures.sample_box.runner import RUNNER as SAMPLE_RUNNER
 
 
 def _registry_roster() -> list[str]:
-    """看板名册 = 注册表按业务流向排出来的那一串（**从注册表推**，不手抄）"""
-    from kanban.trigger import order_boxes_by_flow, registered_box_ids
+    """看板名册 = 注册表按 box_id 排出来的那一串（**从注册表推**，不手抄）"""
+    from kanban.trigger import registered_box_ids
 
-    return order_boxes_by_flow(registered_box_ids())
+    return sorted(registered_box_ids())
 
 
 def _find_free_port() -> int:
@@ -131,17 +131,11 @@ class TestDashboardData:
             "box_filter",
             # task_filter：选中的活儿（没有就是 None）。
             "task_filter",
-            # tasks：左栏那栏「活儿」的数据源。中间那栏是场（盒子+接线），
+            # tasks：左栏那栏「活儿」的数据源。中间那栏是场（盒子），
             # 左栏是活儿（哪件需求在飞、牵过哪些盒子）。
             "tasks",
             "boxes",
             "box_stats",
-            "fulfillment_scopes",
-            # fulfillment_scope_names：协作边界**给人看的名字**（id → display_name）。
-            "fulfillment_scope_names",
-            # scope_layouts 不是 fulfillment_scope_layouts：键是**范围**，除了每个协作边界
-            # 还带一条「全部范围」。
-            "scope_layouts",
             "status_counts",
             "acceptance_counts",
             "metrics",
@@ -151,38 +145,6 @@ class TestDashboardData:
             # op_trails：每只盒子最近一次履约的 op 执行顺序。
             "op_trails",
         }
-
-    def test_the_all_domains_scope_is_in_the_layout_table(self, tmp_path: Path):
-        """「全部范围」必须有一份诚实的布局，而不是让前端自行猜测"""
-        from kanban.trigger import ALL_SCOPES
-
-        store = TaskRunStore(path=tmp_path / "x.jsonl")
-        lays = dashboard_data(store)["scope_layouts"]
-        assert ALL_SCOPES in lays, (
-            "scope_layouts 里没有「全部范围」这一条——"
-            "前端会退回按协作边界隐式决定视图，两个轴又焊回去了"
-        )
-        assert set(lays) == {ALL_SCOPES, *lays.keys()} | set(
-            dashboard_data(store)["fulfillment_scopes"]
-        ), "scope_layouts 的键应恰好是「全部范围」+ 每个协作边界"
-
-    def test_a_cross_domain_scope_never_becomes_a_ring(self, tmp_path: Path):
-        """跨边界范围一律不出环——而且不能只靠「碰巧推不出来」
-
-        看板一旦把跨边界范围画成环，就是在替业务声明一条没人声明过的拓扑。
-        """
-        from kanban.trigger import ALL_SCOPES
-
-        store = TaskRunStore(path=tmp_path / "x.jsonl")
-        lay = dashboard_data(store)["scope_layouts"][ALL_SCOPES]
-        assert lay["layout"] == "flat", (
-            "跨边界范围被画成了环——那等于替业务声明了一个不存在的拓扑"
-        )
-        assert lay["center"] is None, "退回平铺就不要再报中心"
-        assert lay["reason"], "退回平铺必须说清为什么"
-        assert lay["handoffs"] == [] and lay["feeds_center"] == [] and lay["feedback"] == [], (
-            "跨边界范围不该画出任何边——边是接线的事实，跨边界的边没人声明过"
-        )
 
     def test_box_filter_applied(self, tmp_path: Path, sample_box_registered):
         store = TaskRunStore(path=tmp_path / "x.jsonl")
@@ -354,7 +316,7 @@ class TestKanbanServer:
 
     def test_box_context_exposes_box_level_facts(self, server_url: tuple[str, TaskRunStore]):
         """盒子上下文是四栏共同依赖的底座——不是第五个先后步骤。
-        接线从**协作边界声明**反推；夹具盒不属于任何协作边界 → 四个邻居栏都是空的。"""
+        它只讲这只盒子自己的事实，不含与其他盒子的固定依赖。"""
         url, _ = server_url
         conn = HTTPConnection(url.replace("http://", ""))
         conn.request("GET", "/api/data?box=sample_box")
@@ -362,13 +324,9 @@ class TestKanbanServer:
         conn.close()
         ctx = body["box_stats"][0]["box_context"]
         assert ctx["self_name"] == "Sample Fixture Box"
-        # 夹具盒没有协作边界声明 → 上游 / 交接 / 归档都是空的（不是伪造的关系）
-        assert ctx["fed_by"] == []
-        assert ctx["handoffs"] == []
-        assert ctx["archive"] == []
-        # 退休的两个键不许再出现
-        assert "feeds_into" not in ctx
-        assert "feedback_into" not in ctx
+        # 盒子之间不声明固定依赖（流转由任务的 task_item 图决定）→ 这些键都不该出现
+        for key in ("fed_by", "handoffs", "archive", "feeds_into", "feedback_into"):
+            assert key not in ctx
         assert ctx["consumes"][0]["task_type"] == "handle_sample_request"
         assert ctx["produces"]["type"] == "sample_resolved"
         assert "sample_id" in ctx["produces"]["fields"]
@@ -700,55 +658,12 @@ class TestTheRosterComesFromTheRegistry:
         assert "order_exception_box" not in data["boxes"]
         assert "order_exception_box" not in registered_box_ids()
 
-    def test_ordering_is_the_same_for_a_set_as_for_a_list(self, sample_box_registered):
-        """本函数的结果不许依赖调用方传进来的迭代顺序"""
-        from kanban.trigger import order_boxes_by_flow, registered_box_ids
+    def test_the_roster_is_sorted_by_box_id(self, tmp_path: Path, sample_box_registered):
+        """名册顺序稳定：一律按 box_id 排"""
+        from kanban.trigger import registered_box_ids
 
-        ids = registered_box_ids()
-        assert not isinstance(ids, (list, tuple)), "前提变了：它现在不是 set 了"
-
-        ascending = sorted(ids)
-        descending = sorted(ids, reverse=True)
-        assert order_boxes_by_flow(descending) == order_boxes_by_flow(ascending), (
-            "结果依赖入参顺序——同层顺序会随调用方怎么传而变"
-        )
-        assert order_boxes_by_flow(ids) == order_boxes_by_flow(ascending), (
-            "传 set 和传同样内容的 list 结果不同"
-        )
-
-    def test_the_names_land_in_flow_order(self, sample_box_registered):
-        """名册按**流程**排：谁把产出投给谁，谁就在前面"""
-        from kanban.trigger import (
-            order_boxes_by_flow,
-            registered_box_ids,
-        )
-
-        order = order_boxes_by_flow(registered_box_ids())
-        pos = {b: i for i, b in enumerate(order)}
-
-        def _handoffs(box_id: str) -> list[str]:
-            """交接下游——**从协作边界声明读**（接线不在盒子自己身上了）"""
-            from fulfillment_scopes import box_wiring
-
-            return list(box_wiring(box_id)["handoffs"])
-
-        # ① 上游必须在下游前面
-        violations = [
-            f"{box_id} → {target}"
-            for box_id in order
-            for target in _handoffs(box_id)
-            if target in pos and pos[target] < pos[box_id]
-        ]
-        assert not violations, f"名册顺序没按流程：{violations}"
-
-        # ② 同层按 box_id 字母序
-        roots = [
-            b for b in order
-            if not any(b in _handoffs(other) for other in order)
-        ]
-        assert roots == sorted(roots), (
-            f"没有上游的那些盒子该按字母序排：{roots}"
-        )
+        data = dashboard_data(self._fresh_store(tmp_path))
+        assert data["boxes"] == sorted(registered_box_ids())
 
 
 class TestABoxIsAQueryableUnit:

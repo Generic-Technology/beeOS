@@ -3,7 +3,7 @@
 
 ## 为什么要有这个脚本
 
-接一个新协作边界要手抄 6 个文件（definition / beeline / schemas / runner /
+接一只新盒子要手抄 6 个文件（definition / beeline / schemas / runner /
 measure / __init__）+ 在 `kanban/trigger.py` 注册 3 处 + 根 README 加一行。
 
 **难的不是抄文件，是每处都要跟别处对得上**：
@@ -43,26 +43,11 @@ measure / __init__）+ 在 `kanban/trigger.py` 注册 3 处 + 根 README 加一�
 判据是什么、产出长什么样、腿怎么实现——那些是业务知识，住在盒子里，
 不进内核。脚手架只保证**盒子长得对**。
 
-## 接一个**新协作边界**也能走通
+## 盒子之间不声明固定依赖
 
-新协作边界刚开始时，边界里只有这一只盒子——**画不出环**是正常状态，
-不是「谁接错了」。所以脚手架只拒绝**真的坏了**的接线
-（分叉、成环、冒出第二个终点、哪都不接的孤岛），边界还小不算。
-
-接线合法性问的是看板自己那套场图推导（`core/wiring.py`），
-脚手架不抄一份拓扑规则。
-
-**接线的依据是协作边界声明**（`fulfillment_scopes/<边界>/scope.py`）——
-接线事实只有一份，脚手架不再自己维护一张「假想接线表」。
-
-## 两种接线形状
-
-- **链**（ring）：新盒子**插在链上**（`--insert-after`），接手上一只的下游
-- **放射**（star）：多只盒子**各自直投一个汇点**，它们之间没有交接
-  （例：数学 / 语文 / 英语 → 一份成长记录）
-
-放射的生成顺序：**先生成汇点盒**（`--sink`），再生成投给它的那些盒子
-（`--feeds-into <汇点盒>`）——接线指向的盒子必须已经存在。
+盒子在任务编排层面是原子履约单元：由谁承接、和谁有先后，写在任务的
+`task_item` 图里（`beebox_id` 指定承接盒子、`pre_item` 串起依赖），
+不在盒子声明里。所以脚手架只问盒子自己的身份与骨架，不管上下游。
 
 ## 默认生成的是**骨架盒**（skeleton）
 
@@ -80,18 +65,17 @@ measure / __init__）+ 在 `kanban/trigger.py` 注册 3 处 + 根 README 加一�
 
 ```bash
 # 只生成盒子文件（不碰 kanban/trigger.py）
-.venv/bin/python scripts/new_box.py picking_box --scope picking \
+.venv/bin/python scripts/new_box.py picking_box \
     --display-name "拣货盒" --description "把订单拣成出库单"
 
 # 生成 + 注册（改 kanban/trigger.py 和根 README）
-.venv/bin/python scripts/new_box.py picking_box --scope picking --apply
+.venv/bin/python scripts/new_box.py picking_box --apply
 
 # 生成到别处（自测用）
-.venv/bin/python scripts/new_box.py picking_box --scope picking --out /tmp/x
+.venv/bin/python scripts/new_box.py picking_box --out /tmp/x
 ```
 
-协作边界声明（`fulfillment_scopes/<scope>/scope.py`）要先存在；当前注册表与协作边界为空，
-等 wxzm 的第一批盒子再按新设计建边界。
+当前注册表为空，等 wxzm 的第一批盒子再按新设计接入。
 
 **不许覆盖已存在的盒子**：已交付的盒子被脚手架冲掉，比没有脚手架更糟。
 """
@@ -112,24 +96,6 @@ TRIGGER_PATH = REPO_ROOT / "kanban" / "trigger.py"
 ROOT_README = REPO_ROOT / "README.md"
 PYPROJECT_PATH = REPO_ROOT / "pyproject.toml"
 
-# 场图的判定码里，**哪些算「接线坏了」**（`core/wiring.py` 给的）。
-#
-# 另一半是**正常状态**：
-#   `too_small` —— 边界还小（新协作边界的第一只盒子就在这儿）
-#   `star`     —— 多源单汇（放射）：多只盒子各自直投一个汇点，
-#                 它们之间**没有交接**（例：数学/语文/英语 → 成长记录）。
-#                 这也是一种成立的形状，不是「谁接错了」。
-#
-# 只认人话那句 reason 分不开这几者，所以 core 给机器可读的判定码。
-WIRING_DEFECTS = frozenset({
-    "no_sink",         # 边界内没有汇点
-    "multiple_sinks",  # 冒出了第二个终点 → 圆心不唯一
-    "cycle",           # 交接边成环
-    "not_a_chain",     # 分叉：环上相邻却没有交接边
-    "isolated_box",    # 有盒子既不投汇点、也不交接给谁 → 接空了
-})
-
-
 @dataclass
 class BoxSpec:
     """一只新盒子的「身份 + 骨架参数」
@@ -143,20 +109,9 @@ class BoxSpec:
     prefix: str
     const: str
     display_name: str
-    #: 它属于哪个协作边界（协作边界声明的 id）。**接线住在协作边界声明里，不在这只盒子身上**——
-    #: 所以这只盒子只回答「我在哪个协作边界」，不回答「我跟谁连」。
-    scope_id: str
     value_stream: str
     role: str
     description: str
-    # **它投给谁**（协作边界声明里的交接边）。空着 = 它成了本边界的**第二个终点** →
-    # 圆心算不出来 → 看板拓扑直接禁用。所以接线必须在生成时就问清楚，
-    # 不能留个空列表让后人想起来再填。
-    handoff_to: list[str] = field(default_factory=list)
-    # **它插在链上哪一段之后**（上游那只盒子的下游被它接手）。
-    # 边界里是一条**线性链**：新盒子要么插进链里，要么自己开一条新链，
-    # 不能从中间分叉（分叉 → 环序排不出来 → 拓扑画不出来）。
-    insert_after: str = ""
 
     # op / schema / 判据的名字
     op_intake: str = field(init=False)
@@ -213,404 +168,16 @@ def parse_box_id(box_id: str) -> tuple[str, str]:
 
 def build_spec(args: argparse.Namespace) -> BoxSpec:
     module, prefix = parse_box_id(args.box_id)
-    insert_after = (args.insert_after or "").strip()
-    handoff_to = [b.strip() for b in (args.handoff_to or "").split(",") if b.strip()]
-    if args.sink and (handoff_to or insert_after):
-        raise ValueError(
-            "--sink（它是本边界的终点）和接线互斥：终点没有下游"
-        )
-    if insert_after and handoff_to:
-        raise ValueError(
-            "--insert-after（它接手谁的活）和 --handoff-to（它投给谁）"
-            "不能同时给：插入链上时，下游由它接手的那只盒子决定"
-        )
-    if insert_after:
-        # **它接手那只盒子的下游** —— 链是线性的，新盒子插在中间，
-        # 那只盒子原来的下游就变成新盒子的下游。
-        handoff_to = _downstream_of(insert_after)
-    elif not handoff_to and not args.sink:
-        raise ValueError(
-            "**新盒子必须说清它站在哪**——不说的接线有两种坏法：\n"
-            "  · 在已有链的边界里，它成了本边界的**第二个终点** → 圆心算不出来"
-            "（看板拓扑直接禁用）\n"
-            "  · 在新协作边界里，它成了一只**没接线的孤盒子** → 谁都不知道它跟谁有关\n"
-            "所以生成时就问清楚：\n"
-            "  --insert-after <box_id>   插在它后面（接手它的下游）\n"
-            "  --handoff-to <box_id>      它投给谁（自己开一条链时用）\n"
-            "  --sink                    它是本边界的终点（没有下游）"
-        )
-    _validate_handoff_to(handoff_to)
-    spec = BoxSpec(
+    return BoxSpec(
         box_id=args.box_id,
         module=module,
         prefix=prefix,
         const=module.upper(),
         display_name=args.display_name or args.box_id.replace("_", " ").title(),
-        scope_id=args.scope,
         value_stream=args.value_stream,
         role=args.role,
         description=args.description,
-        handoff_to=handoff_to,
-        insert_after=insert_after,
     )
-    code, reason = _wiring_problem(spec)
-    if code in WIRING_DEFECTS:
-        raise ValueError(
-            "**这条接线画不出拓扑**（用的是看板自己那套场图推导）：\n"
-            f"{reason}\n\n"
-            "边界里是一条线性链："
-            "新盒子要么**插在链上**（--insert-after <上游盒子>），"
-            "要么**自己开一条链**（--feeds-into <终点>），"
-            "要么**自己是终点**（--sink）。"
-        )
-    return spec
-
-
-def _downstream_of(box_id: str) -> list[str]:
-    """那只盒子现在投给谁 —— **从协作边界声明读**，不从盒子自己身上读
-
-    接线事实只有一份，住在 `fulfillment_scopes/<边界>/`。
-    盒子自己那份声明已经退休了：它只声明了 5 条交接，
-    真实链路有 8 条——照抄那份会漏掉 3 条真实的边。
-    """
-    try:
-        from fulfillment_scopes import box_wiring
-    except Exception:  # noqa: BLE001 - 仓外生成时不查
-        return []
-    if not _box_exists(box_id):
-        raise ValueError(
-            f"要插在 {box_id} 后面，但仓里没有这只盒子。"
-            f"已注册的：{sorted(_registered_box_ids())}"
-        )
-    return list(box_wiring(box_id)["handoffs"])
-
-
-def _registered_box_ids() -> list[str]:
-    try:
-        from kanban.trigger import BOX_REGISTRY
-    except Exception:  # noqa: BLE001 - 仓外生成时不查
-        return []
-    return list(BOX_REGISTRY)
-
-
-def _box_exists(box_id: str) -> bool:
-    try:
-        from kanban.trigger import BOX_REGISTRY
-    except Exception:  # noqa: BLE001 - 仓外生成时不查
-        return True
-    return box_id in BOX_REGISTRY
-
-
-def _validate_handoff_to(handoff_to: list[str]) -> None:
-    """交接边指向的盒子必须真的存在
-
-    **为什么现在就要查**：一条指向虚空的边不会报错，只会让场图少画一只盒子
-    ——「声明了却拿不到」的又一族。
-    """
-    if not handoff_to:
-        return
-    try:
-        from kanban.trigger import BOX_REGISTRY
-    except Exception:  # noqa: BLE001 - 仓外生成时不校验
-        return
-    unknown = [b for b in handoff_to if b not in BOX_REGISTRY]
-    if unknown:
-        raise ValueError(
-            f"接线指向了不存在的盒子：{unknown}。\n"
-            f"已注册的盒子：{sorted(BOX_REGISTRY)}"
-        )
-
-
-def _wiring_problem(spec: BoxSpec) -> tuple[str, str]:
-    """这条接线能不能画出拓扑？用**看板自己那套**场图推导来问
-
-    返回 `(判定码, 人话原因)`。
-
-    **为什么不自己写一套拓扑规则**：规则已经在
-    `core/wiring.py` 里了（唯一汇点、环要成链、交接不能成环）。
-    脚手架再抄一份，那份必然跟真的那份漂——而漂了的后果是
-    「看板拓扑悄悄坏掉」。
-
-    **为什么不自己维护一张「假想接线表」**：接线事实只有一份——
-    协作边界声明（`fulfillment_scopes/<边界>/scope.py`）。脚手架拿它做**加法**：
-    把新盒子加进去，再问一遍画不画得出来。
-
-    **为什么拿「判定码」而不是人话**：场图有两种「画不出来」——
-    **接线坏了**（分叉、成环、两个汇点）和**这个协作边界还太小**
-    （新协作边界的第一只盒子，边界里就一只，撑不起环）。
-    前者必须有人来改，后者是**正常状态**：
-    接一个新协作边界的第一步本来就该被允许。
-    只看人话那句话，脚本分不开这两者——
-    所以 core 给的是**机器可读的判定码**，脚手架只拒绝「接线坏了」那几种。
-
-    **这个检查是端到端跑出来的**：脚手架第一版让接线留空，
-    一次就把 9 条真守卫跑红了（第二个汇点 → 圆心算不出来）。
-    """
-    try:
-        from core.wiring import derive_wiring
-        from fulfillment_scopes import FULFILLMENT_SCOPE_REGISTRY
-    except Exception:  # noqa: BLE001 - 仓外生成时不校验
-        return "ok", ""
-
-    declaration = FULFILLMENT_SCOPE_REGISTRY.get(spec.scope_id)
-    if declaration is None:
-        # **新协作边界**：边界里还没有接线。
-        # 「边界还小」不是「接线坏了」——接一个新协作边界的第一只盒子本来就该被允许。
-        return "too_small", f"协作边界 {spec.scope_id!r} 还不存在"
-
-    edges = [(e.from_box, e.to_box, e.kind.value) for e in declaration.edges]
-    base = derive_wiring(declaration.id, declaration.boxes, edges)
-    center = base.center
-
-    if spec.insert_after:
-        # **接手上游的交接那一段**：上游 → 新盒子 → 原来的下游。
-        # 上游的**归档**边留着（它仍然往档案里投）——
-        # 整段换掉 = 把归档边也删了 → 档案盒收不到上游的产出。
-        upstream = spec.insert_after
-        handed_off = [
-            (s, t) for (s, t, k) in edges if s == upstream and k == "handoff"
-        ]
-        edges = [(s, t, k) for (s, t, k) in edges if (s, t) not in handed_off]
-        edges.append((upstream, spec.box_id, "handoff"))
-        edges += [(spec.box_id, t, "handoff") for (_s, t) in handed_off]
-    else:
-        # **自己开一条链**：它投给谁。
-        # 投给汇点（档案盒）= **归档**边；投给别的盒子 = **交接**边。
-        for target in spec.handoff_to:
-            kind = "archive" if target == center else "handoff"
-            edges.append((spec.box_id, target, kind))
-
-    # 边界里有 `all_archived` 规则 → 新盒子也要往汇点投一份。
-    # **规则说了算**，不是脚手架猜的（边界没这条规则时，它就不归档）。
-    if center and any(r.kind.value == "all_archived" for r in declaration.rules):
-        if not any(s == spec.box_id and t == center for (s, t, _k) in edges):
-            edges.append((spec.box_id, center, "archive"))
-
-    boxes = list(declaration.boxes) + [spec.box_id]
-    m = derive_wiring(spec.scope_id, boxes, edges)
-    return m.reason_code, m.reason
-
-
-# ============================================================
-# 协作边界声明片段
-# ============================================================
-#
-# **接线只住在 `fulfillment_scopes/<边界>/scope.py`。**
-#
-# 脚手架**不替人改**那份文件——改接线是改产品结构，
-# 而产品结构是人的决定（仓里的既有原则：接线是产品事实）。
-# 它只把**该加哪几行**算清楚，写成一段能直接粘的片段。
-#
-# **为什么不让脚手架直接改协作边界声明**：协作边界声明是手写的（成员 + 边 + 规则），
-# 脚手架按正则往里插行，插坏了没人知道；而且「插进去」和「这段接线
-# 对不对」是两件事——后者是业务判断，前者是文本操作。
-#
-# **via 为什么有的时候是「你定」**：交接通道是**下游投料里的一个 ref 字段**，
-# 字段名和接料形状都是业务决定。脚手架能算出来的只有一件：
-# 下游投料里**哪些 ref 通道还空着**（没被别的交接边占掉）。
-
-
-def _free_ref_channels(declaration, to_box: str) -> list[str]:
-    """下游投料里**还空着**的 ref 通道
-
-    「空着」= 没被任何一条交接边占用（`via` 没指向它）。
-    """
-    try:
-        from kanban.trigger import box_facts
-    except Exception:  # noqa: BLE001 - 仓外生成时不查
-        return []
-    facts = box_facts().get(to_box)
-    if facts is None:
-        return []
-    schema = facts.task_schema()
-    if schema is None:
-        return []
-    claimed = {
-        e.via for e in declaration.edges
-        if e.kind.value == "handoff" and e.to_box == to_box and e.via
-    }
-    return [
-        f.name for f in schema.fields
-        if f.type.startswith("ref:") and f.name not in claimed
-    ]
-
-
-def _scope_fragment(spec: BoxSpec) -> str:
-    """接线片段：该加进 `fulfillment_scopes/<边界>/scope.py` 的东西
-
-    返回一段**能直接粘**的 Markdown。
-    """
-    try:
-        from fulfillment_scopes import FULFILLMENT_SCOPE_REGISTRY
-    except Exception:  # noqa: BLE001 - 仓外生成时不查
-        return "（读不到协作边界声明——接线片段没法算）"
-
-    declaration = FULFILLMENT_SCOPE_REGISTRY.get(spec.scope_id)
-    slug = spec.scope_id.lower()
-    target = f"fulfillment_scopes/{slug}/scope.py"
-
-    out: list[str] = []
-    if declaration is None:
-        out.append(f"## 接线片段：协作边界 `{spec.scope_id}` 还不存在\n")
-        out.append(
-            f"这个协作边界还没有声明文件。先建 `{target}`，里面至少要有：\n\n"
-            "```python\n"
-            "from core.models import FulfillmentScopeDeclaration, Edge, EdgeKind\n\n"
-            "SCOPE = FulfillmentScopeDeclaration(\n"
-            f'    id="{spec.scope_id}",\n'
-            f'    display_name="{spec.scope_id}",\n'
-            "    boxes=[\n"
-            f'        "{spec.box_id}",\n'
-            "    ],\n"
-            "    edges=[\n"
-            "        # 这只盒子的边——见下面的说明\n"
-            "    ],\n"
-            "    rules=[],\n"
-            ")\n"
-            "```\n"
-        )
-        return "\n".join(out)
-
-    out.append(f"## 接线片段：并进 `{target}`\n")
-
-    # ---- 1. 成员表 ----
-    out.append("### 1. 成员表加一行\n")
-    out.append(f"```python\n    \"{spec.box_id}\",\n```\n")
-
-    # ---- 2. 边 ----
-    out.append("### 2. 边\n")
-    replaced = _replaced_edges(spec, declaration)
-    for from_box, to_box, kind, via in replaced:
-        via_part = f', via="{via}"' if via else ""
-        out.append(
-            "**先把原来这条换掉**（不换掉就成两个下游 → 分叉 → 拓扑画不出来）：\n\n"
-            "```python\n"
-            f'Edge(from_box="{from_box}", to_box="{to_box}", '
-            f"kind=EdgeKind.{kind}{via_part}),\n"
-            "```\n"
-        )
-    edges = _suggested_edges(spec, declaration)
-    if not edges:
-        out.append("（这只盒子现在没有边——它是本边界的终点。）\n")
-    for from_box, to_box, kind, via in edges:
-        via_part = f', via="{via}"' if via else ""
-        out.append(
-            "```python\n"
-            f'Edge(from_box="{from_box}", to_box="{to_box}", '
-            f"kind=EdgeKind.{kind}{via_part}),\n"
-            "```\n"
-        )
-
-    # ---- 3. 通道要落地 ----
-    out.append("### 3. 通道（`via`）要落地\n")
-    out.append(_channel_notes(spec, declaration, edges))
-    return "\n".join(out)
-
-
-def _replaced_edges(spec: BoxSpec, declaration) -> list[tuple[str, str, str, str]]:
-    """插在链上时，**原来那条边**该被换掉
-
-    **换掉，不是加一条**：加一条 = 上游有两个下游 = 分叉，
-    而边界里是一条线性链（分叉 → 拓扑排不出唯一的顺序）。
-    """
-    if not spec.insert_after:
-        return []
-    upstream = spec.insert_after
-    return [
-        (e.from_box, e.to_box, e.kind.value, e.via or "")
-        for e in declaration.edges
-        if e.kind.value == "handoff" and e.from_box == upstream
-    ]
-
-
-def _suggested_edges(spec: BoxSpec, declaration) -> list[tuple[str, str, str, str]]:
-    """脚手架算出来的边：(from, to, kind, via 或空串)
-
-    **插在链上**：上游 → 新盒子 → 上游原来的下游。
-    上游 → 下游那条边**换掉**，不是**加一条**——
-    加一条会让新盒子变成上游的第二个下游（分叉 → 拓扑画不出来）。
-
-    **自己开一条链**：新盒子 → 它投给的那只。
-    `via` 从下游**空着的 ref 通道**里找：只有一个就自动填，
-    多于一个就留空（列候选让人选——挑哪个通道是业务决定）。
-    """
-    out: list[tuple[str, str, str, str]] = []
-    if spec.insert_after:
-        upstream = spec.insert_after
-        for e in declaration.edges:
-            if e.kind.value != "handoff" or e.from_box != upstream:
-                continue
-            out.append((upstream, spec.box_id, "handoff", ""))
-            # 新盒子接手的那一段：**通道不变**（下游还在等同一份东西）
-            out.append((spec.box_id, e.to_box, "handoff", e.via or ""))
-    else:
-        for target in spec.handoff_to:
-            free = _free_ref_channels(declaration, target)
-            via = free[0] if len(free) == 1 else ""
-            out.append((spec.box_id, target, "handoff", via))
-
-    # 归档边：**规则说了算**（边界里有 all_archived 规则时，新盒子也要归档）
-    center = _center_of(spec.scope_id)
-    if center and any(r.kind.value == "all_archived" for r in declaration.rules):
-        if not any(f == spec.box_id and t == center for f, t, _k, _v in out):
-            out.append((spec.box_id, center, "archive", ""))
-    return out
-
-
-def _center_of(scope_id: str) -> str:
-    """这个协作边界的汇点（档案盒）——**从协作边界声明推**，不写死盒子名字"""
-    try:
-        from kanban.trigger import fulfillment_scope_wiring
-    except Exception:  # noqa: BLE001 - 仓外生成时不查
-        return ""
-    try:
-        return fulfillment_scope_wiring(scope_id).center or ""
-    except Exception:  # noqa: BLE001 - 协作边界还不存在时没有汇点
-        return ""
-
-
-def _channel_notes(spec: BoxSpec, declaration, edges) -> str:
-    """通道要落地才成话——把「还差什么」一条条说清楚"""
-    notes: list[str] = []
-    for from_box, to_box, kind, via in edges:
-        if kind != "handoff":
-            continue
-        if via:
-            notes.append(
-                f"- `{from_box}` → `{to_box}`：通道 `{via}` 照旧。"
-                f"**但下游等的是新东西了**——`{to_box}` 那个通道的 `ref:` "
-                f"类型还指着旧上游的产出形状，得改成新盒子的产出"
-                f"（或者让新盒子的产出长得跟旧上游一样）。"
-            )
-            continue
-        if to_box == spec.box_id:
-            notes.append(
-                f"- `{from_box}` → `{to_box}`：**通道名和接料形状都得你来定**。"
-                f"新盒子的投料（`{spec.schema_input}`）里得加一个 `ref:` 字段"
-                f"接上游的产出——脚手架不知道你要吃上游的哪些字段"
-                f"（schema 归消费者所有）。"
-            )
-            continue
-        free = _free_ref_channels(declaration, to_box)
-        if len(free) == 1:
-            notes.append(
-                f"- `{from_box}` → `{to_box}`：通道填 `{free[0]}`"
-                f"（下游投料里唯一空着的 ref 通道）。"
-            )
-        elif free:
-            notes.append(
-                f"- `{from_box}` → `{to_box}`：下游投料里有几个空着的 ref 通道"
-                f"（{', '.join(f'`{c}`' for c in free)}）——"
-                f"**挑哪个是业务决定**，脚手架不替你选。"
-            )
-        else:
-            notes.append(
-                f"- `{from_box}` → `{to_box}`：下游投料里**没有空着的 ref 通道**——"
-                f"得先给它加一个（或者换一条接法）。"
-            )
-    if not notes:
-        return "（没有交接边要落地通道。）\n"
-    return "\n".join(notes) + "\n"
 
 
 # ============================================================
@@ -896,10 +463,8 @@ DECLARATION = BoxDeclaration(
     display_name="__DISPLAY__",
     value_stream="__VALUE_STREAM__",
     role="__ROLE__",
-    # **这里没有「协作边界」，也没有「接线」**——
-    # 接线是**协作边界**的事实，声明在 `fulfillment_scopes/<边界>/scope.py`，
-    # 不在盒子自己身上。一只盒子不许同时留两套接线，
-    # 所以接线**只**住在协作边界声明里。
+    # **这里不声明与其他盒子的固定依赖**——盒子在任务编排层面是原子履约单元，
+    # 谁承接、先后顺序由任务自己的 task_item 图（beebox_id / pre_item）决定。
 
     # ---- 投料入口（Intent）----
     task_type="__TASK_TYPE__",
@@ -1053,12 +618,10 @@ __DESCRIPTION__
 | | |
 |---|---|
 | box_id | `__BOX_ID__` |
-| 协作范围 | __SCOPE__ |
 | 价值流 | __VALUE_STREAM__ |
 | 成熟度 | **skeleton**（腿还没实现，跑起来一定是红的） |
 | 判据 | 1 条（`__METRIC_OK__`） |
 | 例外 | 1 条（`__METRIC_OK__ == false` → escalate） |
-| 交接 | __HANDOFF_TEXT__ |
 
 ## 它是什么
 
@@ -1111,7 +674,6 @@ def render(spec: BoxSpec) -> dict[str, str]:
         "__PREFIX__": spec.prefix,
         "__CONST__": spec.const,
         "__DISPLAY__": spec.display_name,
-        "__SCOPE__": spec.scope_id,
         "__VALUE_STREAM__": spec.value_stream,
         "__ROLE__": spec.role,
         "__DESCRIPTION__": spec.description,
@@ -1126,12 +688,6 @@ def render(spec: BoxSpec) -> dict[str, str]:
         "__TASK_TYPE__": spec.task_type,
         "__BEELINE_ID__": spec.beeline_id,
         "__BEELINE_VERSION__": str(spec.beeline_version),
-        "__HANDOFF_TEXT__": (
-            "投给 " + "、".join(f"`{b}`" for b in spec.handoff_to)
-            + "（**接线声明在协作边界声明里**，不在这只盒子身上）"
-            if spec.handoff_to
-            else "**本边界的终点**（没有下游）"
-        ),
     }
     templates = {
         "__init__.py": _INIT_TEMPLATE,
@@ -1307,10 +863,10 @@ def apply_registration(
     readme_text = readme_path.read_text(encoding="utf-8")
     row = (
         f"  | [`{spec.module}/`](boxes/{spec.module}/README.md) | "
-        f"`{spec.box_id}` | {spec.scope_id} | 1 | 1 | skeleton |\n"
+        f"`{spec.box_id}` | 1 | 1 | skeleton |\n"
     )
     # **接在表格最后一行后面**（不是第一行后面）：
-    # 插在第一行后面 = 新盒子夹在 WMS 那几行中间，读者会以为它是 WMS 协作边界的。
+    # 插在第一行后面 = 新盒子夹在别的盒子中间，读者会误以为它们是一组。
     rows = list(re.finditer(
         r"(?m)^  \| \[`[^`]+/`\]\(boxes/[^)]+\).*\n", readme_text,
     ))
@@ -1328,7 +884,7 @@ def apply_registration(
     py_text = pyproject_path.read_text(encoding="utf-8")
     package_line = f'    "boxes.{spec.module}",\n'
     if package_line not in py_text:
-        anchor = re.search(r'(?m)^(\s*)"boxes\.[a-z0-9_]+",\n', py_text)
+        anchor = re.search(r'(?m)^(\s*)"boxes",\n', py_text)
         if anchor:
             py_text = py_text[: anchor.end()] + package_line + py_text[anchor.end():]
             pyproject_path.write_text(py_text, encoding="utf-8")
@@ -1339,18 +895,6 @@ def apply_registration(
                 + package_line.rstrip()
             )
 
-    # **插在链上** → 上游那条交接边要换成「上游 → 新盒子 → 原来的下游」
-    #
-    # **脚手架不改任何盒子**——接线住在协作边界声明里，
-    # 而改接线是改产品结构（仓里的既有原则：接线是产品事实）。
-    # 脚手架只把该改哪几行算清楚，写成片段让人并进协作边界声明。
-    if spec.insert_after:
-        notes.append(
-            f"⚠️  {spec.insert_after} 的下游变了（新盒子接手了链条那一段）。"
-            f"**接线是产品事实**，它住在协作边界声明里，"
-            f"脚手架不替你改——把下面「接线片段」并进协作边界声明，"
-            f"并把守着旧接线的那几条守卫同步更新。"
-        )
     return notes
 
 
@@ -1359,12 +903,6 @@ def main(argv: list[str] | None = None) -> int:
         description="造一只合规的新盒子（骨架：判据已声明，腿还没实现）",
     )
     parser.add_argument("box_id", help="盒子 id，必须以 _box 结尾，如 picking_box")
-    parser.add_argument(
-        "--scope", required=True,
-        help="它属于哪个协作边界（如 picking）。"
-             "以前这个参数叫 --domain——改名后旧命令会直接报错，"
-             "不会静默按老语义跑。",
-    )
     parser.add_argument("--display-name", default="", help="看板上显示的名字")
     parser.add_argument(
         "--value-stream", default="Software Delivery",
@@ -1373,19 +911,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--role", default="", help="它在价值流里的角色")
     parser.add_argument(
         "--description", default="", help="这只盒子干什么（业务话）",
-    )
-    parser.add_argument(
-        "--insert-after", default="",
-        help="插在它后面（接手它的下游）——边界里是一条线性链",
-    )
-    parser.add_argument(
-        "--handoff-to", default="",
-        help="它投给谁（逗号分隔的 box_id）——自己开一条链时用",
-    )
-    parser.add_argument(
-        "--sink", action="store_true",
-        help="它是本边界的终点（没有下游）——与 --handoff-to 互斥；"
-             "新协作边界的第一只盒子用它",
     )
     parser.add_argument(
         "--out", default=None,
@@ -1399,7 +924,7 @@ def main(argv: list[str] | None = None) -> int:
 
     args.description = args.description or args.display_name or args.box_id
     if not args.role:
-        args.role = f"{args.scope} 协作边界的履约"
+        args.role = f"{args.display_name or args.box_id} 的履约"
 
     try:
         spec = build_spec(args)
@@ -1411,11 +936,6 @@ def main(argv: list[str] | None = None) -> int:
     print(f"✓ 生成了 {len(written)} 个文件 → {out_dir / spec.module}")
     for path in written:
         print(f"    {path.name}")
-
-    # **接线片段**：接线住在协作边界声明里，不在这只盒子身上——
-    # 所以盒子生成完，还得把这片段并进 `fulfillment_scopes/<边界>/scope.py`。
-    print()
-    print(_scope_fragment(spec))
 
     if args.apply:
         if out_dir.resolve() != BOXES_DIR.resolve():

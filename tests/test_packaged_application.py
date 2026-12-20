@@ -52,16 +52,12 @@ import sys
 sys.path.insert(0, sys.argv[1])
 import kanban.web as web
 import workshop
-import fulfillment_scopes
-from kanban.trigger import fulfillment_scope_assemblies
+from kanban.trigger import BOX_REGISTRY
 root = Path(sys.argv[1]).resolve()
 assert Path(web.__file__).resolve().is_relative_to(root)
 assert Path(workshop.__file__).resolve().is_relative_to(root)
-assert Path(fulfillment_scopes.__file__).resolve().is_relative_to(root)
 assert web.CONSOLE_DIR == root / 'kanban' / 'dist'
-assemblies = fulfillment_scope_assemblies()
-assert all(a.ok for a in assemblies.values())
-print(json.dumps(sorted(assemblies)))
+print(json.dumps(sorted(BOX_REGISTRY)))
 """
     smoke = subprocess.run(
         [sys.executable, "-I", "-c", script, str(installed)],

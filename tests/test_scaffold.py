@@ -498,11 +498,10 @@ class TestC12SubjectRefIsObtainable:
 
 
 class TestWiringDeclaration:
-    """接线**不在盒子的声明里**了——它是协作边界的事实
+    """盒子**不声明与其他盒子的固定依赖**——流转由任务的 task_item 图决定
 
-    原来这里守着「闭环边不许混进交接边」（`feeds_into` 与
-    `feedback_into` 不许指向同一只盒子）。接线搬到协作边界声明之后，
-    这条判定归**协作边界装配器**（`core/decl_checks.py` 的 D7/D11）。
+    这些旧字段（`domain` / `feeds_into` / `feedback_into`）已经退休，
+    写到声明上就报错（pydantic 拒收多余字段）。
     """
 
     @pytest.mark.parametrize("field", ["domain", "feeds_into", "feedback_into"])
@@ -673,7 +672,7 @@ def _uses_legacy_path(module: str) -> bool:
 #:
 #: **每迁走一只，就从这里划掉一条**——迁到最后这个清单是空的。
 #:
-#: **2026-11-04：台账清空**——WMS 协作边界 6 只全部迁完（analysis / development /
+#: **2026-11-04：台账清空**——旧 WMS 6 只全部迁完（analysis / development /
 #: ops / requirement / system / testing），仓库里没有一只盒子还在旧写法。
 LEGACY_BOX_MODULES = ()
 

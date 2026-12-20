@@ -50,7 +50,6 @@ SKIP_DIRS = {".git", ".venv", "node_modules", "__pycache__", "vendor", "dist", "
 # 文档里提到的路径，只有这些前缀算「仓库内路径」——别的（如 logs/、flows/）不管
 PATH_PREFIXES = (
     "boxes", "runtime", "core", "kanban", "tests", "docs", "scripts",
-    "fulfillment_scopes",
 )
 
 # 改名前 / 已删除的名字：文档里再出现就是在骗人
@@ -89,6 +88,19 @@ RETIRED_NAMES = (
     "BUSINESS_MODEL_PACKAGE",
     # 文档里写了一个**从来不存在过**的字段（ops 盒 README 说判据带它）
     "source_task_run_id",
+    # ---- 2026-12-20：协作边界（fulfillment_scopes）整个概念退休 ----
+    #
+    # 盒子在任务编排层面是原子履约单元：`task_item.beebox_id` 指定承接盒子、
+    # `pre_item` 串起依赖，流转由任务自己的图决定——不给盒子固定依赖。
+    "fulfillment_scope",
+    "FulfillmentScopeDeclaration",
+    "FULFILLMENT_SCOPE_REGISTRY",
+    "fulfillment_scopes",
+    "box_wiring",
+    "fulfillment_scope_wiring",
+    "derive_wiring",
+    "WiringView",
+    "core.wiring",
     # ---- 2026-11-06 改名：协作边界 domain → fulfillment_scope ----
     #
     # 「域」这个名字让位给**真正的 domain**——
@@ -190,14 +202,16 @@ RETIRED_PROSE_TERMS = {
     # 「业务对象 / 归属对象」是仓里的**领域概念**（`subject_ref` / `subject_kind`），
     # 它们到处都在用，不在这次改名的范围内。
     "操作目标对象": "资产",
+    # ---- 2026-12-20：协作边界整个概念退休 ----
+    #
+    # 由 `task_item` 图（`beebox_id` / `pre_item`）决定流转，不给盒子固定上下游。
+    "协作边界": "task_item 图",
 }
 
 # **这次搬家的记录文档**：它讲的就是「从 A 改成 B」，
 # 旧名是它的**内容**的一部分——写不出旧名，读者看不懂改了什么。
 # 但代码里旧名**确实**退休了（`test_the_retired_names_are_not_back_in_code` 照常跑）。
-MIGRATION_DOCS = {
-    "docs/fulfillment-scope.md",
-}
+MIGRATION_DOCS: set[str] = set()
 
 # 历史记录文档：它记录的是**当时**的事实，出现旧名不是骗人。
 # 豁免只给自标「不是活文档」的实测记录——它已经明说了现状看根 README。
@@ -206,12 +220,9 @@ HISTORICAL_DOCS = set()
 
 #: **退休的接线字段名**（2026-11-06）
 #:
-#: 接线搬进了协作边界声明（`fulfillment_scopes/<边界>/`），盒子自己那份声明就退休了。
-#: 三个名字一起退：`placement`（那个壳）、`domain`（域归属）、`feeds_into`（交接）。
-#:
-#: **为什么「一只盒子不许同时留两套」**：两份接线迟早给出不同答案，
-#: 而到那时没人知道该信哪份——看板读的是协作边界声明，
-#: 于是「盒子上写的那份」会静静地失效，看着一切正常。
+#: 盒子不声明与其他盒子的固定依赖（2026-12-20：连边界声明也一并退休了，
+#: 流转由任务的 task_item 图决定）。三个名字一起退：
+#: `placement`（那个壳）、`domain`（域归属）、`feeds_into`（交接）。
 RETIRED_WIRING_FIELDS = ("placement", "feeds_into", "feedback_into")
 
 #: **退休的接线字段，只许作为「历史说明」出现在文档里**
@@ -222,9 +233,7 @@ RETIRED_WIRING_FIELDS = ("placement", "feeds_into", "feedback_into")
 #:
 #: **豁免的前提**：旧名在**代码**里确实已经退休
 #: （`test_the_retired_wiring_fields_are_not_back_in_code` 照常跑）。
-DOCS_MAY_MENTION_RETIRED_WIRING = {
-    "docs/fulfillment-scope.md",
-}
+DOCS_MAY_MENTION_RETIRED_WIRING: set[str] = set()
 
 #: 接线字段在**盒子声明**里不许再出现的关键字
 #:
@@ -275,10 +284,21 @@ RETIRED_PATHS = {
     "boxes/receipt/plugins.py",
     "fulfillment_scopes/wms",
     "scripts/run_chain.py",
+    # 2026-12-20 协作边界概念退休：装配器、接线投影、边界声明包与文档一并删除。
+    "core/fulfillment_scope.py",
+    "core/wiring.py",
+    "docs/fulfillment-scope.md",
+    "fulfillment_scopes",
+    "tests/test_fulfillment_scope.py",
+    "tests/test_fulfillment_scope_stability.py",
+    "tests/test_wiring.py",
 }
 # 退休的**测试文件名**（裸文件名形式）
 RETIRED_TEST_FILES = {
     "test_field_map.py",
+    "test_fulfillment_scope.py",
+    "test_fulfillment_scope_stability.py",
+    "test_wiring.py",
 }
 
 # 路径 token：允许前缀目录 / 相对路径 / 通配
@@ -745,7 +765,7 @@ def test_the_retired_wiring_fields_are_not_back_in_code() -> None:
                             bad.append(
                                 f"{_rel(path)}:{node.lineno}: "
                                 f"{name}(...) 里写了 `{kw.arg}=`——"
-                                f"接线字段退休了，它只住在协作边界声明里"
+                                f"接线字段退休了，盒子不声明与其他盒子的固定依赖"
                             )
     assert not bad, "\n".join(bad)
 
@@ -824,10 +844,10 @@ def test_readme_has_no_hardcoded_box_count() -> None:
     assert not bad, "\n".join(bad)
 
 
-# 根 README 的盒子清单表：`| [`目录/`](路径) | `box_id` | 协作边界 | 判据 | 例外 | 成熟度 |`
+# 根 README 的盒子清单表：`| [`目录/`](路径) | `box_id` | 判据 | 例外 | 成熟度 |`
 _ROOT_TABLE_ROW = re.compile(
     r"^\s*\|\s*\[`[^`]+/`\]\(boxes/[^)]+\)\s*\|\s*"
-    r"`(?P<box_id>[a-z0-9_]+)`\s*\|[^|]*\|\s*"
+    r"`(?P<box_id>[a-z0-9_]+)`\s*\|\s*"
     r"(?P<acceptance>\d+)\s*\|\s*(?P<exceptions>\d+)\s*\|\s*"
     r"(?P<maturity>[a-z]+)\s*\|\s*$",
     re.M,
@@ -847,8 +867,6 @@ def test_the_root_readme_box_table_matches_the_definitions() -> None:
     早年的理由是「表格里有多只盒子，数字不带归属，拿不准就不查」——
     但每行都带着自己的 `box_id`，**带得准**。
 
-    协作边界那一列不查：空协作边界在表里显示成「未归范围」，那是**显示约定**，
-    不是盒子声明的值。
     """
     from kanban.trigger import BOX_REGISTRY
 
@@ -953,7 +971,7 @@ def test_box_readme_counts_match_definition(box_dir: str) -> None:
 # 所以反过来：**README 列了就必须存在，实际有就必须列上**。
 # 加文件忘了写进 README → 清单守卫红（提醒补一句）。
 
-_LISTED_DIRS = ("core/", "runtime/", "scripts/", "docs/", "fulfillment_scopes/")
+_LISTED_DIRS = ("core/", "runtime/", "scripts/", "docs/")
 
 # 清单行：`- \`xxx.py\` — 说明`（要求后面是破折号或行尾）
 # 不写成「段内所有反引号」：段里可能有「见 `runtime/models.py`」这种行内引用，

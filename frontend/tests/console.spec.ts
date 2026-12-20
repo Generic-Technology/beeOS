@@ -1,37 +1,23 @@
 import { test, expect } from '@playwright/test'
-import { box, dashboard, layout } from './fixtures'
+import { box, dashboard } from './fixtures'
 
-const ring = ['demo_design_box', 'demo_intake_box', 'demo_testing_box', 'demo_ops_box']
-const ids = ['demo_hub_box', ...ring]
+const ids = [
+  'demo_hub_box', 'demo_design_box', 'demo_intake_box', 'demo_testing_box', 'demo_ops_box',
+]
 
-const data = dashboard(
-  [
-    box('demo_hub_box', '枢纽盒'),
-    box('demo_design_box', '设计盒'),
-    box('demo_intake_box', '需求盒'),
-    box('demo_testing_box', '测试盒'),
-    box('demo_ops_box', '运维盒'),
-  ],
-  {
-    fulfillment_scopes: { demo: ids },
-    fulfillment_scope_names: { demo: '示例范围' },
-    scope_layouts: {
-      __all__: layout('__all__', ids),
-      demo: layout('demo', ids, {
-        layout: 'radial',
-        shape: 'ring',
-        center: 'demo_hub_box',
-        ring,
-      }),
-    },
-  },
-)
+const data = dashboard([
+  box('demo_hub_box', '枢纽盒'),
+  box('demo_design_box', '设计盒'),
+  box('demo_intake_box', '需求盒'),
+  box('demo_testing_box', '测试盒'),
+  box('demo_ops_box', '运维盒'),
+])
 
 for (const [width, height] of [[1440, 900], [390, 844]]) {
   test('topology, navigation and access at ' + width, async ({ page }) => {
     await page.setViewportSize({ width, height })
     await page.route('**/api/data', route => route.fulfill({ json: data }))
-    await page.goto('/?scope=demo&view=topology')
+    await page.goto('/')
     const canvas = page.locator('.topo-stage canvas')
     await expect(page.locator('.topo-box')).toHaveCount(ids.length)
     await expect(canvas).toBeVisible()
@@ -60,10 +46,6 @@ for (const [width, height] of [[1440, 900], [390, 844]]) {
     await expect(access).toBeVisible()
     await page.locator('[data-box="demo_design_box"]').click()
     await expect(page).toHaveURL(/box=demo_design_box/)
-    await page.getByRole('button', { name: '放大', exact: true }).click()
-    await expect(page.locator('.topo-zoom')).toContainText('125%')
-    await page.getByRole('button', { name: '适应画布' }).click()
-    await page.getByRole('button', { name: '平铺视图' }).click()
     await expect(page.locator('.topo-viewport.flat')).toBeVisible()
     if (width < 980) await page.getByRole('button', { name: '履约评测', exact: true }).click()
     await expect(page.locator('.run-header')).toContainText('设计盒')

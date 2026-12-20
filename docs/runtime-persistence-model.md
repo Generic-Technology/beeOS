@@ -9,7 +9,7 @@
 > 数据库已选定 PostgreSQL 11；物理 DDL 与迁移脚本在实现阶段编写。
 
 本稿与[Agent 接入设计](./agent-integration.md)、
-[组件与插件](./component-plugin-model.md)、[协作边界](./fulfillment-scope.md)配套阅读。
+[组件与插件](./component-plugin-model.md)配套阅读。
 
 ## 0. 设计目标
 

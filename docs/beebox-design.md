@@ -9,7 +9,6 @@
 > [`core/models.py`](../core/models.py)、[`core/beeline_models.py`](../core/beeline_models.py)、
 > [`core/scaffold.py`](../core/scaffold.py)；字段与约束以代码为准，文档与代码不一致时改文档。
 > 机制层详述（组件与插件模型、递归组合）见 [`component-plugin-model.md`](./component-plugin-model.md)；
-> 多盒子协作边界见 [`fulfillment-scope.md`](./fulfillment-scope.md)；
 > 运行时细节见 [`runtime/README.md`](../runtime/README.md)；持久化见 [`runtime-persistence-model.md`](./runtime-persistence-model.md)；
 > 仓库现状（盒子清单、实现边界）见 [README](../README.md)。
 
@@ -46,7 +45,7 @@ bounded 的含义是业务责任边界：
 - **bounded metrics**——1 个 beeBox 有 1 份自己的度量（质量 / 时效 / 成本）
 - **bounded ownership**——1 个 beeBox 由 1 个 owner 负责运营
 
-多个 beeBox 通过协作边界声明串联 = 企业价值流。
+多个 beeBox 经任务编排串联 = 企业价值流（流转由任务的 `task_item` 图决定）。
 
 ### 1.2 核心层与机制层
 
@@ -54,7 +53,7 @@ bounded 的含义是业务责任边界：
 |---|---|---|
 | **核心层** | Business Fulfillment | 1 次业务履约：在合同 + 政策约束下执行 1 个业务意图，交付 1 个可验证的业务结果 |
 | **核心层** | beeBox | 1 个 bounded 履约单元，承载一类业务责任 |
-| **核心层** | 企业价值流 | 1...N 个 beeBox 在协作边界声明下形成的业务流 |
+| **核心层** | 企业价值流 | 1...N 个 beeBox 在任务编排下形成的业务流 |
 | **机制层** | definition | 盒子的声明：接收什么 task、交付什么 result、用什么策略与度量 |
 | **机制层** | beeline | 1 类任务的标准作业路线，procedure 的步骤定义（有向图） |
 | **机制层** | operation | 履约中的一步：声明 input / output / type |
@@ -69,8 +68,8 @@ bounded 的含义是业务责任边界：
 - **盒子住在 `boxes/<box>/`**：`definition.py`（`BoxDeclaration`）、`beeline.py`（`Component` 列表）、
   `schemas.py`、`runner.py`、`measure.py`、`README.md`；`__init__.py` 调用 `assemble(...)` 完成装配。
 - **beeline 与盒子 1:1，住在盒子里**；definition 通过 `task[].beeline_id` + `beeline_version` 引用它。
-- **盒子之间怎么连**由协作边界声明决定（`fulfillment_scopes/<边界>/`），不写在盒子声明里；
-  详见 [`fulfillment-scope.md`](./fulfillment-scope.md)。
+- **盒子之间不声明固定依赖**：盒子在任务编排层面是原子履约单元，由谁承接、先后顺序
+  由任务的 `task_item` 图（`task_item.beebox_id` / `pre_item`）决定，不写在盒子声明里。
 - **没有独立的 release / instance / runtime 平台实体**：`version` 是 definition / beeline 的递增整数；
   `TaskRunIdentity` 里的 `release_id` / `runtime_id` / `instance_id` 是记录用的字符串标签
   （当前分别为 `box_id@vN`、`runtime_kanban`、`instance_kanban`）。
@@ -121,8 +120,8 @@ flowchart LR
 当前实现里 beeline **住在盒子里**（`boxes/<box>/beeline.py`），与盒子 1:1，不跨盒共享。
 `schema` / `queen` / `metrics` 都是 definition 自身内容，不引用外部对象。
 
-**盒子之间怎么连不在 definition 里**：关系归协作边界声明（`fulfillment_scopes/<边界>/`），
-由 [`fulfillment-scope.md`](./fulfillment-scope.md) 描述。
+**盒子之间怎么连不在 definition 里**：由谁承接、先后顺序由任务的 `task_item` 图
+（`beebox_id` 指定承接盒子、`pre_item` 串起依赖）决定。
 
 ### 2.2 声明源：`BoxDeclaration`
 
@@ -299,7 +298,6 @@ beeBox_definition:
 
 C9 的条件语法用**被验者自己的解析器**（`core/conditions.py`，`runtime/acceptance.py` 从那里取并继续导出，一处定义多处引用），不另写一份。
 
-> 边界级校验（`D1–D15`）由协作边界装配器执行，见 [fulfillment-scope.md](./fulfillment-scope.md) §5；
 > 盒子装配器的实现见 `core/scaffold.py`，声明自洽判定的共享实现见 `core/decl_checks.py`。
 
 ---

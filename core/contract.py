@@ -232,7 +232,7 @@ def _fields_of(schema: SchemaDef) -> dict[str, FieldDef]:
     """字段名 → 字段定义
 
     **不叫 `_field_map`**：那个名字属于已经退休的 `core/field_map.py`
-    （它派生的是**接线**）。同名会让人以为这里也在做接线那件事。
+    （它派生的是盒子间关系图）。同名会让人以为这里也在做那件事。
     """
     return {f.name: f for f in schema.fields}
 
@@ -284,7 +284,7 @@ def check_schema_compatibility(
         # 推出来的是「不保证」。
         #
         # **该修的是上游的声明**（把它标成 required），不是放宽这条判定：
-        # 放宽 = 装配期放行一份保证不了的接线，
+        # 放宽 = 装配期放行一份保证不了的形状对接，
         # 后果是运行时才缺字段（那时看板已经照常渲染了）。
         if dfield.required and not ufield.required:
             return _bad(

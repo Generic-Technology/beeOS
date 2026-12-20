@@ -12,7 +12,7 @@ PoC 取舍：同步执行（设计盒 7 op 毫秒级，POST 直接返回终态�
 
 from __future__ import annotations
 
-from typing import Any, Callable, Iterable, Optional
+from typing import Any, Callable, Optional
 
 # beeline 住在盒子里（boxes/<box>/beeline.py）——它跟盒子是 1:1 且不可分割：
 # 它引用的 schema id 全部来自本盒的 schemas.py，每个 op 的 handler 都在
@@ -23,17 +23,7 @@ from typing import Any, Callable, Iterable, Optional
 # 下面四张注册表因此都是空的；新盒子按 new_box 脚手架把自己登记进来。
 from core import metrics as core_metrics
 from core.beeline_models import Beeline
-from core.fulfillment_scope import AssembledFulfillmentScope, assemble_fulfillment_scope
-from core.models import BeeBoxDefinition, BoxFacts, FulfillmentScopeDeclaration, FieldDef, SchemaDef
-from core.wiring import WiringView, wiring_of_scope
-from fulfillment_scopes import (
-    FULFILLMENT_SCOPE_REGISTRY,
-    STANDALONE_BOXES,
-    box_wiring,
-    fulfillment_scope_display_name,
-    fulfillment_scopes_of,
-)
-from core.beeline_models import Beeline
+from core.models import BeeBoxDefinition, FieldDef, SchemaDef
 from runtime import BeelineExecutor, create_task_run, evaluate_acceptance
 from runtime.acceptance import apply_acceptance_to_run
 from runtime.contract import validate_payload
@@ -83,13 +73,10 @@ PLUGIN_CONTEXT_REGISTRY: dict[str, PluginContext] = {}
 # ~~Box 元信息（展示位）~~
 #
 # 原先这里有一张 BOX_META 表，写着每只盒子的 display_name / value_stream /
-# role / feeds_into。展示位搬回了各盒自己的 definition；
-# **接线（交接/反馈/归档）在 2026-11-06 又搬了一次**——
-# 搬进了**协作边界声明**（`fulfillment_scopes/<边界>/`）。
+# role / feeds_into。展示位搬回了各盒自己的 definition。
 #
-# 为什么接线不跟着盒子走：接线是**协作边界**的事实，不是「这只盒子是什么」的一部分。
-# 盒子自己那份只声明了 5 条交接，真实链路有 8 条——差的 3 条藏在编排脚本里。
-# 照抄那份 = 协作边界声明号称是唯一事实源，而它其实不是。
+# **盒子之间没有固定接线表**：一次任务里的流转由该任务的 task_item 图决定
+# （`beebox_id` / `pre_item` / `input`）。
 
 def _decide_escalation_via_plugin(
     box_id: str,
@@ -169,8 +156,6 @@ def box_meta(box_id: str) -> dict[str, str]:
     展示位是业务知识，住在 `kanban/` 的话，换掉看板这只盒子
     就不知道自己是什么。
     看板读它，不拥有它。
-
-    **接线不在这里**：接线是**协作边界**的事实（`box_wiring()`）。
     """
     entry = BOX_REGISTRY.get(box_id)
     if entry is None:
@@ -180,12 +165,6 @@ def box_meta(box_id: str) -> dict[str, str]:
         "display_name": definition.display_name,
         "value_stream": definition.value_stream,
         "role": definition.role,
-        # **归属哪个协作边界**——从协作边界声明派生，不是盒子自己写的。
-        #
-        # 以前前端读 `meta.domain`，而这里**从来没有这个字段**：
-        # 于是详情面板那一行永远是空的——**静默失效**，
-        # 没有任何一条报错说「这行该有值却没有」。
-        "fulfillment_scope": (fulfillment_scopes_of(box_id) or [""])[0],
     }
 
 
@@ -305,261 +284,6 @@ def declared_beeline_ops(box_id: str, beeline_id: str | None = None) -> list[str
     return [op.op_id for op in beeline.all_operations()]
 
 
-def box_fulfillment_scopes(box_ids: Iterable[str]) -> dict[str, list[str]]:
-    """按协作边界分组盒子——**成员来自协作边界声明**（唯一事实源）
-
-    协作边界成员住在 `fulfillment_scopes/<边界>/` 的声明里（`FulfillmentScopeDeclaration.boxes`）。
-    **不再从各盒自己的声明派生**——
-    协作边界归属也是协作边界声明的事实；盒子自己那份已经退休，两边并存必然漂。
-
-    `""`（不在任何协作边界里）单独归到「未归范围」，不假装它属于某个协作边界。
-    """
-    wanted = set(box_ids)
-    groups: dict[str, list[str]] = {}
-    for domain_id, declaration in FULFILLMENT_SCOPE_REGISTRY.items():
-        members = [b for b in declaration.boxes if b in wanted]
-        if members:
-            groups[domain_id] = members
-    # 没进任何协作边界的盒子（包括显式独立的）归到「未归范围」
-    unassigned = [b for b in box_ids if b not in _all_domain_members()]
-    if unassigned:
-        groups[""] = sorted(unassigned)
-    return {k: groups[k] for k in sorted(groups)}
-
-
-def _all_domain_members() -> set[str]:
-    """全部协作边界声明里的盒子（并集）"""
-    out: set[str] = set()
-    for declaration in FULFILLMENT_SCOPE_REGISTRY.values():
-        out.update(declaration.boxes)
-    return out
-
-
-def fulfillment_scope_names() -> dict[str, str]:
-    """协作边界 id → **给人看的名字**（声明里的 `display_name`）
-
-    id 是机器用的（URL、API、接线），名字是给人看的。界面上摆 id 有两个毛病：
-
-    1. 协作边界的 id 看不出它是**协作边界**还是别的东西——
-       盒子的 `value_stream` 可能正好也叫同一个名字，
-       同一个词在同一页上指两件事；
-    2. 协作边界自己已经声明了 `display_name`（如「WMS 仓储」），
-       **声明了却没人读**——等于白写。
-
-    所以接口把名字一起给出去：前端摆名字，id 只留在 URL 和接线里。
-    没有名字的（`display_name` 空）不进来——前端会退回 id，不会显示空白。
-
-    名字怎么来的只有一处说了算：`fulfillment_scopes` 里的
-    `fulfillment_scope_display_name`（声明层）。这里只是把它摊平成一张表。
-    """
-    return {
-        scope_id: fulfillment_scope_display_name(scope_id)
-        for scope_id, declaration in FULFILLMENT_SCOPE_REGISTRY.items()
-        if declaration.display_name
-    }
-
-
-def fulfillment_scope_layout(fulfillment_scope: str) -> dict[str, Any]:
-    """一个**协作边界**的布局：谁在圆心、环上什么顺序、有哪两类边
-
-    **全部从协作边界声明推导，没有表、没有写死的中心。**
-
-    平铺的看板把接线扔了：读者看不出哪只是终点、哪两只之间有交接。
-    这些信息服务端早就算出来了，画出来等于把已有的东西用上。
-
-    规则（都跟「WMS」「system box」这些具体名字无关）：
-
-    - **中心 = 唯一汇点**：边界内出度 0 且入度 > 0。恰好一个才成立；
-      零个或多个都**不猜**，`center=None` 且 `reason` 说清楚，退回平铺。
-      今天 WMS 协作边界推导出来恰好是 system box，但推导规则跟它无关——
-      写死 `center = "wms_system_box"` 就等于在看板层声明了业务事实，
-      跟 BOX_META 一模一样的病，只是换了张脸。
-    - **两类边**：指向中心的边是**累积**（这次产出进档案），
-      其余边界内边是**交接**（交出去让下一只验）。混成一条就看不出
-      「流水线」和「记账」是两件事。
-    - **环序**：交接边的拓扑序，同层按 box_id 字母序（稳定）。
-
-    **依据是协作边界声明**——
-    接线事实只有一份（`fulfillment_scopes/<边界>/`）。
-    """
-    return _layout_from_map(fulfillment_scope_wiring(fulfillment_scope))
-
-
-# 「全部范围」哨兵，与前端 ALL_SCOPES 一致。
-# 它**不是**一个协作边界：它没有成员表。
-ALL_SCOPES = "__all__"
-
-
-# ===== Map（BeeBox Map）=====
-#
-# Map是**派生**的：唯一事实源是**协作边界声明**（协作边界归属 + 接线），
-# 这里把它推成一份**可复用的结构**，而不是看板内部的一种画法。
-# 画布上的虚线边界只是它的一张照片。
-#
-# 「再手写一张协作边界接线表」= 第二份事实 = 必然漂，而且漂了不报错。
-# 所以Map永远从协作边界声明推；想让Map变，就去改协作边界声明。
-
-
-def box_facts() -> dict[str, BoxFacts]:
-    """注册表里每只盒子的**事实**（协作边界装配器要的那些）
-
-    **core 不认识注册表，也不认识任何一只盒子**——
-    由这里把盒子抄成 `BoxFacts` 再交给协作边界装配器。
-    """
-    facts: dict[str, BoxFacts] = {}
-    for bid in registered_box_ids():
-        d = BOX_REGISTRY[bid][0]()
-        facts[bid] = BoxFacts(
-            box_id=bid,
-            task_types=tuple(t.type for t in d.task),
-            task_schemas={t.type: t.task_schema for t in d.task},
-            result_schema=d.result.result_schema,
-            schemas={s.id: s for s in d.schemas},
-        )
-    return facts
-
-
-def fulfillment_scope_assemblies() -> dict[str, AssembledFulfillmentScope]:
-    """把每个协作边界**装配一遍**——装配期就报错
-
-    协作边界声明是手写的（成员 + 边 + 规则），手写就会写错；
-    而协作边界声明错了的代价特别大：**看板照常渲染**，图看起来完全正常。
-    所以这里当场拒。
-    """
-    facts = box_facts()
-    return {
-        domain_id: assemble_fulfillment_scope(declaration, facts)
-        for domain_id, declaration in FULFILLMENT_SCOPE_REGISTRY.items()
-    }
-
-
-def fulfillment_scope_wiring(fulfillment_scope: str) -> WiringView:
-    """一个**协作边界**的接线投影——**从协作边界声明派生**"""
-    assemblies = fulfillment_scope_assemblies()
-    assembled = assemblies.get(fulfillment_scope)
-    if assembled is None:
-        return WiringView(
-            scope=fulfillment_scope,
-            reason=f"没有这个协作边界：{fulfillment_scope}",
-            reason_code="empty",
-        )
-    return assembled.wiring
-
-
-def scope_wiring(scope: str) -> WiringView:
-    """一个**范围**的接线投影。横跨多个协作边界 → 没有图，给一句能读懂的原因。"""
-    if scope == ALL_SCOPES:
-        assemblies = fulfillment_scope_assemblies()
-        scopes = {
-            scope_id: list(a.declaration.boxes)
-            for scope_id, a in assemblies.items()
-        }
-        # 「未归范围」的独立盒子也是这个范围的一部分——把它们补进分组，
-        # 否则「全部范围」会退化成只剩一个协作边界的形状（例如把独立盒丢掉）。
-        unassigned = [
-            b for b in registered_box_ids() if b not in _all_domain_members()
-        ]
-        if unassigned:
-            scopes[""] = sorted(unassigned)
-        wirings = {scope_id: a.wiring for scope_id, a in assemblies.items()}
-        return wiring_of_scope(scope, scopes, wirings)
-    return fulfillment_scope_wiring(scope)
-
-
-def _layout_from_map(m: WiringView) -> dict[str, Any]:
-    """Map → 看板的布局 dict（形状不变，只是多了一个来源）
-
-    **`shape` 告诉前端这是哪种形状**：
-    `"ring"` = 环（源盒在环上相邻，相邻即有交接），
-    `"star"` = 放射（源盒之间没有交接，**不能**摆在环上相邻的位置）。
-    前端按它选画法——画错了就是在暗示不存在的接线关系。
-    """
-    return {
-        "scope": m.scope,
-        "layout": "radial" if m.drawable else "flat",
-        "reason": m.reason,
-        "reason_code": m.reason_code,
-        "shape": m.shape,
-        "center": m.center,
-        "ring": list(m.ring),
-        "handoffs": [list(e) for e in m.handoffs],
-        "feeds_center": list(m.feeds_center),
-        "feedback": [list(e) for e in m.feedback],
-        "boxes": list(m.boxes),
-    }
-
-
-def scope_layout(scope: str) -> dict[str, Any]:
-    """一个**范围**（不一定是单个协作边界）的布局
-
-    「视图」和「范围」是两个独立的轴：网格/拓扑由读者选，范围只决定看哪些盒子。
-    所以这里必须能回答「全部范围」这种跨边界范围——以前没有这种情况，
-    是因为点范围 chip 顺手把视图也换了，两个轴被焊死成一个。
-
-    **跨边界范围一律不出环，而且这不是偷懒**：见 `_layout_for` 里
-    multi_domain 那段，边界内唯一汇点的规则跨了几条互不相干的流水线之后
-    就不成立了，硬凑一个中心等于替业务声明一条不存在的拓扑。
-    """
-    return _layout_from_map(scope_wiring(scope))
-
-
-def order_boxes_by_flow(box_ids: Iterable[str]) -> list[str]:
-    """按业务流向排盒子：产出方在前，消费方在后（需求捕获 → 业务建模）
-
-    顺序从**协作边界声明的边**推导，不按 box_id 字母序也不按注册顺序。
-    字母序会把 wms_design_box 排在 wms_requirement_box 前面，
-    而实际流程正好相反；注册顺序则只是开发历史的偶然（谁先加谁在前）。
-
-    稳定：同一层内保持传入顺序（Kahn 分层取出，不做字典序重排）。
-
-    **只排 `handoff` 与 `archive`，不排 `feedback`**：闭环的边塞进线性列表就成环，
-    而成环时本函数会**静默**收尾成任意顺序。这个列表答的是
-    「按流水线顺序排一遍」，而流水线是线性的——闭环不在这个问题里。
-    闭环由 `fulfillment_scope_layout` 单独处理：反馈边画成环上闭环，不参与排序。
-    兜底：边声明成环时不抛错，剩下的按传入顺序收尾——看板不能白屏。
-
-    **`archive` 边要算进来**：它是「这一环的产物进档案」——
-    档案盒（协作边界的汇点）是这条流的**终点**，名册上它该排在最后。
-    只算交接边的话，档案盒没有任何交接入边，会被排到第一层，
-    名册就成了「档案盒、需求盒、设计盒……」——**顺序反了，而且没人会报错**。
-
-    **入参先 sorted**：本函数的结果不该依赖调用方传进来的迭代顺序。
-    `registered_box_ids()` 返回的是 set，而 Python 的字符串哈希按进程
-    随机化——直接把 set 传进来，同层里哪只盒子排前面会随进程重启而变。
-    后果是看板顺序随机抖动，而且**没有任何东西会报错**：页面照常渲染，
-    只是盒子换了位置。排序收在这里，是为了让「传 set 还是传 list」不再
-    是个调用方得记着的隐含约定。
-    """
-    ids = sorted(box_ids)
-    # preds[b] = 哪些盒子把产出投给 b（b 的上游）
-    #
-    # **依据是协作边界声明的边**——
-    # 协作边界声明是唯一事实源。而且它比盒子自己那份旧接线声明**多 3 条真实交接**
-    # （需求→测试、设计→测试、开发→运维），所以这个顺序更接近真实流水线。
-    preds: dict[str, set[str]] = {b: set() for b in ids}
-    for declaration in FULFILLMENT_SCOPE_REGISTRY.values():
-        for edge in declaration.edges:
-            if edge.kind.value == "feedback":
-                continue  # 闭环会把线性列表变成环
-            if edge.from_box in preds and edge.to_box in preds:
-                preds[edge.to_box].add(edge.from_box)
-
-    ordered: list[str] = []
-    placed: set[str] = set()
-    remaining = list(ids)
-    while remaining:
-        ready = [b for b in remaining if preds[b] <= placed]
-        if not ready:
-            # 环：剩下的按原顺序收尾，不死循环
-            ordered.extend(remaining)
-            break
-        for b in ready:
-            ordered.append(b)
-            placed.add(b)
-        remaining = [b for b in remaining if b not in placed]
-    return ordered
-
-
 class TriggerError(ValueError):
     """task 触发校验失败（box 未知 / task_type 未注册 / beeline 不匹配）"""
 
@@ -598,7 +322,7 @@ def _sample_field(field: FieldDef, schemas: Any = None) -> Any:
         # - 更早一步就拒：`subject_ref_field` 必须能取出**非空 id 串**，
         #   空串 = 「这次履约归不到任何工作单元」，intake 直接不收
         #
-        # 当时没被发现，是因为**有手写示例的那几只盒子**（学习协作边界 3 只 +
+        # 当时没被发现，是因为**有手写示例的那几只盒子**（旧学习类 3 只 +
         # 设计盒）都绕过了这一层；没手写示例的 4 只 WMS 盒
         # （analysis / development / ops / testing）全靠兜底生成，
         # 于是在看板上「填入示例」给的是一份**投出去就报错**的东西。
@@ -815,12 +539,6 @@ def list_task_entries(box_id: str) -> list[dict[str, Any]]:
     return entries
 
 
-def _hop(box_id: str) -> dict[str, str]:
-    """价值流上的一跳：id + 显示名。显示名跟着 id 一起出，
-    前端单盒过滤时手上只有一只盒的名字表，让它自己补下游名字会露出原始 id。"""
-    return {"id": box_id, "name": box_meta(box_id).get("display_name", box_id)}
-
-
 def box_manifest(box_id: str) -> dict[str, Any]:
     """盒子的完整自描述——它作为独立 API 单元时对外的全部契约
 
@@ -904,9 +622,6 @@ def box_manifest(box_id: str) -> dict[str, Any]:
         "description": definition.description,
         "display_name": box_meta(box_id).get("display_name", box_id),
         "value_stream": box_meta(box_id).get("value_stream", ""),
-        # **这里没有接线**——接线住在协作边界声明里，
-        # 由 `box_context` 的 handoffs / archive 两栏分别呈现。
-        # 留一个空的接线键 = 声明了却拿不到。
         "tasks": tasks,
         "beelines": beelines,
         "produces": {
@@ -950,23 +665,18 @@ def box_context(
     box_id: str,
     records: Optional[list[dict[str, Any]]] = None,
 ) -> dict[str, Any]:
-    """盒子的上下文——这只盒子是谁、跟谁接、边界在哪、跑得怎么样
+    """盒子的上下文——这只盒子是谁、吃什么、吐什么、跑得怎么样
 
     **为什么叫 box_context 而不是 domain_context / scope_context**：
-    这两个词现在都有明确含义了——
-    `domain` 指**领域知识**（`core` 的分层守卫把 `domain_service` /
-    `domain_event` / `domain_metric` 列成业务词表（`tests/test_layering.py`），
-    设计盒那边还有一个 `renderDddDesign`）；
-    `scope` 指**查看范围**（看板当前看的是哪个协作边界）。
-    叫 domain context 会跟 DDD 的 bounded context 撞车，
-    叫 scope context 会跟「查看范围」撞车——
-    而这里根本不是领域模型，也不是范围：它就是这只盒子自己的声明。
+    `domain` 指**领域知识**（DDD 的 bounded context），
+    `scope` 与组件/作用域概念也容易混淆——
+    而这里根本不是领域模型，也不是作用域：它就是这只盒子自己的声明。
     邻居也全是 `box_*`（box_manifest / box_meta / box_metrics_readings），
     夹个别的词根在中间像个混血。
 
     跟 task run 无关。看板上那四栏（投料 / 流水线 / 验收 / 产出）讲的全是
     「这一次履约发生了什么」，这里讲的是「这只盒子是什么」：它在价值流的哪一段、
-    上下游是谁、吃进去的契约长什么样、吐出来的契约长什么样、真实指标如何。
+    吃进去的契约长什么样、吐出来的契约长什么样、真实指标如何。
 
     所以它不能在四栏里当第五栏——上下文在履约之前就在那儿，不是跑出来的。
     它是盒子外面的一条 band。
@@ -983,7 +693,6 @@ def box_context(
         return {}
     get_definition, _ = entry
     definition = get_definition()
-    meta = box_meta(box_id)
     result = definition.result
 
     consumes = []
@@ -1000,23 +709,10 @@ def box_context(
         })
 
     result_schema = definition.get_schema(result.result_schema)
-    # **接线从协作边界声明读**（`fulfillment_scopes/<边界>/`）——不再从盒子自己的字段读。
-    # 那份字段已经退休：照抄它会漏掉真实依赖，而两份事实并存必然漂。
-    wiring = box_wiring(box_id)
     return {
         "value_stream": definition.value_stream,
         "role": definition.role,
         "self_name": definition.display_name or box_id,
-        # 上游 = 协作边界声明里「投给我」的那几条交接边。
-        # 「上游接着做」和「上一轮结论回到起点」是两件事，
-        # 所以反馈单列，不并进 fed_by。
-        "fed_by": [_hop(src) for src in wiring["handoff_from"]],
-        "handoffs": [_hop(dst) for dst in wiring["handoffs"]],
-        "feedback_from": [_hop(src) for src in wiring["feedback_from"]],
-        "feedback": [_hop(dst) for dst in wiring["feedback"]],
-        # 归档归属：产物进谁的档案。**它不是交接**——
-        # 档案盒是去线上读的，不收上游产出，所以没有「上游」方向。
-        "archive": [_hop(dst) for dst in wiring["archive"]],
         "consumes": consumes,
         "produces": {
             "type": result.type,

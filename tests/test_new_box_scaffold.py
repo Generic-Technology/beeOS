@@ -6,7 +6,7 @@
 `tests/test_docs_match_code.py` 的条数解析也直接拿来用。
 
 **为什么值得这么较真**：脚手架的全部价值就是
-「新协作边界接入只写业务，不写样板」。它值不值这个钱，
+「接入一只新盒子只写业务，不写样板」。它值不值这个钱，
 取决于它生成的盒子**是不是真的合规**——不是「看起来像」。
 
 **不许真的往仓里写**：盒子生成在临时目录，靠给 `boxes.__path__`
@@ -43,80 +43,15 @@ from tests.conftest import requires_checkout
 REPO = pathlib.Path(__file__).resolve().parent.parent
 
 
-def _spec(
-    box_id: str = "fixture_probe_box",
-    *,
-    scope: str = "FIXTURE",
-    handoff_to: str = "",
-    insert_after: str = "",
-    sink: bool = True,
-):
-    """按脚手架的**真实入口**造一份 spec（不手搓字段）
-
-    默认是**一个新协作边界的第一只盒子**（`--scope FIXTURE --sink`）：
-    这正是脚手架要支持的头号场景（接一个新协作边界只写业务）。
-    它**不改任何别的盒子** → 守卫跑起来跟「仓里原样」一样干净。
-    """
+def _spec(box_id: str = "fixture_probe_box"):
+    """按脚手架的**真实入口**造一份 spec（不手搓字段）"""
     return build_spec(argparse.Namespace(
         box_id=box_id,
-        scope=scope,
         display_name="脚手架样例盒",
         value_stream="Software Delivery",
-        role="样例协作边界的履约",
+        role="样例盒的履约",
         description="脚手架自测用的一只盒子",
-        handoff_to=handoff_to,
-        insert_after=insert_after,
-        sink=sink,
     ))
-
-
-@pytest.fixture()
-def test_scope(monkeypatch):
-    """一只合成的协作边界（TEST）：a → b，各自归档到汇点 c，b 反馈回 a
-
-    旧 WMS 协作边界移除后，脚手架测试需要一份可控的接线声明来验证
-    「分叉会被拒」「片段会算出替换边」——直接用合成数据，不依赖任何业务盒子。
-    """
-    from core.models import Edge, EdgeKind, FulfillmentScopeDeclaration, Rule, RuleKind
-    from core.wiring import WiringView
-    from fulfillment_scopes import FULFILLMENT_SCOPE_REGISTRY
-    from kanban import trigger as trigger_mod
-    from tests.fixtures.sample_box.beeline import get_beeline
-    from tests.fixtures.sample_box.definition import get_definition
-
-    declaration = FulfillmentScopeDeclaration(
-        id="TEST",
-        display_name="测试协作边界",
-        boxes=["a_box", "b_box", "c_box"],
-        edges=[
-            Edge(from_box="a_box", to_box="b_box",
-                 kind=EdgeKind.handoff, via="req_ref"),
-            Edge(from_box="b_box", to_box="c_box", kind=EdgeKind.archive),
-            Edge(from_box="a_box", to_box="c_box", kind=EdgeKind.archive),
-            Edge(from_box="b_box", to_box="a_box",
-                 kind=EdgeKind.feedback, no_channel=True),
-        ],
-        rules=[Rule(kind=RuleKind.all_archived)],
-    )
-    monkeypatch.setitem(FULFILLMENT_SCOPE_REGISTRY, "TEST", declaration)
-    for bid in ("a_box", "b_box", "c_box"):
-        monkeypatch.setitem(
-            trigger_mod.BOX_REGISTRY, bid,
-            (get_definition, {"beeline_sample_v1": get_beeline}),
-        )
-    monkeypatch.setattr(
-        trigger_mod, "fulfillment_scope_wiring",
-        lambda scope: WiringView(
-            scope=scope,
-            boxes=("a_box", "b_box", "c_box"),
-            center="c_box",
-            ring=("a_box", "b_box"),
-            handoffs=(("a_box", "b_box"),),
-            feeds_center=("a_box", "b_box"),
-            feedback=(("b_box", "a_box"),),
-        ),
-    )
-    return declaration
 
 
 @pytest.fixture()
@@ -390,59 +325,6 @@ class TestTheScaffoldItself:
         assert spec.op_packager == "picking_packager"
         assert spec.metric_ok == "picking_ok"
 
-    def test_the_wiring_must_be_spelled_out(self):
-        """**不许留空接线**
-
-        空着的交接边让新盒子变成本边界的**第二个终点** →
-        圆心算不出来 → 看板拓扑直接禁用。
-        这个坑是端到端跑出来的：脚手架第一版留了空列表，
-        一次就把 9 条真守卫跑红了。
-        """
-        args = argparse.Namespace(
-            box_id="wms_probe_box", scope="WMS", display_name="x",
-            value_stream="Software Delivery", role="r", description="d",
-            handoff_to="", insert_after="", sink=False,
-        )
-        with pytest.raises(ValueError, match="必须说清它站在哪"):
-            build_spec(args)
-
-    def test_the_wiring_must_point_at_a_real_box(self):
-        """接线指向不存在的盒子 → 当场拒绝
-
-        一条指向虚空的边不会报错，只会让场图少画一只盒子。
-        """
-        args = argparse.Namespace(
-            box_id="wms_probe_box", scope="WMS", display_name="x",
-            value_stream="Software Delivery", role="r", description="d",
-            handoff_to="nosuch_box", insert_after="", sink=False,
-        )
-        with pytest.raises(ValueError, match="不存在的盒子"):
-            build_spec(args)
-
-    def test_a_sink_and_a_handoff_to_are_mutually_exclusive(self):
-        args = argparse.Namespace(
-            box_id="wms_probe_box", scope="WMS", display_name="x",
-            value_stream="Software Delivery", role="r", description="d",
-            handoff_to="wms_ops_box", insert_after="", sink=True,
-        )
-        with pytest.raises(ValueError, match="互斥"):
-            build_spec(args)
-
-    def test_a_branch_wiring_is_refused(self, test_scope):
-        """从链中间**分叉**出去 → 拒绝
-
-        拓扑排序对分叉的协作边界照样排得出顺序，但那个顺序里相邻的两只
-        根本没有交接边——而看板画出来的是环，读者会以为相邻就是相连。
-        **画出来的是一张撒谎的图**，所以脚手架不产这种盒子。
-        """
-        args = argparse.Namespace(
-            box_id="probe_box", scope="TEST", display_name="x",
-            value_stream="Software Delivery", role="r", description="d",
-            handoff_to="b_box", insert_after="", sink=False,
-        )
-        with pytest.raises(ValueError, match="画不出拓扑"):
-            build_spec(args)
-
     def test_the_generated_box_imports_no_other_box(self, tmp_path):
         """盒子之间不许互相 import（`tests/test_layering.py` 管着这条）"""
         spec = _spec()
@@ -495,106 +377,15 @@ class TestTheScaffoldItself:
         assert not writes, f"生成的盒子里有写文件的动作：{writes}"
 
 
-class TestANewDomainIsAFirstClassCase:
-    """**接一个新协作边界**是脚手架的头号场景，不能被「边界还太小」堵死
+class TestTheGeneratedBoxDeclaresNoWiringOfItsOwn:
+    """生成出来的盒子**不声明与其他盒子的固定依赖**
 
-    第一版脚手架只问「画得出环吗」——新协作边界刚开始时边界里就一只盒子，
-    画不出环是**正常状态**（边界才刚开），不是「谁接错了」。
-    于是脚手架把自己支持的头号场景堵死了：
-    边界还小（`too_small`）和接线坏了（分叉 / 成环 / 两个汇点）
-    **不是一回事**，混在一起就等于「新协作边界永远接不进来」。
+    盒子在任务编排层面是原子履约单元；谁承接、先后由任务的
+    `task_item` 图（`beebox_id` / `pre_item`）决定，不在盒子身上。
     """
-
-    def test_the_first_box_of_a_new_scope_is_allowed(self):
-        spec = _spec("qa_probe_box", scope="QA", sink=True)
-        assert spec.scope_id == "QA"
-        assert spec.handoff_to == []
-
-    def test_a_new_scope_box_is_not_a_wms_box(self):
-        """新协作边界的盒子不许占 `wms_` 前缀
-
-        「wms_* = WMS 协作边界」是读者判断归属的依据；
-        新协作边界的盒子抢这个前缀 = 让那条规则失效
-        （`tests/test_box_naming.py` 管着这条）。
-        """
-        spec = _spec("qa_probe_box", scope="QA", sink=True)
-        assert not spec.module.startswith("wms_")
-
-    def test_a_broken_wiring_is_still_refused(self, test_scope):
-        """边界还小 ≠ 什么都行：真的坏了的接线照样当场拒绝"""
-        args = argparse.Namespace(
-            box_id="qa_probe_box", scope="TEST", display_name="x",
-            value_stream="Software Delivery", role="r", description="d",
-            handoff_to="b_box", insert_after="", sink=False,
-        )
-        with pytest.raises(ValueError, match="画不出拓扑"):
-            build_spec(args)
-
-
-class TestTheDomainFragment:
-    """插在链上 → **协作边界声明**里那条边要换成「上游 → 新盒子 → 原来的下游」
-
-    **脚手架不改盒子**——接线住在协作边界声明里，
-    而改接线是改产品结构（仓里的既有原则：接线是产品事实）。
-    脚手架只把该改哪几行算清楚，写成片段让人并进协作边界声明。
-
-    **但指向档案盒（汇点）的那条归档边要留着**：
-    整段换掉 = 把归档边也删了 → 档案盒收不到这只盒子的产出。
-    """
-
-    def _fragment(self) -> str:
-        from scripts.new_box import _scope_fragment
-
-        spec = _spec(
-            "qa_probe_box", scope="TEST",
-            insert_after="a_box", sink=False,
-        )
-        return _scope_fragment(spec)
-
-    def test_it_says_the_chain_edge_has_to_be_replaced(self, test_scope):
-        """原来那条边是**换掉**，不是再加一条
-
-        加一条 = 上游有两个下游 = 分叉 → 边界里是一条线性链，
-        分叉的拓扑排不出唯一顺序。
-        """
-        fragment = self._fragment()
-
-        assert "换掉" in fragment, "得说清楚是替换，不是追加"
-        assert 'from_box="a_box"' in fragment
-        assert 'to_box="b_box"' in fragment
-
-    def test_the_new_box_takes_over_the_chain_segment(self, test_scope):
-        fragment = self._fragment()
-
-        assert 'from_box="qa_probe_box"' in fragment, "新盒子要接手链条那一段"
-        assert 'to_box="b_box"' in fragment
-
-    def test_it_keeps_the_archive_edge(self, test_scope):
-        """指向档案盒（汇点）的归档边留着——删了档案盒就收不到产出"""
-        fragment = self._fragment()
-
-        assert "EdgeKind.archive" in fragment
-        assert 'to_box="c_box"' in fragment
-
-    def test_it_says_the_channel_still_has_to_land(self, test_scope):
-        """通道是下游投料里的 `ref:` 字段——脚手架不知道你要吃哪些字段
-
-        它能算出来的只有「下游投料里哪些 ref 通道还空着」。
-        """
-        fragment = self._fragment()
-
-        assert "ref:" in fragment, "得说清楚通道是什么"
-        assert "得你来定" in fragment or "空着的 ref 通道" in fragment, (
-            "接料形状是业务决定，脚手架不能替人选"
-        )
 
     def test_the_generated_box_declares_no_wiring_of_its_own(self):
-        """生成出来的盒子**自己不带接线**
-
-        接线住在协作边界声明里。盒子身上再留一份 = 两套接线并存，
-        而两份接线迟早给出不同答案。
-        """
-        spec = _spec("qa_probe_box", scope="QA", sink=True)
+        spec = _spec("qa_probe_box")
         out = render(spec)
 
         text = out["definition.py"]

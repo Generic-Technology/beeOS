@@ -62,7 +62,7 @@ JSON API 仍可单独使用。制作包含前端的 wheel 前也要先执行前�
 `/` 或 `/workshop`，API 请求默认转到本机 8765 端口。
 其他端口可设置 `BEEOS_BACKEND` 为对应服务地址。
 
-任务管理、履约拓扑、评测和 Agent Access 通过 URL 共享当前选择。履约单展示现有接口可读取的近期运行，
+任务管理、履约区、评测和 Agent Access 通过 URL 共享当前选择。履约单展示现有接口可读取的近期运行，
 选中任务后资产限定在该任务已知的履约记录内。没有独立子项数据时保留空状态。
 Agent Access 默认展开，展示运行记录中的实际调用来源，未接入在线会话管理。
 
@@ -74,8 +74,8 @@ Agent Access 默认展开，展示运行记录中的实际调用来源，未接�
 默认服务地址为 [履约控制台](http://localhost:8765/) 和 [体检台](http://localhost:8765/workshop)。
 可用 `python -m kanban.web --port 9876 --store logs/task_runs.jsonl` 指定端口与履约记录文件。
 
-- 任务管理支持搜索和筛选。提交任务时，候选盒子来自当前协作范围。选择「全部范围」可以查看全部可用入口。
-- 任务履约区可切换拓扑与平铺视图，选择 BeeBox 或历史资产。范围与视图可通过链接分享，如 [WMS 拓扑](http://localhost:8765/?scope=WMS&view=topology)。
+- 任务管理支持搜索和筛选。提交任务时，候选项来自已注册的全部盒子。
+- 任务履约区以平铺布局展示 BeeBox，可选择盒子或历史资产，当前选择可通过链接分享。
 - 任务履约评测提供评测结果、操作记录和异常记录。记录中缺少插件轨迹时，界面会提示未记录。
 - Agent Access 可折叠，点击调用记录可以定位对应的履约单。
 - 控制台每 15 秒刷新数据，也可以手动刷新。体检台在打开页面或手动刷新时读取体检结果。
@@ -86,9 +86,8 @@ Agent Access 默认展开，展示运行记录中的实际调用来源，未接�
 |---|---|
 | `GET /` | 履约控制台 |
 | `GET /workshop` | 只读体检台，支持 `?box=<box_id>` |
-| `GET /api/workshop` | 体检目录、判据、例外、指标与接线 |
+| `GET /api/workshop` | 体检目录、判据、例外、指标与作业路线 |
 | `GET /api/boxes/health`、`GET /api/boxes/{id}/health` | 所有盒子或单只盒子的体检结论 |
-| `GET /api/maps` | 协作范围与盒子接线 |
 | `GET /api/data` | JSON 全量 dashboard 数据 |
 | `GET /api/data?box=xxx` | JSON 单 box 数据 |
 | `GET /api/boxes` | 盒子目录 + 各自 API 面 |

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Box as BoxIcon, Boxes, ChevronDown, Database, LayoutGrid, Maximize, Minimize, Network, X } from 'lucide-react'
-import { inTask, project, scopeFor, useResource, useSelection } from './data'
+import { Box as BoxIcon, Boxes, ChevronDown, Database, Maximize, Minimize, X } from 'lucide-react'
+import { inTask, project, useResource, useSelection } from './data'
 import { boxName, type Dashboard, type Run, type Task } from './types'
 import { Access, AssetPicker, Empty, Tasks } from './Panels'
 import Evaluation from './Evaluation'
@@ -13,13 +13,12 @@ import './style.css'
 
 type ComposeState = {
   initialBox?: string
-  relay?: { task_type:string; handoff:Record<string,string> }
 }
 type SelectionRun = Pick<Run,'task_run_id'|'box_id'>
 
 function Workspace({ data, refresh, reload }: {data: Dashboard; refresh:number; reload:()=>void}) {
   const [route,navigate] = useSelection()
-  const {scope, task, tasks, box, boxes, runId} = project(data, route)
+  const {task, tasks, box, boxes, runId} = project(data, route)
   const [collapsed, setCollapsed] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const [drawer, setDrawer] = useState<'boxes'|'assets'>()
@@ -29,13 +28,10 @@ function Workspace({ data, refresh, reload }: {data: Dashboard; refresh:number; 
   const [accessHeight, setAccessHeight] = useState<number>()
   const selected = useResource<Run>(runId && '/api/runs/' + encodeURIComponent(runId), refresh, true)
   const run = selected.data?.box_id === box?.box_id && selected.data && (!task || inTask(selected.data,task)) ? selected.data : undefined
-  const layout = data.scope_layouts[scope]
-  const grid = route.view === 'grid' || layout?.layout !== 'radial'
   const items = data.recent.filter(r=>boxes.some(b=>b.box_id===r.box_id) && (!task || inTask(r,task)))
   const records = [...new Map([...items, ...(run ? [run] : [])].map(r=>[r.task_run_id,r])).values()]
     .sort((a,b)=>b.created_at.localeCompare(a.created_at))
-  const scopeRoute = {scope,view:route.view}
-  const taskRoute = {...scopeRoute,task:task?.ref,kind:task?.kind}
+  const taskRoute = {task:task?.ref,kind:task?.kind}
   const openAsset = () => { if (runId) setArtifact(runId) }
   const viewAsset = artifact && artifact === runId && run?.artifact
   const mappedBoxes = boxes.map(b => {
@@ -51,16 +47,16 @@ function Workspace({ data, refresh, reload }: {data: Dashboard; refresh:number; 
   function selectRun(row:SelectionRun) {
     const t = tasks.find(t => t.boxes.some(b=>b.task_run_id===row.task_run_id))
       || tasks.find(t => records.some(r=>r.task_run_id===row.task_run_id && inTask(r,t)))
-    navigate({...scopeRoute,task:t?.ref,kind:t?.kind,box:row.box_id,run:row.task_run_id})
+    navigate({task:t?.ref,kind:t?.kind,box:row.box_id,run:row.task_run_id})
   }
   function choose(t?:Task) {
-    navigate({...scopeRoute, task:t?.ref, kind:t?.kind})
+    navigate({task:t?.ref, kind:t?.kind})
     setSection(1)
   }
   function submitted(r:Run) {
     setCompose(undefined)
     setExpanded(false)
-    navigate({scope:scopeFor(data,r.box_id), view:route.view, box:r.box_id,run:r.task_run_id,
+    navigate({box:r.box_id,run:r.task_run_id,
       task:r.chain_ref || r.subject_ref || undefined, kind:r.chain_kind || r.subject_kind || undefined})
     setSection(2)
     reload()
@@ -91,26 +87,12 @@ function Workspace({ data, refresh, reload }: {data: Dashboard; refresh:number; 
         <section className={'panel fulfillment' + (expanded?' maximized':'')} aria-label="任务履约">
           <div className="panel-head">
             <h2><Boxes/>任务履约</h2>
-            <label className="scope-picker" title="协作范围">
-              <span>{scope==='__all__'?'全部范围':data.fulfillment_scope_names[scope] || '未归范围'}</span><ChevronDown size={14}/>
-              <select value={scope} aria-label="协作范围" onChange={e=>{setDrawer(undefined);navigate({scope:e.target.value,view:'topology'})}}>
-                <option value="__all__">全部范围</option>
-                {Object.keys(data.fulfillment_scopes).map(key=>
-                  <option key={key} value={key}>{data.fulfillment_scope_names[key] || '未归范围'}</option>)}
-              </select>
-            </label>
-            <div className="mode">
-              <button aria-pressed={!grid} title="拓扑视图" aria-label="拓扑视图" disabled={layout?.layout!=='radial'}
-                onClick={()=>navigate({...route,view:'topology'})}><Network/><span>拓扑</span></button>
-              <button aria-pressed={grid} title="平铺视图" aria-label="平铺视图"
-                onClick={()=>navigate({...route,view:'grid'})}><LayoutGrid/><span>平铺</span></button>
-            </div>
             <button className="tool" title={expanded?'退出全屏':'放大履约区'} onClick={()=>setExpanded(!expanded)}>
               {expanded ? <Minimize/>:<Maximize/>}
             </button>
           </div>
           {task && <div className="filter-tag"><span>{task.label || task.ref}</span>
-            <button className="tool" title="返回范围总览" onClick={()=>choose()}><X/></button></div>}
+            <button className="tool" title="返回任务总览" onClick={()=>choose()}><X/></button></div>}
           <div className="canvas">
             <div className="choice-bar">
               <button className="secondary" aria-expanded={drawer==='boxes'} onClick={()=>setDrawer(drawer==='boxes'?undefined:'boxes')}>
@@ -120,7 +102,7 @@ function Workspace({ data, refresh, reload }: {data: Dashboard; refresh:number; 
                 <Database/>资产<ChevronDown/>
               </button>
             </div>
-            <Topology boxes={mappedBoxes} layout={layout} view={grid?'grid':'topology'} selected={box?.box_id} onSelect={selectBox}/>
+            <Topology boxes={mappedBoxes} selected={box?.box_id} onSelect={selectBox}/>
             {drawer && <>
               <div className="scrim" onClick={()=>setDrawer(undefined)}/>
               <div className={'drawer ' + drawer}>
@@ -129,7 +111,7 @@ function Workspace({ data, refresh, reload }: {data: Dashboard; refresh:number; 
                 {drawer === 'boxes' ? boxes.map(b=><button key={b.box_id} aria-pressed={b===box}
                   onClick={()=>selectBox(b.box_id)}>
                   <BoxIcon/><span>{boxName(b)}<small>{b.meta.role}</small></span>
-                </button>) : <AssetPicker key={scope+task?.ref} boxes={boxes} selected={box}
+                </button>) : <AssetPicker key={task?.ref} boxes={boxes} selected={box}
                   select={(boxId,id)=>{
                     setDrawer(undefined)
                     navigate({...taskRoute,box:boxId,run:id})
@@ -164,10 +146,9 @@ function Workspace({ data, refresh, reload }: {data: Dashboard; refresh:number; 
       {selected.error || (selected.data ? '本次履约未记录资产' : '正在加载资产')}
       <button className="tool" title="关闭" onClick={()=>setArtifact(undefined)}><X/></button>
     </div>}
-    {viewAsset && run && box && <Artifact run={run} box={box} boxes={data.box_stats}
-      onClose={()=>setArtifact(undefined)}
-      onRelay={(initialBox,task_type,handoff)=>{setArtifact(undefined);setCompose({initialBox,relay:{task_type,handoff}})}}/>}
-    {compose && <Composer boxes={compose.relay ? data.box_stats : boxes} {...compose}
+    {viewAsset && run && box && <Artifact run={run} box={box}
+      onClose={()=>setArtifact(undefined)}/>}
+    {compose && <Composer boxes={boxes} {...compose}
       onClose={()=>setCompose(undefined)} onSubmitted={submitted}/>}
   </>
 }

@@ -129,29 +129,32 @@ echo "线上自检："
 # 页面照常渲染时，缺的那块只是「没画出来」——没有任何报错。
 ssh -o BatchMode=yes "$HOST" "curl -s -o /dev/null -w '  看板 http=%{http_code}\n' http://127.0.0.1:8765/api/data; printf '  服务器记的 commit: '; cat ${REMOTE_DIR}.deployed-commit" 2>/dev/null || true
 
-# **范围列表对一遍**：本地有的协作边界，线上必须都有
-LOCAL_SCOPES="$(python3 -c "
+# **盒子名册对一遍**：本地注册的盒子，线上必须都有
+# 用仓里的 venv python（系统 python3 可能缺依赖）
+LOCAL_PY="python3"
+[ -x .venv/bin/python ] && LOCAL_PY=".venv/bin/python"
+LOCAL_BOXES="$("$LOCAL_PY" -c "
 import sys; sys.path.insert(0, '.')
-from fulfillment_scopes import FULFILLMENT_SCOPE_REGISTRY
-print(' '.join(sorted(FULFILLMENT_SCOPE_REGISTRY.keys())))
+from kanban.trigger import BOX_REGISTRY
+print(' '.join(sorted(BOX_REGISTRY.keys())))
 ")"
-REMOTE_SCOPES="$(ssh -o BatchMode=yes "$HOST" "curl -s http://127.0.0.1:8765/api/data | python3 -c \"
+REMOTE_BOXES="$(ssh -o BatchMode=yes "$HOST" "curl -s http://127.0.0.1:8765/api/data | python3 -c \"
 import json,sys
 d = json.load(sys.stdin)
-print(' '.join(sorted((d.get('fulfillment_scopes') or {}).keys())))
+print(' '.join(sorted(d.get('boxes') or [])))
 \"" 2>/dev/null || echo "")"
-echo "  本地协作边界: $LOCAL_SCOPES"
-echo "  线上协作边界: $REMOTE_SCOPES"
+echo "  本地盒子: $LOCAL_BOXES"
+echo "  线上盒子: $REMOTE_BOXES"
 MISSING=""
-for scope in $LOCAL_SCOPES; do
-  case " $REMOTE_SCOPES " in
-    *" $scope "*) ;;
-    *) MISSING="$MISSING $scope" ;;
+for box in $LOCAL_BOXES; do
+  case " $REMOTE_BOXES " in
+    *" $box "*) ;;
+    *) MISSING="$MISSING $box" ;;
   esac
 done
 if [ -n "$MISSING" ]; then
-  echo "✗ 线上少了协作边界:$MISSING"
+  echo "✗ 线上少了盒子:$MISSING"
   echo "  页面照常渲染，只是少了一块——别当成功。"
   exit 1
 fi
-echo "  ✓ 范围一致"
+echo "  ✓ 盒子一致"

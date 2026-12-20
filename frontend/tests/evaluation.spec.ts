@@ -1,12 +1,8 @@
 import { expect, test, type Page } from '@playwright/test'
 import type { Run } from '../src/types'
-import { box, dashboard, layout } from './fixtures'
+import { box, dashboard } from './fixtures'
 
-const data = dashboard([box('demo_box', '设计盒')], {
-  fulfillment_scopes: { demo: ['demo_box'] },
-  fulfillment_scope_names: { demo: '示例范围' },
-  scope_layouts: { demo: layout('demo', ['demo_box']) },
-})
+const data = dashboard([box('demo_box', '设计盒')])
 
 const run: Run = {
   box_id: 'demo_box', task_run_id: 'historical', created_at: '2026-10-10T08:00:00Z',
@@ -15,7 +11,7 @@ const run: Run = {
   artifact_view: 'ddd_design', artifact: { model_elements: { entities: [{ name: '订单明细' }] } },
   op_trace: [{ op_id: 'generate_model_elements', status: 'completed' }],
 }
-const link = '/?scope=demo&view=grid&box=' + run.box_id + '&run=' + run.task_run_id
+const link = '/?box=' + run.box_id + '&run=' + run.task_run_id
 
 async function mockData(page: Page) {
   await page.route('**/api/data', route => route.fulfill({ json: data }))
@@ -31,7 +27,6 @@ test('a rejected historical run keeps its original asset, trace and business con
   const dialog = page.getByRole('dialog')
   await expect(dialog.locator('strong')).toHaveText('订单明细')
   await expect(dialog).toContainText('未满足验收条件')
-  await expect(dialog.getByRole('button', { name: '交接下游' })).toHaveCount(0)
   await page.keyboard.press('Escape')
   await report.getByRole('tab', { name: '操作记录' }).click()
   await expect(report).toContainText('generate_model_elements')

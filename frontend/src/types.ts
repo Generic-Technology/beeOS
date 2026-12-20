@@ -41,7 +41,6 @@ export type Box = {
   meta: {display_name: string; role: string; value_stream: string}
   task_entries: TaskEntry[]
   box_context: {
-    handoffs: {id: string; name: string}[]
     produces: {type: string; result_schema: string; fields: string[]}
     metrics: {name: string; value: unknown; unit?: string}[]
   }
@@ -52,19 +51,6 @@ export type Box = {
   last_run_state: string | null
   total: number
   acceptance_rate: string
-}
-
-export type ScopeLayout = {
-  scope: string
-  layout: string
-  reason: string
-  shape: string
-  center: string | null
-  boxes: string[]
-  ring: string[]
-  handoffs: [string, string][]
-  feeds_center: string[]
-  feedback: [string, string][]
 }
 
 export type Rule = {
@@ -113,9 +99,6 @@ export type Dashboard = {
   boxes: string[]
   tasks: Task[]
   box_stats: Box[]
-  fulfillment_scopes: Record<string,string[]>
-  fulfillment_scope_names: Record<string,string>
-  scope_layouts: Record<string,ScopeLayout>
   recent: Run[]
   exceptions: Run[]
 }

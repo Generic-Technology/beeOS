@@ -1,14 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowRight, Check, Copy, Download, FileText, X } from 'lucide-react'
+import { Check, Copy, Download, FileText, X } from 'lucide-react'
 import { boxName, stateText, type Box, type Run } from './types'
 import './artifact.css'
 
 interface Props {
   run: Run
   box: Box
-  boxes: Box[]
   onClose: () => void
-  onRelay: (boxId: string, taskType: string, handoff: Record<string, string>) => void
 }
 
 type Payload = Record<string, unknown>
@@ -145,38 +143,7 @@ const views: Record<string, typeof Receipt> = {
   receipt: Receipt, math_review: MathReview, flow_graph: Requirements, ddd_design: Design,
 }
 
-function Handoff({ run, box, boxes, onRelay }: Omit<Props, 'onClose'>) {
-  const [choice, setChoice] = useState('')
-  const targets = box.box_context.handoffs.flatMap(({ id }) => {
-    const target = boxes.find(candidate => candidate.box_id === id)
-    if (!target) return []
-    return target.task_entries.flatMap(entry => {
-      const refs = entry.fields.filter(f => f.type.startsWith('ref:'))
-      // The destination's local schema may have a different ID. Never guess between multiple fields.
-      return refs.map(field => ({
-        id, task: entry.task_type, field: field.name,
-        label: [boxName(target), target.task_entries.length > 1 && entry.task_type, refs.length > 1 && field.name].filter(Boolean).join(' · '),
-      }))
-    })
-  })
-  if (!targets.length || !run.artifact || run.artifact_truncated || run.artifact._truncated) return null
-  if (run.acceptance_status !== 'accepted' || run.status !== 'completed') {
-    return <footer>尚未通过验收，无法交接下游</footer>
-  }
-  const selected = targets.length === 1 ? targets[0] : choice ? targets[Number(choice)] : null
-  return <footer>
-    <select aria-label="下游任务与字段" value={targets.length === 1 ? '0' : choice} onChange={e => setChoice(e.target.value)}>
-      {targets.length > 1 && <option value="">选择下游任务与字段</option>}
-      {targets.map((target, index) => <option key={index} value={index}>{target.label}</option>)}
-    </select>
-    <button type="button" disabled={!selected} onClick={() => selected &&
-      onRelay(selected.id, selected.task, { [selected.field]: run.task_run_id })}>
-      交接下游 <ArrowRight size={15} />
-    </button>
-  </footer>
-}
-
-export default function Artifact({ run, box, boxes, onClose, onRelay }: Props) {
+export default function Artifact({ run, box, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [view, setView] = useState(run.artifact_view ?? '')
   const [raw, setRaw] = useState(false)
@@ -241,11 +208,10 @@ export default function Artifact({ run, box, boxes, onClose, onRelay }: Props) {
     </div>}
     <div className="art-body" key={raw ? 'raw' : view}>
       {run.rejection_class && <p className="art-warning">拒绝原因　{run.rejection_class}</p>}
-      {truncated ? <p className="art-warning">产物已超出存储上限，记录不完整，无法下载或交接。</p>
+      {truncated ? <p className="art-warning">产物已超出存储上限，记录不完整，无法下载。</p>
         : !data ? <p>本次履约没有保存产物。</p>
         : raw || !Preview ? <pre>{json}</pre>
         : <>{text(data._extractor_note) && <p className="art-warning">{text(data._extractor_note)}</p>}<Preview data={data} /></>}
     </div>
-    <Handoff run={run} box={box} boxes={boxes} onRelay={onRelay} />
   </dialog>
 }

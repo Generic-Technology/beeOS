@@ -262,12 +262,9 @@ class BoxDeclaration(BaseModel):
     value_stream: str = Field(default="", description="所属企业价值流")
     role: str = Field(default="", description="业务责任单元的职责")
     #
-    # **这里没有 `domain` / `feeds_into` / `feedback_into`**（2026-11-06 退休）。
-    #
-    # 盒子之间怎么连，是**协作边界**的事实，住在 `fulfillment_scopes/<边界>/` 的声明里——
-    # 不再是每只盒子各写一遍。理由见 `docs/fulfillment-scope.md`：
-    # 照抄 `feeds_into` 会漏掉真实依赖（8 条交接里只有 5 条被声明过），
-    # 而两份事实并存必然漂，漂了不报错。
+    # **这里没有盒子间固定依赖字段**。
+    # 盒子在任务编排层面是原子履约单元：一次任务里的流转由 task_item 图决定
+    # （`beebox_id` / `pre_item` / `input`），不由盒子自己声明「接谁、投给谁」。
 
     # ---- 投料入口（Intent）----
     task_type: str = Field(description="task 类型标识")
@@ -1003,15 +1000,8 @@ def assemble(
     ))
     checks.append("C12 业务对象标识拿得到")
 
-    # ---- 接线 ----
-    #
-    # **这里不再校验接线**（2026-11-06 退休）：接线搬到协作边界声明之后，
-    # 「边指向的盒子存不存在」「闭环边有没有混进交接边」都是**边界级**的事，
-    # 由协作边界装配器判（`core/decl_checks.py` 的 D2 / D7 / D11）。
-    #
-    # **一份事实只放一处**：这里再判一遍，就是两份判定，
-    # 而两份判定迟早给出不同答案（边界里那份才是对的）。
-    checks.append("接线（在协作边界声明里校验）")
+    # 盒子不声明与其他盒子的固定依赖（流转由任务的 task_item 图决定），
+    # 所以装配期没有盒子间关系可校验。
 
     # ---- 插件 ----
     #

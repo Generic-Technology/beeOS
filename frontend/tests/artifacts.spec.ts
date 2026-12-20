@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import type { Dashboard, Rule } from '../src/types'
-import { box, dashboard, entry, layout } from './fixtures'
+import { box, dashboard, entry } from './fixtures'
 
 // 合成夹具盒：不依赖已删除的产品盒子。
 async function preview(page: Page, artifact_view: string, artifact: Record<string, unknown>, acceptance_detail: Rule[] = []) {
@@ -10,7 +10,7 @@ async function preview(page: Page, artifact_view: string, artifact: Record<strin
     task_run_id: 'fixture', box_id: 'demo_box', created_at: '2026-11-01T16:30:00Z', status: 'completed',
     acceptance_status: 'accepted', artifact_view, artifact, acceptance_detail,
   }}))
-  await page.goto('/?view=grid&scope=__all__&box=demo_box&run=fixture')
+  await page.goto('/?box=demo_box&run=fixture')
   await page.getByRole('button', { name: '查看履约资产' }).click()
   return page.getByRole('dialog')
 }
@@ -73,32 +73,24 @@ function composerData(): Dashboard {
       fields: [{ name: 'photo', type: 'string', required: true, description: '', media: 'image' }],
     })],
   })
-  return dashboard([plain, text, media], {
-    fulfillment_scopes: { demo: ['plain_box', 'text_box'], media: ['media_box'] },
-    fulfillment_scope_names: { demo: '示例范围', media: '图片范围' },
-    scope_layouts: {
-      __all__: layout('__all__', ['plain_box', 'text_box', 'media_box']),
-      demo: layout('demo', ['plain_box', 'text_box']),
-      media: layout('media', ['media_box']),
-    },
-  })
+  return dashboard([plain, text, media])
 }
 
-async function composer(page: Page, scope: string) {
+async function composer(page: Page) {
   await page.route('**/api/data', route => route.fulfill({ json: composerData() }))
   // Neither path should trigger a live model call, even if the form picks the wrong API.
   await page.route(/\/api\/(trigger|structure)$/, route =>
     route.fulfill({ status: 400, json: { error: '请核对输入' } }))
-  await page.goto('/?view=grid&scope=' + scope)
+  await page.goto('/')
   await page.getByRole('region', { name: '任务管理' }).getByRole('button', { name: '提交任务' }).click()
   return page.getByRole('dialog')
 }
 
-test('the current scope and declared text capability determine the destination', async ({ page }) => {
-  const dialog = await composer(page, 'demo')
+test('the declared text capability determines the default destination', async ({ page }) => {
+  const dialog = await composer(page)
   const target = dialog.getByRole('combobox', { name: 'BeeBox' })
   await expect(target).toHaveValue('text_box')
-  await expect(target.locator('option[value="media_box"]')).toHaveCount(0)
+  await expect(target.locator('option[value="media_box"]')).toHaveCount(1)
   await dialog.getByLabel('任务描述').fill('  处理这段描述  ')
   const posted = page.waitForRequest('**/api/structure')
   await dialog.getByRole('button', { name: '提交任务' }).click()
@@ -110,7 +102,7 @@ test('the current scope and declared text capability determine the destination',
 })
 
 test('media upload uses the declared formats and keeps HEIC bytes for server decoding', async ({ page }) => {
-  const dialog = await composer(page, 'media')
+  const dialog = await composer(page)
   await dialog.getByRole('combobox', { name: 'BeeBox' }).selectOption('media_box')
   const input = dialog.locator('input[type=file]:not([capture])')
   await expect(input).toHaveAttribute('accept', 'image/jpeg,image/heic')

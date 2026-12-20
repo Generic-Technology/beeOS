@@ -1,8 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import type { Dashboard, Run } from '../src/types'
-import { box, dashboard, layout } from './fixtures'
-
-const boxIds = ['demo_intake_box', 'demo_analysis_box', 'demo_hub_box', 'demo_extra_box']
+import { box, dashboard } from './fixtures'
 
 function demoData(): Dashboard {
   const boxes = [
@@ -11,26 +9,12 @@ function demoData(): Dashboard {
     box('demo_hub_box', '枢纽盒'),
     box('demo_extra_box', '扩展盒'),
   ]
-  return dashboard(boxes, {
-    fulfillment_scopes: { demo: [...boxIds] },
-    fulfillment_scope_names: { demo: '示例范围' },
-    scope_layouts: {
-      __all__: layout('__all__', [...boxIds]),
-      demo: layout('demo', [...boxIds], {
-        layout: 'radial',
-        shape: 'ring',
-        center: 'demo_hub_box',
-        ring: ['demo_intake_box', 'demo_analysis_box', 'demo_extra_box'],
-      }),
-    },
-  })
+  return dashboard(boxes)
 }
 
 // 看板数据来自合成夹具（当前没有注册的产品盒子）。测试历史与其它用例隔离。
 async function withTasks(page: Page) {
   const data = demoData()
-  data.fulfillment_scopes.empty = []
-  data.fulfillment_scope_names.empty = '空范围'
   data.tasks = []
   data.recent = []
   for (const item of data.box_stats) {
@@ -64,37 +48,22 @@ async function withTasks(page: Page) {
   return data
 }
 
-test('changing scope updates tasks, map, trace and access together', async ({ page }) => {
+test('tasks, map, trace and access stay in sync', async ({ page }) => {
   const data = await withTasks(page)
-  await page.goto('/?scope=demo')
-  const scope = page.getByRole('combobox', { name: '协作范围' })
+  await page.goto('/')
   const tasks = page.locator('.task-text')
   const calls = page.locator('.access-log .source')
   const map = page.locator('.topo-box')
   await page.getByRole('tab', { name: '操作记录' }).click()
-  await expect(page.locator('.scope-picker span')).toHaveText('示例范围')
   await expect(tasks).toHaveText(['库区管理', '每日计算', '错题复习'])
-  await expect(map).toHaveCount(data.fulfillment_scopes.demo.length)
+  await expect(map).toHaveCount(data.boxes.length)
   await expect(page.locator('.step')).toContainText('处理库区管理')
   await expect(calls).toHaveText(['库区管理', '每日计算', '错题复习'])
-
-  await scope.selectOption('__all__')
-  await expect(tasks).toHaveCount(3)
-  await expect(calls).toHaveCount(3)
-  await expect(map).toHaveCount(data.boxes.length)
-  await expect(page.getByRole('button', { name: '拓扑视图' })).toBeDisabled()
-  await expect(page.getByRole('button', { name: '平铺视图' })).toHaveAttribute('aria-pressed', 'true')
-
-  await scope.selectOption('empty')
-  for (const text of ['暂无任务', '暂无 BeeBox', '暂无履约记录', '暂无可用的调用记录']) {
-    await expect(page.getByText(text, { exact: true })).toBeVisible()
-  }
-  await expect(map).toHaveCount(0)
 })
 
 test('task filters and shared URLs keep a historical run separate from the latest one', async ({ page }) => {
   const data = await withTasks(page)
-  await page.goto('/?scope=demo&view=grid')
+  await page.goto('/')
   const math = page.locator('[data-box=demo_intake_box]')
   await expect(math).toContainText('已通过')
   const search = page.getByLabel('搜索任务')
@@ -109,8 +78,6 @@ test('task filters and shared URLs keep a historical run separate from the lates
   const params = new URL(selected).searchParams
   expect(params.get('task')).toBe('练习 / 1&2')
   expect(params.get('kind')).toBe('requirement')
-  expect(params.get('scope')).toBe('demo')
-  expect(params.get('view')).toBe('grid')
   await page.reload()
   await expect(page.locator('.task-row[aria-pressed=true]')).toContainText('错题复习')
   await expect(page.locator('.topo-box')).toHaveCount(1)
@@ -119,25 +86,12 @@ test('task filters and shared URLs keep a historical run separate from the lates
   await expect(page.locator('.access-log .source')).toHaveText(['错题复习'])
   await page.getByRole('tab', { name: '履约单' }).click()
   await expect(page.locator('.order-row')).toHaveCount(1)
-  await page.getByRole('button', { name: '返回范围总览' }).click()
-  await expect(page.locator('.topo-box')).toHaveCount(data.fulfillment_scopes.demo.length)
+  await page.getByRole('button', { name: '返回任务总览' }).click()
+  await expect(page.locator('.topo-box')).toHaveCount(data.boxes.length)
   await expect(math).toContainText('已通过')
   await page.goBack()
   await expect(page).toHaveURL(selected)
   await expect(math).toContainText('未通过')
   await page.goForward()
   await expect(math).toContainText('已通过')
-})
-
-test('radial layouts fit a wide viewport and keep the hub centered', async ({ page }) => {
-  await page.setViewportSize({ width: 1500, height: 850 })
-  const data = demoData()
-  await page.route('**/api/data', route => route.fulfill({ json: data }))
-  await page.goto('/?scope=demo&view=topology')
-  const cards = page.locator('.topo-box')
-  await expect(cards).toHaveCount(data.fulfillment_scopes.demo.length)
-  for (const card of await cards.all()) await expect(card).toBeInViewport({ ratio: 0.99 })
-  const frame = (await page.locator('.topo-viewport').boundingBox())!
-  const hub = (await page.locator('[data-box=demo_hub_box]').boundingBox())!
-  expect(Math.abs(hub.y + hub.height / 2 - frame.y - frame.height / 2)).toBeLessThan(3)
 })

@@ -22,7 +22,7 @@
 | **`Operation` 必须可序列化**：作业路线要落盘、要导出 JSON 做差分比对 | `runtime/store.py` / 差分脚本 |
 | 「幂等 / 留产物」这件事**活在两层**：声明层 `Component.idempotency` / `Component.leaves_artifact` → 装配器拷贝 → 运行时层 `Operation.idempotency` / `Operation.leaves_artifact` | `core/scaffold.py` / `core/beeline_models.py` |
 | 运行时**读它**：重试判据读 `Operation.idempotency`，「留没留东西」读 `Operation.leaves_artifact` | `runtime/executor.py` |
-| 体检台在「接线」中逐步展示作业路线的 `leaves_artifact` | `workshop/views.py`、`frontend/src/Workshop.tsx` |
+| 体检台在「任务与路线」中逐步展示作业路线的 `leaves_artifact` | `workshop/views.py`、`frontend/src/Workshop.tsx` |
 | **数据是直通传递的**：下一跳吃的是上一跳的**整个产出**（`op_input = dict(op_output)`），**没有统一上下文对象** | `runtime/executor.py` |
 | **重试循环与 op 调用现在是同一层**：`while` 循环体就是一次尝试，重试 = 再走一遍循环体 | `runtime/executor.py` |
 | **状态机是白名单**：`running → partially_completed` 允许；**`completed → partially_completed` 不允许**（`completed` 只允许去 `failed` / `rejected` / `waiting_external`） | `runtime/models.py`（`ALLOWED_TRANSITIONS`） |
@@ -1420,8 +1420,8 @@ M7 把第三种形状补上，并给「这一跳最多花多久」一个答案�
 - **M9 对外接入面**：把 BeeOS 开放给通用外部 agent（Codex / Claude Code / 豆包 / 千问办公 …）——**设计稿见 [agent-integration.md](agent-integration.md)**。机制侧要动的**只有三处**：
   1. **身份与授权挂 `op.before` 准入钩子**（§1.3.2）——落点唯一；
   2. **跨履约的去重台账**（§1.3.3 第 5 条说它「还没做」）——那是 `idempotency.mode=required` 兑现不了的原因，**接 agent 之前必须补上**，否则调用方一重试就重复写目标对象；
-  3. **编排层的执行状态**（§12.14）——链的**结构**已经能从协作边界声明推导
-     （`core/wiring.py` 的拓扑排序 + `Edge.to_task` / `Edge.via`），
+  3. **编排层的执行状态**（§12.14）——链的**结构**写在任务的 `task_item` 图里
+     （`beebox_id` 指定承接盒子、`pre_item` 串起依赖、`input` 记录投料），
      缺的是**状态**：每步的 `task_run_id`、状态、等待条件与推进责任。
      `chain_ref` 只归组历史，回答不了「下一步该做什么」。
 

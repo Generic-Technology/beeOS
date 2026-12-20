@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { Camera, CircleAlert, FileImage, Link2, LoaderCircle, Send, Upload, X } from 'lucide-react'
+import { Camera, CircleAlert, FileImage, LoaderCircle, Send, Upload, X } from 'lucide-react'
 import type { Box, Run, TaskEntry } from './types'
 import { boxName } from './types'
 import './composer.css'
@@ -8,7 +8,6 @@ import './composer.css'
 interface ComposerProps {
   boxes: Box[]
   initialBox?: string
-  relay?: { task_type: string; handoff: Record<string, string> }
   onClose: () => void
   onSubmitted: (run: Run) => void
 }
@@ -89,14 +88,13 @@ function ExtraField({ field, value, onChange }: {
   )
 }
 
-function TaskForm({ box, entry, relay, onSubmitted, pending, setPending, onClose }: {
+function TaskForm({ box, entry, onSubmitted, pending, setPending, onClose }: {
   box: Box; entry: TaskEntry; pending: boolean; setPending: (value: boolean) => void
-} & Pick<ComposerProps, 'relay' | 'onSubmitted' | 'onClose'>) {
+} & Pick<ComposerProps, 'onSubmitted' | 'onClose'>) {
   const media = entry.media_fields[0]
-  const freeText = entry.accepts_free_text && !relay
-  const fields = entry.fields.filter(f => !f.media && !Object.hasOwn(relay?.handoff ?? {}, f.name))
-  const sample = Object.fromEntries(Object.entries(entry.sample_payload)
-    .filter(([name]) => !Object.hasOwn(relay?.handoff ?? {}, name)))
+  const freeText = entry.accepts_free_text
+  const fields = entry.fields.filter(f => !f.media)
+  const sample = entry.sample_payload
   const example = freeText ? String(sample[fields.find(f => f.required)?.name ?? ''] ?? '') : JSON.stringify(sample, null, 2)
   const [text, setText] = useState('')
   const [extra, setExtra] = useState<Record<string, string>>({})
@@ -147,12 +145,8 @@ function TaskForm({ box, entry, relay, onSubmitted, pending, setPending, onClose
 
   function payload() {
     if (!media) {
-      if (!text.trim() && !relay) throw new Error('请填写任务参数。')
-      const data = asObject(text.trim() || '{}')
-      if (relay && Object.keys(relay.handoff).some(key => Object.hasOwn(data, key))) {
-        throw new Error('任务参数与上游交接字段重复。')
-      }
-      return data
+      if (!text.trim()) throw new Error('请填写任务参数。')
+      return asObject(text.trim())
     }
     const data: Record<string, unknown> = {}
     if (photo) data[media.name] = photo.data
@@ -174,7 +168,7 @@ function TaskForm({ box, entry, relay, onSubmitted, pending, setPending, onClose
     setError('')
     try {
       if (freeText && !text.trim()) throw new Error('请填写任务描述。')
-      const args = freeText ? { text: text.trim() } : { payload: payload(), handoff: relay?.handoff }
+      const args = freeText ? { text: text.trim() } : { payload: payload() }
       setPending(true)
       const response = await fetch(freeText ? '/api/structure' : '/api/trigger', {
         method: 'POST',
@@ -206,10 +200,7 @@ function TaskForm({ box, entry, relay, onSubmitted, pending, setPending, onClose
       }
     }}>
       <fieldset disabled={pending}>
-        {relay && Object.entries(relay.handoff).map(([key, id]) => (
-          <div className="composer-relay" key={key}><Link2 size={15} /> {key} <code>{id}</code></div>
-        ))}
-        {(!relay || fields.length > 0) && <>
+        <>
           <div className="composer-caption">
             <label htmlFor="composer-content">{media ? '任务图片' : freeText ? '任务描述' : '任务参数 · JSON'}</label>
             {Object.keys(sample).length > 0 && (
@@ -253,7 +244,7 @@ function TaskForm({ box, entry, relay, onSubmitted, pending, setPending, onClose
               placeholder={freeText ? '描述需要完成的业务任务' : '{}'}
               onChange={e => { setText(e.target.value); setError('') }} />
           )}
-        </>}
+        </>
       </fieldset>
       {error && <div role="alert"><CircleAlert size={16} />{error}</div>}
       <div className="composer-actions">
@@ -266,16 +257,16 @@ function TaskForm({ box, entry, relay, onSubmitted, pending, setPending, onClose
   )
 }
 
-export default function Composer({ boxes, initialBox, relay, onClose, onSubmitted }: ComposerProps) {
+export default function Composer({ boxes, initialBox, onClose, onSubmitted }: ComposerProps) {
   const targets = boxes.filter(b => b.task_entries.length)
   const [target, setTarget] = useState(() => initialBox
     ?? targets.find(b => b.task_entries.some(t => t.accepts_free_text))?.box_id ?? targets[0]?.box_id)
-  const [task, setTask] = useState(relay?.task_type ?? '')
+  const [task, setTask] = useState('')
   const [pending, setPending] = useState(false)
   const dialog = useRef<HTMLDialogElement>(null)
   const box = targets.find(b => b.box_id === target)
   const entry = box?.task_entries.find(t => t.task_type === task)
-    ?? (!relay && (box?.task_entries.find(t => t.accepts_free_text) ?? box?.task_entries[0]))
+    ?? box?.task_entries.find(t => t.accepts_free_text) ?? box?.task_entries[0]
 
   useEffect(() => {
     const el = dialog.current!
@@ -287,24 +278,24 @@ export default function Composer({ boxes, initialBox, relay, onClose, onSubmitte
     <dialog className="bee-composer" ref={dialog} aria-labelledby="composer-title"
       onCancel={e => { e.preventDefault(); if (!pending) onClose() }}>
       <div className="composer-heading">
-        <h2 id="composer-title">{relay ? '交接任务' : '提交任务'}</h2>
+        <h2 id="composer-title">提交任务</h2>
         <button type="button" aria-label="关闭" title="关闭" disabled={pending} onClick={onClose}><X size={18} /></button>
       </div>
       <label className="composer-target">
         <span>BeeBox</span>
-        <select disabled={pending || !!relay} value={target} onChange={e => { setTarget(e.target.value); setTask('') }}>
+        <select disabled={pending} value={target} onChange={e => { setTarget(e.target.value); setTask('') }}>
           {targets.map(b => <option key={b.box_id} value={b.box_id}>{boxName(b)}</option>)}
         </select>
       </label>
       {box && entry ? <>
         {box.task_entries.length > 1 && <label className="composer-target">
           <span>任务类型</span>
-          <select disabled={pending || !!relay} value={entry.task_type} onChange={e => setTask(e.target.value)}>
+          <select disabled={pending} value={entry.task_type} onChange={e => setTask(e.target.value)}>
             {box.task_entries.map(t => <option key={t.task_type}>{t.task_type}</option>)}
           </select>
         </label>}
         <small className="composer-description">{entry.trigger.split('\n')[0]}</small>
-        <TaskForm key={box.box_id + ':' + entry.task_type} entry={entry} box={box} relay={relay}
+        <TaskForm key={box.box_id + ':' + entry.task_type} entry={entry} box={box}
           onSubmitted={onSubmitted} pending={pending} setPending={setPending} onClose={onClose} />
       </> : <p role="alert">没有可用的任务入口。</p>}
     </dialog>

@@ -47,7 +47,6 @@ packages = [
     # 漏了 → 装出来的环境里没有接入面，外部调用方 import 不到。
     "access",
     "kanban",
-    "fulfillment_scopes",
     "workshop",
     # **scripts 也要装**：装出来的环境里跑得动
     # `tests/test_new_box_scaffold.py`（它 import scripts.new_box）。

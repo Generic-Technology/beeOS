@@ -17,7 +17,7 @@ kanban.web - BeeOS HTTP 服务（JSON API 与静态文件）
 URL：
   GET /             → HTML 页面
   GET /workshop     → 只读体检台
-  GET /api/workshop → JSON（目录、声明、体检结论、指标与接线）
+  GET /api/workshop → JSON（目录、声明、体检结论、指标与作业路线）
   GET /api/data     → JSON（boxes / status / acceptance / metrics / recent）
   GET /api/data?box=...  → JSON（过滤单个 box）
   POST /api/trigger → 触发 1 次履约（box_id + task_type + payload）
@@ -43,24 +43,17 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from kanban.catalog import catalog_health
 from kanban.trigger import (
-    ALL_SCOPES,
     BOX_REGISTRY,
     TriggerError,
     box_context,
-    box_fulfillment_scopes,
     box_manifest,
     box_maturity,
     box_meta,
     declared_beeline_components,
     declared_beeline_ops,
-    fulfillment_scope_names,
-    fulfillment_scope_wiring,
     list_task_entries,
-    order_boxes_by_flow,
     registered_box_ids,
     resolve_text_intake,
-    scope_wiring,
-    scope_layout,
     trigger_task,
 )
 from runtime.resume import ResumeError, ResumeNotFound, resume_waiting_run
@@ -179,26 +172,6 @@ def _collect_tasks(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return tasks
 
 
-def wirings_payload() -> dict[str, Any]:
-    """各协作边界的 **接线投影**（结构化，可被程序调用，不只是画布上的一张图）
-
-    接线投影是从**协作边界声明**派生的（见 `core/wiring.py`）——
-    盒子之间关系的唯一事实源住在 `fulfillment_scopes/<边界>/`，这里只是它的一张照片。
-    这里给的是它的结构化形状：哪些盒子在这个协作边界里、边是什么类型、谁是汇点。
-
-    「全部范围」也给一条结论：跨边界**没有接线图**，附带一句能读懂的原因——
-    不给的话，读者会以为「全部范围」那张图缺了。
-    """
-    scopes = box_fulfillment_scopes(registered_box_ids())
-    return {
-        "maps": {
-            scope_id: fulfillment_scope_wiring(scope_id).to_dict()
-            for scope_id in sorted(scopes)
-        },
-        "scope_all": scope_wiring(ALL_SCOPES).to_dict(),
-    }
-
-
 def dashboard_data(
     store: TaskRunStore,
     box_filter: str | None = None,
@@ -235,7 +208,6 @@ def dashboard_data(
         exceptions = store.list_exceptions(limit=5)
 
     # Boxes（按 filter）
-    # 排序按业务流向（协作边界声明的边），不是字母序也不是注册序
     #
     # **名单来自注册表，不来自运行记录**。以前是 `store.list_boxes()`，
     # 那个函数返回「跑过过的盒子」——于是一只还没跑过的盒子在看板上
@@ -244,7 +216,7 @@ def dashboard_data(
     #
     # 看板要回答的问题是「有哪些盒子可以跑」，那由注册表说了算；
     # 「跑得怎么样」才是运行记录的事。
-    all_boxes = order_boxes_by_flow(registered_box_ids())
+    all_boxes = sorted(registered_box_ids())
     if box_filter:
         boxes = [b for b in all_boxes if b == box_filter]
     else:
@@ -252,7 +224,7 @@ def dashboard_data(
 
     # ---- 任务（活）----
     #
-    # 左边那栏回答「现在有哪些任务在飞」，中间那栏回答「这个协作边界的 Map 里有哪些盒子」。
+    # 左边那栏回答「现在有哪些任务在飞」，中间那栏回答「有哪些盒子可跑」。
     # 两件事不是一回事：盒子的清单在中间已经全画出来了，左边再列一遍
     # 是同一份信息的第二遍——读者要滚动两处才能拼出一个全貌。
     #
@@ -431,20 +403,6 @@ def dashboard_data(
         "boxes": boxes,
         "box_stats": box_stats,
         "op_trails": op_trails,
-        "fulfillment_scopes": box_fulfillment_scopes(all_boxes),
-        # 协作边界**给人看的名字**（id → display_name）。
-        # id 是机器用的（URL、API、接线），界面上摆的是名字——
-        # 协作边界的 id 摆出来，读者分不出它是协作边界还是价值流
-        # （盒子的 value_stream 也正好叫同一个名字）。
-        "fulfillment_scope_names": fulfillment_scope_names(),
-        # 键是**范围**，不是协作边界：除了每个真协作边界，还带一条「全部范围」。
-        # 以前只有真协作边界，所以「全部范围」在布局表里查不到，前端只能据此
-        # 自行退回平铺——视图于是被协作边界隐式决定了。视图/范围两个轴拆开后，
-        # 「全部范围」也得有一份诚实的布局：它推不出环，原因是跨边界。
-        "scope_layouts": {
-            d: scope_layout(d)
-            for d in [ALL_SCOPES, *box_fulfillment_scopes(all_boxes)]
-        },
         "status_counts": status_counts,
         "acceptance_counts": acc_counts,
         "metrics": metrics_store.aggregate_metrics(),
@@ -528,16 +486,11 @@ class KanbanRequestHandler(BaseHTTPRequestHandler):
         elif parsed.path == "/api/data":
             box_filter = (qs.get("box") or [None])[0] or None
             self._serve_json(box_filter, (qs.get("task") or [None])[0] or None)
-        elif parsed.path == "/api/maps":
-            # BeeBox Map：各协作边界的接线结构。
-            # 画布上那张图是它的一张照片——这个接口给的是**结构本身**，
-            # 别的程序要读「WMS 协作边界有哪些盒子、谁交给谁」时不用去解析 SVG。
-            self._send_json(200, wirings_payload())
         elif parsed.path == "/api/boxes":
             # 目录：所有已注册盒子 + 各自的 API 面
             self._send_json(200, {
                 "boxes": [
-                    box_manifest(b) for b in order_boxes_by_flow(registered_box_ids())
+                    box_manifest(b) for b in sorted(registered_box_ids())
                 ]
             })
         elif parsed.path.startswith("/api/orders/"):
@@ -596,7 +549,7 @@ class KanbanRequestHandler(BaseHTTPRequestHandler):
             # **产出的读取接口**——盒子作为独立 API 单元的另一半。
             # `GET /api/boxes/{id}` 答的是「它是什么」，这个答「它产出过什么」。
             # 以前后者唯一入口是 `GET /api/data?box=`，那是**看板渲染载荷**
-            # （scope_layouts / domains / box_stats 都只为渲染存在），
+            # （box_stats / op_trails 都只为渲染存在），
             # 程序要用产出只能整个吞下去再刨——渲染接口不能当查询接口用。
             # 这里单独开一个：形状由 result_schema 决定，与渲染无关。
             bid = unquote(parsed.path[len("/api/boxes/"):-len("/artifacts")])
@@ -845,7 +798,7 @@ class KanbanRequestHandler(BaseHTTPRequestHandler):
 
         # 盒间接力：{投料字段名: 上游 task_run_id}
         #
-        # 以前 6 只盒子之间**没有数据通道**——接线声明只是看板上的箭头，
+        # 以前 6 只盒子之间**没有数据通道**——看板上只有箭头，
         # 投料要人手工把上游产出 copy 进下游的 payload。
         # 现在它是一个声明：目标字段必须是 `ref:` 类型，
         # 交接通道按**目标盒自己声明的形状**校验上游产出再接上。

@@ -30,7 +30,6 @@ from kanban.trigger import (
     METRIC_COMPUTERS,
     RUNNER_REGISTRY,
     list_task_entries,
-    order_boxes_by_flow,
     registered_box_ids,
 )
 from runtime.box_health import BoxInspection, CatalogHealth, inspect_catalog
@@ -64,9 +63,9 @@ def box_inspection(box_id: str) -> Optional[BoxInspection]:
 
 
 def catalog_inspections() -> list[BoxInspection]:
-    """目录里所有盒子的体检材料（按价值流顺序）"""
+    """目录里所有盒子的体检材料（按 box_id 排序）"""
     out: list[BoxInspection] = []
-    for box_id in order_boxes_by_flow(registered_box_ids()):
+    for box_id in sorted(registered_box_ids()):
         inspection = box_inspection(box_id)
         if inspection is not None:
             out.append(inspection)

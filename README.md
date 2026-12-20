@@ -20,7 +20,7 @@ BeeOS 把这些约定写进盒子的声明，并在执行前后检查。
 | 应该交付什么、怎么算合格？ | Result 与 Acceptance 验收规则 |
 | 每次任务经过了哪些步骤？ | beeline 作业路线与 operation 执行轨迹 |
 | 出错后拒绝、等待人工还是重试？ | 例外条款、Queen 决策与运行状态 |
-| 上下游怎样交接？ | 协作边界声明与产物引用校验 |
+| 上下游怎样交接？ | 任务的 `task_item` 图（`beebox_id` 指定承接盒子、`pre_item` 串起依赖）与产物引用校验 |
 | 怎样检查声明和查看运行结果？ | Workshop 体检台与 Kanban 看板 |
 
 业务实现放在盒子内，运行时负责执行与验收机制。适合希望把业务规则、AI 调用和交付证据放在同一套契约下维护的开发团队。
@@ -42,7 +42,7 @@ python -m kanban.web
 ```
 
 如使用更高版本 Python，请将 `python3.11` 替换为对应解释器命令。
-打开 [履约控制台](http://localhost:8765) 查看任务、拓扑、履约评测和调用记录。打开 [Workshop 体检台](http://localhost:8765/workshop) 检查声明。
+打开 [履约控制台](http://localhost:8765) 查看任务、BeeBox、履约评测和调用记录。打开 [Workshop 体检台](http://localhost:8765/workshop) 检查声明。
 Python 服务直接托管两个页面的构建产物。缺少构建产物时，对应页面返回 HTTP 503 并提示构建，JSON API 仍可使用。开发与浏览器测试见[控制台说明](kanban/README.md)。
 新安装尚无履约历史，可在下方示例运行后刷新看板。停止服务使用 `Ctrl+C`；端口被占用时可用 `python -m kanban.web --port 8766`。
 
@@ -58,7 +58,7 @@ python -m pytest tests/ -q
 ```
 
 当前仓库**不包含业务盒子**：旧 WMS 7 只盒子与小票盒已整体移除，
-`boxes/` 与 `fulfillment_scopes/` 只剩下包入口，`BOX_REGISTRY` 为空。
+`boxes/` 只剩下包入口，`BOX_REGISTRY` 为空。
 新的盒子（从 wxzm 起）将按新设计、用 `scripts/new_box.py` 脚手架重建。
 
 配置模型后启动看板：
@@ -81,7 +81,7 @@ python -m kanban.web
 ## 架构概览
 
 **BeeOS 提供基础设施，beeBox 承接业务责任，TaskRun 记录一次履约。**
-每个盒子包含输入与结果定义、作业路线、处理实现、验收和例外规则；协作边界声明描述盒子之间的关系。
+每个盒子包含输入与结果定义、作业路线、处理实现、验收和例外规则；盒子在任务编排层面是原子履约单元，流转由任务的 `task_item` 图决定。
 
 ```mermaid
 flowchart LR
@@ -100,7 +100,6 @@ flowchart LR
 |---|---|
 | `core/` | 数据模型、契约与声明校验、装配 |
 | `boxes/` | 业务定义、处理实现与指标计算 |
-| `fulfillment_scopes/` | 协作边界：成员、交接与反馈关系 |
 | `runtime/` | 执行、验收、恢复与持久化 |
 | `frontend/` | 控制台与体检台的 Web 界面，使用 React 和 TypeScript |
 | `kanban/` / `workshop/` | 运行观察、声明体检、JSON API 与静态文件托管 |
@@ -138,7 +137,7 @@ python -m kanban.web
 |---|---|
 | 概念、契约与内部组件 | [beeBox 设计](docs/beebox-design.md)（架构 / Definition Schema / beeline / 执行语义） |
 | 作业路线与执行 | [beeBox 设计 §3–§5](docs/beebox-design.md)、[运行时说明](runtime/README.md) |
-| 盒子装配与协作边界 | [beeBox 设计](docs/beebox-design.md)、[协作边界声明](docs/fulfillment-scope.md) |
+| 盒子装配与声明校验 | [beeBox 设计](docs/beebox-design.md) |
 | 观察任务与检查声明 | [Kanban](kanban/README.md)、[Workshop](workshop/README.md) |
 | 任务与履约的数据形状 | [Runtime 持久化模型（第一阶段已实现）](docs/runtime-persistence-model.md) |
 | 外部 agent 怎么接进来 | [对外接入面设计](docs/agent-integration.md) |
@@ -180,7 +179,6 @@ Python 测试验证服务与数据契约，Playwright 测试使用构建后的�
 
 - **`docs/`** — 规格、设计稿与加固计划
   - `component-plugin-model.md` — **组件与插件**的定稿：概念、边界语义、递归组合与迁移批次
-  - `fulfillment-scope.md` — **协作边界声明**设计与实现边界：盒子之间关系的唯一事实源
   - `agent-integration.md` — **对外接入面**的设计稿：链路分层、对外契约、身份 / 幂等 / 链级编排与分期
   - `runtime-persistence-model.md` — **Runtime 持久化模型**（第一阶段已实现）：任务、子项、履约单、过程与结果记录五张表的字段、关系与约束
   - `beebox-design.md` — **BeeBox 设计总稿**：架构与领域模型、Definition 数据形状、beeline 与内部组件、装配校验、执行语义与实现边界
@@ -197,12 +195,6 @@ Python 测试验证服务与数据契约，Playwright 测试使用构建后的�
   - `scaffold.py` — 装配器：按协议组装盒子，声明自相矛盾时**装配期就报错**
   - `plugins.py` — 插件协议与**开放注册**机制：类型 / 扩展点 / 实现的登记与校验
   - `contract.py` — 「什么类型算兼容」的**唯一真源**（声明层兼容判定与运行时产物校验共用一份）
-  - `fulfillment_scope.py` — 协作边界装配器：把边界声明装成产物，边界级声明不合法时**装配期就报错**
-  - `wiring.py` — 接线投影：从**协作边界声明**派生出接线图（纯函数，不拥有事实）
-
-- **`fulfillment_scopes/`** — 协作边界声明（盒子之间关系的**唯一事实源**）
-  - `__init__.py` — 协作边界注册表（**显式注册，不扫目录**）+ 编排层读边的入口
-    （当前注册表为空：旧 WMS 协作边界已移除，新边界待随 wxzm 接入）
 
 - **`boxes/`** — 业务履约盒子（产品层）。**当前没有已注册盒子**：
   旧 WMS 7 只盒子与小票盒已移除，只剩包入口 `__init__.py`。
@@ -217,8 +209,8 @@ Python 测试验证服务与数据契约，Playwright 测试使用构建后的�
   以为存在一种可复用的跨盒路线，实际上一条都没有。
   路线细节见 [`docs/beebox-design.md`](docs/beebox-design.md) §3。
 
-  | 目录 | box_id | 协作边界 | 判据 | 例外 | 状态 |
-  |---|---|---|---|---|---|
+  | 目录 | box_id | 判据 | 例外 | 状态 |
+  |---|---|---|---|---|
 
   新盒子接入后再往这张表补一行（`scripts/new_box.py --apply` 会同步更新）。
 
@@ -272,7 +264,7 @@ Python 测试验证服务与数据契约，Playwright 测试使用构建后的�
 
 - **`scripts/`** — 部署与校验
   - `deploy.sh` — 部署上线（同步 → 合并履约历史 → 重启服务 → 线上自检）
-  - `new_box.py` — 造一只合规的新盒子（接新协作边界只写业务，不写样板）
+  - `new_box.py` — 造一只合规的新盒子（接入新盒子只写业务，不写样板）
   - `_sync_release.py` — 把**提交树**同步到服务器（不带工作区在途改动）
   - `_merge_run_history.py` — 合并本地与服务器的履约历史（两边会分叉，不能覆盖）
   - `verify_mermaid.py` — 文档里的 mermaid 块渲染校验
@@ -283,14 +275,13 @@ Python 测试验证服务与数据契约，Playwright 测试使用构建后的�
     `test_runtime_reliability.py` / `test_taskrun_states.py` /
     `test_box_standard.py` / `test_box_refs.py` / `test_box_naming.py` /
     `test_layering.py` / `test_intake_contract.py` / `test_metrics.py` /
-    `test_wiring.py` / `test_scaffold.py`（装配器协议的守卫）/
-    `test_fulfillment_scope.py`（协作边界声明的守卫）/
+    `test_scaffold.py`（装配器协议的守卫）/
     `test_new_box_scaffold.py` / `test_subject_ref.py` /
     `test_work_item_attribution.py` / `test_op_trail.py` /
     `test_trail_matches_beeline.py` /
     `test_queen_decision.py` / `test_stub_isolation.py` /
     `test_box_health.py` / `test_box_verify_plugin.py` /
-    `test_contract_compatibility.py` / `test_fulfillment_scope_stability.py` /
+    `test_contract_compatibility.py` /
     `test_kanban_composer.py` / `test_op_around_and_timeout.py` /
     `test_op_level_plugins.py` / `test_op_watchdog_plugin.py` /
     `test_packaged_application.py` / `test_plugin_execution_record.py` /
