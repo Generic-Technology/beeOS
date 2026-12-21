@@ -89,8 +89,10 @@ Agent Access 默认展开，展示运行记录中的实际调用来源，未接�
 
 `GET /api/data`、`GET /api/runs/{run_id}`、`GET /api/boxes/{id}/artifacts` 与
 `GET /api/workshop` 的读数来自 PostgreSQL 五张表（`BEEOS_DATABASE_URL`）；
-未配置数据库时这些接口返回 HTTP 503。`POST /api/trigger`、`POST /api/structure`
-与 `POST /api/runs/{run_id}/decision` 仍走旧 JSONL 路径，已废弃。
+未配置数据库时这些接口返回 HTTP 503。控制台提交任务走 `POST /api/tasks`
+（受理后按返回的 `order_id` 回读 `GET /api/runs/{order_id}`），人工判定走
+`POST /api/orders/{order_id}/decision`。`POST /api/trigger`、`POST /api/structure`
+与 `POST /api/runs/{run_id}/decision` 仍保留旧 JSONL 实现，已废弃，待删除。
 
 | 端点 | 用途 |
 |---|---|
@@ -101,12 +103,19 @@ Agent Access 默认展开，展示运行记录中的实际调用来源，未接�
 | `GET /api/data` | JSON 全量 dashboard 数据 |
 | `GET /api/data?box=xxx` | JSON 单 box 数据 |
 | `GET /api/boxes` | 盒子目录 + 各自 API 面 |
-| `GET /api/runs/{run_id}` | 单次履约的完整记录（含产出本体）|
+| `GET /api/runs/{run_id}` | 单次履约的完整记录（含产出本体，`task_run_id` 即履约单号）|
 | `GET /api/boxes/{id}` | 单只盒子的定义（它是什么）|
 | `GET /api/boxes/{id}/artifacts` | 单只盒子产出过的产物（形状由 result_schema 定）|
-| `POST /api/trigger` | 触发 1 次履约（`{box_id, task_type, payload}`），返回执行轨迹 `op_trace` + 验收结果 |
-| `POST /api/structure` | 通过盒子的任务入口处理自然语言表述 |
-| `POST /api/runs/{run_id}/decision` | 对等待外部判定的履约单给出决定 |
+| `POST /api/tasks` | 受理并执行：单盒直投（`box_id` + `box_task` + `payload`）或 `items` 拆解 |
+| `GET /api/tasks/{id}` | 任务 + 子项 + 履约单明细 |
+| `POST /api/tasks/{id}/advance` | 把就绪子项开单 |
+| `GET /api/orders/{order_id}` | 履约单当前状态（含过程/结果记录） |
+| `POST /api/orders/{order_id}/execute` | 执行/接管该履约单 |
+| `POST /api/orders/{order_id}/decision` | 对等待外部判定的履约单给出决定（`approve` / `reject`） |
+| `POST /api/tasks/{id}/cancel` | 取消非终态任务 |
+| `POST /api/trigger` | 旧 JSONL 路径（已废弃）：触发 1 次履约，返回 `op_trace` + 验收结果 |
+| `POST /api/structure` | 旧 JSONL 路径（已废弃）：通过盒子的任务入口处理自然语言表述 |
+| `POST /api/runs/{run_id}/decision` | 旧 JSONL 路径（已废弃）：对等待外部判定的履约单给出决定 |
 
 ## 数据落盘
 

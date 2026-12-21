@@ -20,8 +20,8 @@ URL：
   GET /api/workshop → JSON（目录、声明、体检结论、指标与作业路线）
   GET /api/data     → JSON（boxes / status / acceptance / metrics / recent，读 PostgreSQL 五张表）
   GET /api/data?box=...  → JSON（过滤单个 box）
-  POST /api/trigger → 触发 1 次履约（box_id + task_type + payload）
-  POST /api/structure → 自然语言业务表述 → TASK IN 结构化表达（text → payload）
+  POST /api/trigger → （旧 JSONL 路径，已废弃）触发 1 次履约
+  POST /api/structure → （旧 JSONL 路径，已废弃）自然语言业务表述 → TASK IN 结构化表达
   POST /api/tasks → 受理并执行：单盒直投（box_id + box_task + payload）或
                     拆解任务（items 列表：item_key / pre_item / handoff）
   GET  /api/tasks/{task_id} → 任务 + 子项 + 履约单明细
@@ -35,9 +35,11 @@ URL：
 `GET /api/workshop` 的读数来自 PostgreSQL 五张表的只读查询层
 （`runtime/persistence/read_model.py` + `kanban/read_model.py`）。
 
+控制台 Composer 的提交改走 `POST /api/tasks`（受理后按返回的 `order_id`
+读 `GET /api/runs/{order_id}`），人工判定改走 `POST /api/orders/{order_id}/decision`。
+
 `POST /api/trigger`、`POST /api/structure` 与 `POST /api/runs/{id}/decision`
-仍走旧 JSONL 路径，已废弃，保留到投料与人工判定切到 `/api/tasks`、
-`/api/orders/*` 之后删除。
+仍走旧 JSONL 路径，已废弃，保留到清理旧代码时删除。
 """
 
 from __future__ import annotations
@@ -427,7 +429,7 @@ class KanbanRequestHandler(BaseHTTPRequestHandler):
     GET /             → HTML page
     GET /api/data     → JSON dashboard data
     GET /console-assets/* → Vite 构建的 JS 和 CSS
-    POST /api/trigger → 触发 1 次履约（{box_id, task_type, payload}）
+    POST /api/tasks   → 受理并执行（单盒直投或 items 拆解）
     """
 
     # 注入 store 实例（在 main 时设置）

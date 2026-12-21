@@ -58,6 +58,28 @@ test('execution errors and plugin calls appear on the same run without implying 
   await expect(report).toContainText('ReadTimeout')
 })
 
+test('manual decisions post to the fulfillment order decision endpoint', async ({ page }) => {
+  await mockData(page)
+  const waiting: Run = {
+    ...run,
+    task_run_id: 'order-9',
+    status: 'waiting_external',
+    acceptance_status: 'rejected',
+    pending_external: { kind: 'acceptance_decision', question: '这次交付要不要放行？' },
+  }
+  await page.route('**/api/runs/order-9', route => route.fulfill({ json: waiting }))
+  await page.route('**/api/orders/order-9/decision', route =>
+    route.fulfill({ json: { order: { order_status: 'completed' } } }))
+  await page.goto('/?box=demo_box&run=order-9')
+  const report = page.getByRole('region', { name: '任务履约评测' })
+  await expect(report.getByRole('heading', { name: '待人工判定' })).toBeVisible()
+  await report.getByLabel('判定意见').fill('人看过，同意')
+  const posted = page.waitForRequest('**/api/orders/order-9/decision')
+  await report.getByRole('button', { name: '放行' }).click()
+  expect((await posted).postDataJSON()).toEqual({ decision: 'approve', note: '人看过，同意' })
+  await expect(report.getByRole('alert')).toHaveCount(0)
+})
+
 test('four regions keep separate scroll positions and selections across polling', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 800 })
   await page.clock.install()

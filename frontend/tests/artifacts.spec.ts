@@ -63,7 +63,12 @@ test('requirement preview connects the document to the original source', async (
 function composerData(): Dashboard {
   const plain = box('plain_box', '结构化盒')
   const text = box('text_box', '文字盒', {
-    task_entries: [entry({ task_type: 'handle_text', accepts_free_text: true, sample_payload: { request: '示例描述' } })],
+    task_entries: [entry({
+      task_type: 'handle_text',
+      accepts_free_text: true,
+      sample_payload: { request: '示例描述' },
+      fields: [{ name: 'request', type: 'string', required: true, description: '' }],
+    })],
   })
   const media = box('media_box', '图片盒', {
     task_entries: [entry({
@@ -78,8 +83,8 @@ function composerData(): Dashboard {
 
 async function composer(page: Page) {
   await page.route('**/api/data', route => route.fulfill({ json: composerData() }))
-  // Neither path should trigger a live model call, even if the form picks the wrong API.
-  await page.route(/\/api\/(trigger|structure)$/, route =>
+  // The form must not trigger a live model call, even if it picks the wrong API.
+  await page.route('**/api/tasks', route =>
     route.fulfill({ status: 400, json: { error: '请核对输入' } }))
   await page.goto('/')
   await page.getByRole('region', { name: '任务管理' }).getByRole('button', { name: '提交任务' }).click()
@@ -92,10 +97,18 @@ test('the declared text capability determines the default destination', async ({
   await expect(target).toHaveValue('text_box')
   await expect(target.locator('option[value="media_box"]')).toHaveCount(1)
   await dialog.getByLabel('任务描述').fill('  处理这段描述  ')
-  const posted = page.waitForRequest('**/api/structure')
+  const posted = page.waitForRequest('**/api/tasks')
   await dialog.getByRole('button', { name: '提交任务' }).click()
   expect((await posted).postDataJSON()).toEqual({
-    box_id: 'text_box', task_type: 'handle_text', text: '处理这段描述',
+    biz_source: 'human',
+    biz_type: 'handle_text',
+    biz_id: expect.any(String),
+    task_type: 'handle_text',
+    task_name: '测试投料',
+    task_content: '处理这段描述',
+    box_id: 'text_box',
+    box_task: 'handle_text',
+    payload: { request: '处理这段描述' },
   })
   await expect(dialog.getByRole('alert')).toHaveText('请核对输入')
   await expect(dialog.getByLabel('任务描述')).toHaveValue('  处理这段描述  ')
@@ -110,7 +123,37 @@ test('media upload uses the declared formats and keeps HEIC bytes for server dec
   await input.setInputFiles({ name: 'sample.heic', mimeType: 'image/heic', buffer })
   await expect(dialog.getByText('sample.heic')).toBeVisible()
   await expect(dialog.locator('img')).toHaveCount(0)
-  const posted = page.waitForRequest('**/api/trigger')
+  const posted = page.waitForRequest('**/api/tasks')
   await dialog.getByRole('button', { name: '提交任务' }).click()
-  expect((await posted).postDataJSON().payload).toEqual({ photo: 'data:image/heic;base64,' + buffer.toString('base64') })
+  const body = (await posted).postDataJSON()
+  expect(body.box_id).toBe('media_box')
+  expect(body.box_task).toBe('upload_photo')
+  expect(body.payload).toEqual({ photo: 'data:image/heic;base64,' + buffer.toString('base64') })
+})
+
+test('a submission is read back through the new fulfillment order', async ({ page }) => {
+  const data = composerData()
+  await page.route('**/api/data', route => route.fulfill({ json: data }))
+  await page.route('**/api/tasks', route => route.fulfill({ json: {
+    created: true,
+    task: { task_id: 'task-1' },
+    item: { item_key: 'default' },
+    order: { order_id: 'order-1', order_status: 'completed' },
+  } }))
+  await page.route('**/api/runs/order-1', route => route.fulfill({ json: {
+    task_run_id: 'order-1', box_id: 'plain_box', created_at: '2026-12-01T10:00:00Z',
+    status: 'completed', acceptance_status: 'accepted',
+    subject_ref: 'biz-1', subject_kind: 'handle_request',
+    intent: 'handle_request', artifact_view: 'generic', op_trace: [],
+    artifact: { note: 'done' },
+  } }))
+  await page.goto('/')
+  await page.getByRole('region', { name: '任务管理' }).getByRole('button', { name: '提交任务' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('combobox', { name: 'BeeBox' }).selectOption('plain_box')
+  await dialog.getByLabel('任务参数 · JSON').fill('{"sample_id":"A1"}')
+  await dialog.getByRole('button', { name: '提交任务' }).click()
+  await expect(page).toHaveURL(/run=order-1/)
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.locator('.run-header')).toContainText('已通过')
 })

@@ -130,7 +130,7 @@ agent ──HTTP / CLI / MCP──▶ BeeOS（一个进程）
 | --- | --- | --- |
 | 投料入口 | `trigger_task_direct`（单盒直投）/ `trigger_task_plan`（`items` 拆解受理）走 PostgreSQL 五张表；`trigger_task` 为旧 JSONL 路径（已废弃） | `kanban/trigger.py` |
 | 多触发源 | `originator` 参数已存在（默认 `"kanban.web"`）——**设计上早就预留了「谁投的料」** | `kanban/trigger.py` |
-| HTTP 面 | `POST /api/tasks`（直投或 `items` 拆解受理）、`/api/tasks/{id}`、`/api/tasks/{id}/advance`、`/api/orders/*`；旧 `/api/trigger` 已废弃 | `kanban/web.py` |
+| HTTP 面 | `POST /api/tasks`（直投或 `items` 拆解受理）、`/api/tasks/{id}`、`/api/tasks/{id}/advance`、`/api/orders/*`；控制台 Composer 与人工判定已改走这里，旧 `/api/trigger`、`/api/structure`、`/api/runs/{id}/decision` 已废弃待删 | `kanban/web.py` |
 | 发现面 | `box_manifest()` 的 docstring 明写「盒子的完整自描述——它作为独立 API 单元时对外的全部契约」 | `kanban/trigger.py` |
 | 盒间接力 | `assemble_handoff()` 按目标 schema 把上游产出接到下游投料的 `ref:` 字段上；持久化路径按 `pre_item` 取上游子项的已验收产出 | `runtime/handoff.py`、`runtime/service.py` |
 | 任务图调度 | `intake_task` 一次受理多个子项（`pre_item` 依赖，成环/悬空前置拒绝）；`advance_task` 只给前置全部验收通过的子项开单；上游完成同事务开下游单；全部子项完成才收口任务 | `runtime/service.py` |

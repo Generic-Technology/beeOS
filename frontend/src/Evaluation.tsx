@@ -25,7 +25,7 @@ function Decision({run, refresh}:{run:Run; refresh:()=>void}) {
   async function submit(decision:string) {
     setPending(true)
     try {
-      await json('/api/runs/' + encodeURIComponent(run.task_run_id) + '/decision', {
+      await json('/api/orders/' + encodeURIComponent(run.task_run_id) + '/decision', {
         method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({decision,note}),
       })
       refresh()

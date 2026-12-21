@@ -664,8 +664,8 @@ b.get_start_operations()                         # 入口 ops
 - `runtime/acceptance.py` 评估 `result.acceptance`，不适用项记入 `not_applicable_rules`，不当作失败。
 - 失败且命中 `escalate` 时由 queen 决策；`human_review` 使履约停在 `waiting_external`，
   `pending_external` 记录等待内容。
-- 人工判定通过 `POST /api/runs/{id}/decision` 进入 `runtime/resume.py::resume_waiting_run`，
-  记录决定并继续/结束履约。外部系统回调分支尚未实现。
+- 人工判定通过 `POST /api/orders/{order_id}/decision` 进入 `runtime/service.py::decide_order`，
+  记录决定并继续/结束履约（旧 `/api/runs/{id}/decision` + `runtime/resume.py` 已废弃，待删除）。外部系统回调分支尚未实现。
 - `rollback` 与补偿动作尚未实现。
 
 ### 5.5 Queen 的自治边界

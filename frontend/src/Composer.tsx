@@ -3,6 +3,7 @@ import type { FormEvent } from 'react'
 import { Camera, CircleAlert, FileImage, LoaderCircle, Send, Upload, X } from 'lucide-react'
 import type { Box, Run, TaskEntry } from './types'
 import { boxName } from './types'
+import { json } from './data'
 import './composer.css'
 
 interface ComposerProps {
@@ -26,6 +27,21 @@ function asObject(value: string): Record<string, unknown> {
     throw new Error('任务参数须为 JSON 对象。')
   }
   return parsed as Record<string, unknown>
+}
+
+function freeTextPayload(entry: TaskEntry, text: string): Record<string, unknown> {
+  const required = entry.fields.filter(field => field.required)
+  if (required.length !== 1) {
+    throw new Error('自然语言投料要求任务入口恰有一个必填字段（当前 ' + required.length + ' 个）。')
+  }
+  return { [required[0].name]: text.trim() }
+}
+
+function newBizId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID()
+  }
+  return 'manual-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10)
 }
 
 async function readImage(file: File, accepted: string[]): Promise<ImageFile> {
@@ -168,22 +184,28 @@ function TaskForm({ box, entry, onSubmitted, pending, setPending, onClose }: {
     setError('')
     try {
       if (freeText && !text.trim()) throw new Error('请填写任务描述。')
-      const args = freeText ? { text: text.trim() } : { payload: payload() }
+      const taskPayload = freeText ? freeTextPayload(entry, text) : payload()
+      const description = entry.trigger.split('\n')[0].trim() || entry.task_type
       setPending(true)
-      const response = await fetch(freeText ? '/api/structure' : '/api/trigger', {
+      const data = await json<{ order?: { order_id?: string } }>('/api/tasks', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ box_id: box.box_id, task_type: entry.task_type, ...args }),
+        body: JSON.stringify({
+          biz_source: 'human',
+          biz_type: entry.task_type,
+          biz_id: newBizId(),
+          task_type: entry.task_type,
+          task_name: description,
+          task_content: freeText ? text.trim() : description,
+          box_id: box.box_id,
+          box_task: entry.task_type,
+          payload: taskPayload,
+        }),
       })
-      const data = await response.json()
-      if (!response.ok) throw new Error(data.error || '请求失败 (' + response.status + ')')
-      if (!data.task_run_id) throw new Error('未返回履约编号，请先核对履约记录。')
-      onSubmitted({
-        ...data,
-        artifact: freeText ? data.payload : data.result,
-        intent: entry.task_type,
-        created_at: data.created_at ?? '',
-      })
+      const orderId = data.order?.order_id
+      if (!orderId) throw new Error('未返回履约编号，请先核对履约记录。')
+      const record = await json<Run>('/api/runs/' + encodeURIComponent(orderId))
+      onSubmitted(record)
     } catch (err) {
       setError((err as Error).message)
     } finally {

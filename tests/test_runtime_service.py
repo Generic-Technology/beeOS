@@ -597,6 +597,18 @@ def test_http_tasks_and_decision_routes(
         assert response.status == 200
         assert state["order"]["order_status"] == "waiting_external"
 
+        # 控制台提交任务后按 order_id 回读完整记录（Composer 的同一路径）
+        conn.request("GET", f"/api/runs/{order_id}")
+        response = conn.getresponse()
+        record = json.loads(response.read())
+        assert response.status == 200
+        assert record["task_run_id"] == order_id
+        assert record["box_id"] == BOX_ID
+        assert record["subject_ref"] == "B-http"
+        assert record["subject_kind"] == "sample_request"
+        assert record["intent"] == BOX_TASK
+        assert record["status"] == "waiting_external"
+
         decision = json.dumps({"decision": "approve", "note": "放行"})
         conn.request(
             "POST",
@@ -609,6 +621,13 @@ def test_http_tasks_and_decision_routes(
         assert response.status == 200
         assert decided["order"]["order_status"] == "completed"
         assert decided["task"]["task_status"] == "completed"
+
+        conn.request("GET", f"/api/runs/{order_id}")
+        response = conn.getresponse()
+        record = json.loads(response.read())
+        assert response.status == 200
+        assert record["status"] == "completed"
+        assert record["human_decision"]["decision"] == "approve"
     finally:
         server.shutdown()
         server.server_close()

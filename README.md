@@ -109,7 +109,7 @@ flowchart LR
 当前 Python 项目版本为 `0.1.0`，接口与声明仍在演进。盒子声明中的 `live` 是项目内部的成熟度标记，不代表生产认证或 SLA 承诺。
 
 - **可本地验证**：契约校验、盒内执行、验收、人工等待与恢复、盒间交接、JSONL 记录、PostgreSQL 五张持久化表（单盒直投、履约单生命周期、过程/结果记录、人工判定接回、故障接管、CAS 对象存储）、看板只读查询层（`/api/data`、`/api/runs/{id}`、`/api/boxes/{id}/artifacts` 与体检台指标读数）、CLI / Web 看板和只读体检台。
-- **生产接入仍需补齐**：Web 看板尚无认证；任务同步执行。新持久化入口在 `/api/tasks`（单盒直投或 `items` 拆解受理）与 `/api/orders/*`，支持 `task_item` 图（`pre_item` 依赖与 `handoff` 盒间接力）；看板只读接口已改读 PostgreSQL 五张表，`/api/trigger`、`/api/structure` 与 `/api/runs/{id}/decision` 仍走旧 JSONL 路径（已废弃，待迁到 `/api/tasks` 与 `/api/orders/*` 后删除）。请仅在可信本地环境启动体验服务。
+- **生产接入仍需补齐**：Web 看板尚无认证；任务同步执行。新持久化入口在 `/api/tasks`（单盒直投或 `items` 拆解受理）与 `/api/orders/*`，支持 `task_item` 图（`pre_item` 依赖与 `handoff` 盒间接力）；看板只读接口已改读 PostgreSQL 五张表，控制台提交任务与人工判定也已改走 `/api/tasks` 与 `/api/orders/{order_id}/decision`；旧 `/api/trigger`、`/api/structure` 与 `/api/runs/{id}/decision` 服务端仍保留（已废弃，待删除）。请仅在可信本地环境启动体验服务。
 - **尚未完成**：补偿反向操作、独立发布与版本实体、第三方盒子安装与隔离、盒子市场及商业认证体系。
 - **业务验证边界**：当前仓库没有已注册的业务盒子，框架自检通过不代表任何具体业务已交付。
 
