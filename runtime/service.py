@@ -17,8 +17,7 @@
   把遗留 `running` 过程记录置为中断，再从已成功输出继续；
 - 任务取消（`cancel_task`）与失败子项重新履约开单（`open_refill_order`）。
 
-本模块只写 PostgreSQL，不读写 JSONL；旧 JSONL 历史由
-`runtime.persistence.legacy.LegacyJsonlView` 只读展示。
+本模块只写 PostgreSQL（五张表），不再有 JSONL 路径。
 """
 
 from __future__ import annotations

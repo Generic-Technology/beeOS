@@ -4,8 +4,8 @@
 以前要改，因为：
 - 产出形态靠「result 里有没有 nodes」猜，猜错就把一只盒子的产出
   渲染成另一只盒子的形状，而且不报错
-- /api/structure 曾经写死某一只盒子的 task 类型名，
-  调用方必须知道那只盒子的 task 名字
+- 旧的自然语言结构化接口曾经写死某一只盒子的 task 类型名，
+  调用方必须知道那只盒子的 task 名字（该接口已随旧路径删除）
 
 这组测试盯住契约本身：契约一旦退化回硬编码，这里就红。
 """
@@ -21,12 +21,15 @@ from kanban.trigger import (
     BOX_REGISTRY,
     box_manifest,
     list_task_entries,
-    trigger_task,
 )
-from kanban.web import dashboard_data
 from runtime.box_health import STATUS_FAIL, STATUS_PASS, inspect_box
-from runtime.store import TaskRunStore
 from tests.conftest import requires_checkout
+from tests.pg_support import (  # noqa: F401
+    clean_db,
+    pg_database,
+    pg_service,
+    requires_pg,
+)
 from workshop import workshop_payload
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
@@ -202,46 +205,6 @@ class TestExamplePayloadsAreSubmittable:
         _assert_pass(box_id, "example_submittable")
 
 
-class TestExamplePayloadsPassIntake:
-    """示例投料不只是「满足 schema」，还得**真的投得出去**
-
-    上面那条守卫查的是**契约**（字段齐不齐、类型对不对）。
-    但 intake 还有一条**契约不管**的规矩：
-    `subject_ref_field` 必须能取出**非空 id 串**——
-    空串 = 「这次履约归不到任何工作单元」，intake 直接不收。
-
-    于是有过这么个缝：
-    - 契约那条守卫全绿（示例确实满足 schema）
-    - 而 4 只盒子的示例投料其实**投不出去**
-      （analysis / development / ops / testing——
-      走兜底生成，字符串给的是空串 → 「must yield an id string」）
-
-    用户照着示例投，得到的是一句看不懂、也不知道该改什么的报错。
-    「示例投料必须投得出去」这条纪律**只落在一半**（契约那半）。
-
-    **守卫调 intake 本人的函数**（`check_intake`）：
-    自己抄一遍规则 = 两份实现 = 迟早漂——
-    而这里已经漂过一次（契约那条守的是契约，漏了标识那条）。
-    """
-
-    @pytest.mark.parametrize("box_id", ALL_BOXES)
-    def test_the_example_payload_passes_intake(self, box_id):
-        from kanban.trigger import check_intake
-
-        entry = list_task_entries(box_id)[0]
-        definition = BOX_REGISTRY[box_id][0]()
-        task = definition.task[0]
-        schema = definition.get_schema(task.task_schema)
-        check_intake(
-            box_id=box_id,
-            task_type=task.type,
-            task=task,
-            payload=entry["sample_payload"],
-            schema=schema,
-            definition=definition,
-        )
-
-
 class TestNoCheckIsRed:
     """体检台上不能有红的检查项
 
@@ -400,7 +363,9 @@ class TestSkeletonIsHonest:
         """骨架盒不能空声明判据（有则会被判全过），也不能声明没采集器的指标"""
         _assert_pass(box_id, "maturity_honest")
 
-    def test_a_skeleton_box_actually_fails_its_criteria(self, tmp_path, monkeypatch):
+    def test_a_skeleton_box_actually_fails_its_criteria(
+        self, monkeypatch, pg_service
+    ):
         """跑一只骨架盒：必须真的 REJECTED，而且每条判据都红
 
         这条是「未实现」这三个字的**唯一凭据**。只看 `maturity`
@@ -507,16 +472,40 @@ class TestSkeletonIsHonest:
             box_id,
             HandlerRunner({"skel_op": _skel_handler}, owner=box_id),
         )
-
-        store = TaskRunStore(tmp_path / "runs.jsonl")
-        r = trigger_task(
-            box_id, "do_skeleton", {"topic": "随便"}, store,
+        from core.plugins import freeze_plugin_context
+        from kanban import trigger as trigger_mod
+        import runtime.queen  # noqa: F401
+        monkeypatch.setitem(
+            trigger_mod.PLUGIN_CONTEXT_REGISTRY, box_id, freeze_plugin_context()
         )
-        assert r["acceptance_status"] == "rejected", (
-            f"骨架盒跑成了 {r['acceptance_status']}——"
+
+        from kanban.trigger import trigger_task_direct
+        from runtime.persistence import RuntimeReadModel
+
+        read_model = RuntimeReadModel(
+            pg_service.database, pg_service.artifact_store
+        )
+        r = trigger_task_direct(
+            biz_source="human",
+            biz_type="skeleton_job",
+            biz_id="SKEL-1",
+            task_type="skeleton_job",
+            task_name="骨架盒验证",
+            task_content="骨架盒验证",
+            box_id=box_id,
+            box_task="do_skeleton",
+            payload={"topic": "随便"},
+            execute=True,
+            service=pg_service,
+        )
+        record = read_model.get_run_record(r["order"]["order_id"])
+        assert record["acceptance_status"] == "rejected", (
+            f"骨架盒跑成了 {record['acceptance_status']}——"
             f"「未实现」必须是红：交不出东西不是「用不上」，更不是通过"
         )
-        outcomes = {d["metric"]: d["outcome"] for d in r["acceptance_detail"]}
+        outcomes = {
+            d["metric"]: d["outcome"] for d in record["acceptance_detail"]
+        }
         assert outcomes == {
             "never_computed": "failed",
             "never_flagged": "failed",
@@ -531,17 +520,25 @@ class TestSkeletonIsHonest:
             if d.result.maturity != "skeleton":
                 continue
             entry = list_task_entries(real_id)[0]
-            rr = trigger_task(
-                real_id,
-                entry["task_type"],
-                entry["sample_payload"],
-                TaskRunStore(tmp_path / f"{real_id}.jsonl"),
+            rr = trigger_task_direct(
+                biz_source="human",
+                biz_type="skeleton_job",
+                biz_id=f"SKEL-{real_id}",
+                task_type="skeleton_job",
+                task_name="骨架盒验证",
+                task_content="骨架盒验证",
+                box_id=real_id,
+                box_task=entry["task_type"],
+                payload=entry["sample_payload"],
+                execute=True,
+                service=pg_service,
             )
-            assert rr["acceptance_status"] == "rejected", (
-                f"{real_id} 声明自己是骨架盒，跑出来却是 {rr['acceptance_status']}"
+            rec = read_model.get_run_record(rr["order"]["order_id"])
+            assert rec["acceptance_status"] == "rejected", (
+                f"{real_id} 声明自己是骨架盒，跑出来却是 {rec['acceptance_status']}"
             )
             bad = {
-                x["metric"]: x["outcome"] for x in rr["acceptance_detail"]
+                x["metric"]: x["outcome"] for x in rec["acceptance_detail"]
                 if x["outcome"] != "failed"
             }
             assert not bad, (
@@ -655,11 +652,17 @@ class TestRegistryCoverage:
         """
         _assert_pass(box_id, "display_fields_filled")
 
-    def test_dashboard_and_workshop_share_the_declared_metadata(self, tmp_path):
+    def test_dashboard_and_workshop_share_the_declared_metadata(self, pg_service):
         """两端展示的价值流和成熟度均来自盒子声明。"""
-        data = dashboard_data(TaskRunStore(tmp_path / "runs.jsonl"))
+        from kanban.read_model import build_dashboard
+        from runtime.persistence import RuntimeReadModel
+
+        read_model = RuntimeReadModel(
+            pg_service.database, pg_service.artifact_store
+        )
+        data = build_dashboard(read_model)
         stats = {b["box_id"]: b for b in data["box_stats"]}
-        boxes = {b["box_id"]: b for b in workshop_payload()["boxes"]}
+        boxes = {b["box_id"]: b for b in workshop_payload(read_model)["boxes"]}
         for box_id, (definition, _) in BOX_REGISTRY.items():
             declared = definition()
             assert declared.value_stream

@@ -1,9 +1,8 @@
 """runtime.persistence.read_model - 五张表的看板只读查询层
 
 从 `beeos_task` / `beeos_task_item` / `beeos_task_fulfillment_order` /
-过程记录 / 结果记录读出一份「履约记录」，形状与旧 JSONL 记录
-（`runtime/store.py::task_run_to_record`）保持兼容，让看板、评测与体检台
-不必各自拼一遍五张表：
+过程记录 / 结果记录读出一份「履约记录」，形状与旧 JSONL 记录保持兼容，
+让看板、评测与体检台不必各自拼一遍五张表：
 
 - `task_run_id` = `order_id`（看板沿用同一个字段名引用一次履约）；
 - `status` = 履约单的 `order_status`（pending / running / waiting_external /

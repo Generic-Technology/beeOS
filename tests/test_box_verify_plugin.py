@@ -13,8 +13,7 @@
 
 from __future__ import annotations
 
-import os
-import tempfile
+import itertools
 from typing import Any
 
 import pytest
@@ -26,12 +25,16 @@ from core.plugins import (
     freeze_plugin_context,
 )
 from kanban import trigger as trig
-from kanban.trigger import trigger_task
 from runtime.plugins import EXTENSION_VERIFY
-from runtime.store import TaskRunStore
 from tests.fixtures.sample_box import get_beeline as get_sample_beeline
 from tests.fixtures.sample_box import get_definition as get_sample_definition
 from tests.fixtures.sample_box.runner import RUNNER as SAMPLE_RUNNER
+from tests.pg_support import (  # noqa: F401
+    clean_db,
+    pg_database,
+    pg_service,
+    requires_pg,
+)
 
 
 BOX_ID = "sample_box"
@@ -39,11 +42,35 @@ TASK_TYPE = "handle_sample_request"
 PAYLOAD = {"sample_id": "s1", "kind": "generic"}
 
 
-def _run(payload: dict[str, Any] | None = None) -> tuple[dict, dict]:
-    """跑一次夹具盒的履约，返回 (响应, 落盘记录)"""
-    store = TaskRunStore(os.path.join(tempfile.mkdtemp(prefix="m4_test_"), "runs.jsonl"))
-    out = trigger_task(BOX_ID, TASK_TYPE, payload or dict(PAYLOAD), store)
-    return out, store.list_recent(limit=1)[0]
+@pytest.fixture
+def run_box(pg_service):
+    """跑一次夹具盒的履约，返回 (当前状态, 读模型记录)"""
+    from kanban.trigger import trigger_task_direct
+    from runtime.persistence import RuntimeReadModel
+
+    counter = itertools.count(1)
+
+    def _run(payload: dict[str, Any] | None = None) -> tuple[dict, dict]:
+        result = trigger_task_direct(
+            biz_source="human",
+            biz_type="sample_batch",
+            biz_id=f"VERIFY-{next(counter)}",
+            task_type="sample_job",
+            task_name="核验插件测试",
+            task_content="核验插件测试",
+            box_id=BOX_ID,
+            box_task=TASK_TYPE,
+            payload=payload or dict(PAYLOAD),
+            execute=True,
+            service=pg_service,
+        )
+        read_model = RuntimeReadModel(
+            pg_service.database, pg_service.artifact_store
+        )
+        record = read_model.get_run_record(result["order"]["order_id"])
+        return result, record
+
+    return _run
 
 
 @pytest.fixture
@@ -94,14 +121,14 @@ def mount_verify_box(plugin_registry, monkeypatch, sample_box_registered):
 
 
 class TestOutputShapeGate:
-    def test_a_conforming_output_goes_through(self, sample_box_registered):
+    def test_a_conforming_output_goes_through(self, run_box):
         """产出符合契约 → 闸放行（这次履约按它本来的样子走完）"""
-        out, record = _run()
+        out, record = run_box()
         assert record["status"] != "failed" or "产出不合产出契约" not in (
             record.get("error_reason") or ""
         )
 
-    def test_a_broken_output_stops_the_fulfillment(self, monkeypatch, sample_box_registered):
+    def test_a_broken_output_stops_the_fulfillment(self, monkeypatch, run_box):
         """**产出不合契约 → 履约中止**，不许悄悄交付"""
         real = dict(SAMPLE_RUNNER._handlers)
 
@@ -112,7 +139,7 @@ class TestOutputShapeGate:
             return out
 
         monkeypatch.setitem(SAMPLE_RUNNER._handlers, "sample_notify", _broken_notify)
-        out, record = _run()
+        out, record = run_box()
 
         assert record["status"] == "failed"
         reason = record.get("error_reason") or ""
@@ -121,7 +148,7 @@ class TestOutputShapeGate:
         assert "notified" in reason, reason
 
     def test_the_failure_is_persisted_not_just_raised(
-        self, monkeypatch, sample_box_registered
+        self, monkeypatch, run_box
     ):
         """**不合契约也要先落盘再报错**——记录不许凭空消失"""
         real = dict(SAMPLE_RUNNER._handlers)
@@ -132,7 +159,7 @@ class TestOutputShapeGate:
             return out
 
         monkeypatch.setitem(SAMPLE_RUNNER._handlers, "sample_notify", _broken_notify)
-        out, record = _run()
+        out, record = run_box()
 
         # 记录在（落盘了），而且带着失败理由
         assert record["status"] == "failed"
@@ -173,24 +200,24 @@ class TestBoxVerifyHook:
         assert ptype.allowed_hosts == ("box",)
         assert ptype.extension_points == (EXTENSION_VERIFY,)
 
-    def test_a_failed_check_stops_the_fulfillment(self, mount_verify_box):
+    def test_a_failed_check_stops_the_fulfillment(self, mount_verify_box, run_box):
         """**核验没通过 → 履约中止**，而且问题清单要落盘"""
         mount_verify_box(
             lambda view, params: {"problems": ["注入的核验问题"]}
         )
-        out, record = _run()
+        out, record = run_box()
 
         assert record["status"] == "failed"
         reason = record.get("error_reason") or ""
         assert "注入的核验问题" in reason, reason
 
-    def test_a_broken_plugin_and_a_failed_check_are_different(self, mount_verify_box):
+    def test_a_broken_plugin_and_a_failed_check_are_different(self, mount_verify_box, run_box):
         """**插件自己坏了** ≠ **核验没通过**——读者要能分开看见"""
         def _boom(view, params):
             raise RuntimeError("插件自己炸了")
 
         mount_verify_box(_boom)
-        out, record = _run()
+        out, record = run_box()
 
         assert record["status"] == "failed"
         reason = record.get("error_reason") or ""
@@ -198,7 +225,7 @@ class TestBoxVerifyHook:
         # **核验没通过时那句话在**——两种失败的原因不一样
         assert "没通过" not in reason, reason
 
-    def test_the_hook_is_really_called(self, mount_verify_box):
+    def test_the_hook_is_really_called(self, mount_verify_box, run_box):
         """**到达约定扩展点时确实执行**——不许「声明了却一次都没跑过」"""
         calls: list[int] = []
 
@@ -207,7 +234,7 @@ class TestBoxVerifyHook:
             return None
 
         mount_verify_box(_counting)
-        _run()
+        run_box()
         assert calls, "核验钩子一次都没被调用——它挂在那儿是摆设"
 
 
@@ -300,12 +327,12 @@ class TestSnapshotIsReallyFrozen:
 
 class TestFailClosed:
     def test_a_verify_plugin_without_a_context_stops_the_fulfillment(
-        self, monkeypatch, mount_verify_box
+        self, monkeypatch, mount_verify_box, run_box
     ):
         """**声明了核验插件却找不到装配快照 → 履约中止**，不静默跳过"""
         mount_verify_box(lambda view, params: None)
         monkeypatch.delitem(trig.PLUGIN_CONTEXT_REGISTRY, BOX_ID, raising=False)
-        out, record = _run()
+        out, record = run_box()
 
         assert record["status"] == "failed"
         reason = record.get("error_reason") or ""
@@ -313,14 +340,14 @@ class TestFailClosed:
         assert "不静默跳过" in reason or "核验不会执行" in reason, reason
 
     def test_a_box_without_a_verify_plugin_is_not_affected(
-        self, sample_box_registered
+        self, run_box
     ):
         """没挂核验插件的盒子 → 不跑核验，也**不**因此中止"""
         definition = get_sample_definition()
         assert not [
             p for p in definition.plugins if p.extension_point == EXTENSION_VERIFY
         ], "这只盒子不该挂核验插件"
-        out, record = _run()
+        out, record = run_box()
         assert record["status"] != "failed" or "插件上下文" not in (
             record.get("error_reason") or ""
         )
@@ -358,7 +385,7 @@ class TestVerdictContractIsStrict:
 class TestFailedRunDoesNotVerify:
     """**失败的履约不跑核验**——核验是「产出定案之后」的事"""
 
-    def test_a_failed_run_never_calls_the_verify_plugin(self, monkeypatch, mount_verify_box):
+    def test_a_failed_run_never_calls_the_verify_plugin(self, monkeypatch, mount_verify_box, run_box):
         calls: list[int] = []
 
         def _counting(view, params):
@@ -371,12 +398,12 @@ class TestFailedRunDoesNotVerify:
             raise RuntimeError("第一跳故意失败")
 
         monkeypatch.setitem(SAMPLE_RUNNER._handlers, "sample_classify", _boom)
-        out, record = _run()
+        out, record = run_box()
 
         assert record["status"] == "failed"
         assert not calls, "失败的履约仍然执行了核验插件"
 
-    def test_the_shape_gate_also_skips_a_failed_run(self, monkeypatch, mount_verify_box):
+    def test_the_shape_gate_also_skips_a_failed_run(self, monkeypatch, mount_verify_box, run_box):
         """形状闸同样只判「定案的产出」"""
         mount_verify_box(lambda view, params: None)
 
@@ -384,7 +411,7 @@ class TestFailedRunDoesNotVerify:
             raise RuntimeError("第一跳故意失败")
 
         monkeypatch.setitem(SAMPLE_RUNNER._handlers, "sample_classify", _boom)
-        out, record = _run()
+        out, record = run_box()
         reason = record.get("error_reason") or ""
         assert "产出不合产出契约" not in reason, reason
 

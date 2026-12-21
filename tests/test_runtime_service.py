@@ -552,18 +552,10 @@ def test_http_tasks_and_decision_routes(
     from http.server import ThreadingHTTPServer
 
     from kanban.web import KanbanRequestHandler
-    from runtime.store import TaskRunStore
-
     service = RuntimeService(
         clean_db, _escalating_resolver(), ContentAddressedStore(tmp_path / "cas")
     )
     monkeypatch.setattr(KanbanRequestHandler, "runtime_service", service, raising=False)
-    monkeypatch.setattr(
-        KanbanRequestHandler,
-        "store",
-        TaskRunStore(path=tmp_path / "legacy.jsonl"),
-        raising=False,
-    )
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]

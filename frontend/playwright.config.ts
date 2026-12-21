@@ -16,7 +16,7 @@ export default defineConfig({
   },
   webServer: {
     cwd: '..',
-    command: 'python3 -m kanban.web --port 18765 --store frontend/test-results/console.jsonl',
+    command: 'python3 -m kanban.web --port 18765',
     url: 'http://127.0.0.1:18765/',
     reuseExistingServer: false,
     env: { ...process.env, BEEOS_DATABASE_URL: databaseUrl },

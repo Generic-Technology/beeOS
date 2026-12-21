@@ -1,20 +1,14 @@
-"""tests.test_plugin_execution_record - 插件的**执行事实**落进记录（B1）
+"""tests.test_plugin_execution_record - 插件的**执行事实**记进 task run
 
 **为什么要有这一批**：插件的**声明**早就落盘了
 （`Operation.plugins` 随作业路线走），但**执行**一条痕迹都没有——
 读者在记录里看不到「这一跳上那个闸到底跑了没有、跑成没跑成」。
 
-先前的事实缺口（写作时查证过）：
+旧 JSONL 路径已删除；PostgreSQL 五张表不记录插件轨迹——读模型记录里
+**没有 `plugin_trace` 键**（`has_plugin_trace` 恒为 False，「未记录」不是「没跑」）。
+执行事实留在 `TaskRun.plugin_trace`（运行期对象）：
 
-- 落盘的 `op_trace` 只有 op_id / status / error / error_kind / 时间
-  （`runtime/store.py`），**没有任何插件字段**；
-- 插件失败只在**事件流**里留一条 `plugin_failure`，
-  而事件流**不落盘**（store 只在内存里拿它算 `error_kind`）。
-
-这一批落的：
-
-- runtime 记插件的执行事实（`TaskRun.plugin_trace`）；
-- store 按 op_id 分组落盘（`op_trace[i].plugins` + 顶层 `box_plugins`）；
+- 按 `op_id` 归属；`op_id = None` 表示盒级插件（不在任何一跳上）；
 - **三态**：`completed`（跑成了）/ `rejected`（闸说不行）/ `failed`（闸自己坏了）。
 
 **为什么 `rejected` 和 `failed` 必须分开**：「闸说不行」是**机制在正常工作**，
@@ -33,7 +27,7 @@ from core.plugins import (
     register_plugin_type,
 )
 from runtime.executor import BeelineExecutor
-from runtime.models import TaskRunStatus, create_task_run
+from runtime.models import TaskRun, TaskRunStatus, create_task_run
 from runtime.plugins import (
     EXTENSION_ESCALATE,
     EXTENSION_OP_AFTER,
@@ -41,7 +35,12 @@ from runtime.plugins import (
     record_plugin_execution,
 )
 from runtime.runner import HandlerRunner
-from runtime.store import task_run_to_record
+from tests.pg_support import (  # noqa: F401
+    clean_db,
+    pg_database,
+    pg_service,
+    requires_pg,
+)
 
 
 # ============================================================
@@ -112,8 +111,8 @@ def _context(*, impl) -> PluginContext:
         plugins_mod.IMPLEMENTATIONS.update(saved_impls)
 
 
-def _run(*, impl, plugins=None):
-    """跑一次履约，返回 (task_run, 落盘 record)"""
+def _run(*, impl, plugins=None) -> TaskRun:
+    """跑一次履约，返回 task run（执行事实挂在 `task_run.plugin_trace` 上）"""
     ctx = _context(impl=impl)
     runner = HandlerRunner({"w": lambda payload: {"ok": True}}, owner="t")
     task_run = _task_run()
@@ -122,7 +121,7 @@ def _run(*, impl, plugins=None):
         _beeline(plugins=plugins),
         {"x": 1},
     )
-    return task_run, task_run_to_record(task_run, box_id="some_box")
+    return task_run
 
 
 # ============================================================
@@ -132,8 +131,8 @@ def _run(*, impl, plugins=None):
 
 class TestThePluginThatRanLeavesAFact:
     def test_a_plugin_that_ran_is_recorded(self):
-        """跑过的插件要在记录里看得见（跑成没跑成、调了几次）"""
-        task_run, record = _run(
+        """跑过的插件要在 task run 上看得见（跑成没跑成、调了几次）"""
+        task_run = _run(
             impl=lambda view, params: None,
             plugins=[_binding(EXTENSION_OP_BEFORE)],
         )
@@ -145,41 +144,40 @@ class TestThePluginThatRanLeavesAFact:
         assert fact.calls == 1
         assert fact.op_id == "op1"
 
-    def test_the_fact_is_persisted_with_the_hop_it_happened_on(self):
-        """插件事实落盘时带着**它发生在哪一跳**（`op_id`）"""
-        _task_run_, record = _run(
+    def test_the_fact_carries_the_hop_it_happened_on(self):
+        """插件事实带着**它发生在哪一跳**（`op_id`）"""
+        task_run = _run(
             impl=lambda view, params: None,
             plugins=[_binding(EXTENSION_OP_BEFORE)],
         )
-        assert len(record["plugin_trace"]) == 1, record["plugin_trace"]
-        fact = record["plugin_trace"][0]
-        assert fact["id"] == "gate"
-        assert fact["status"] == "completed"
-        assert fact["op_id"] == "op1"
+        assert len(task_run.plugin_trace) == 1, task_run.plugin_trace
+        fact = task_run.plugin_trace[0]
+        assert fact.id == "gate"
+        assert fact.status == "completed"
+        assert fact.op_id == "op1"
 
     def test_a_gate_that_blocks_the_hop_does_not_lose_its_fact(self):
         """**准入闸拦下的那一跳没有 op 记录** —— 事实不能跟着一起丢
 
-        这是「插件事实内嵌在 op_trace 每一项里」这个形状的**致命处**：
+        要是把插件事实内嵌在 op_trace 每一项里：
         闸拦下这一跳 → 这一跳压根没开始 → 没有 op 记录 →
-        内嵌的形状里那条「闸说不行」**跟着一起没了**——
-        **恰恰是闸干活的证据没了**。
-        所以事实平铺在顶层，靠 `op_id` 说清它属于哪一跳。
+        「闸说不行」**跟着一起没了**——**恰恰是闸干活的证据没了**。
+        所以事实单独挂在 task run 上，靠 `op_id` 说清它属于哪一跳。
         """
         def refuse(view, params):
             return {"problems": ["输入不合法"]}
 
-        task_run, record = _run(
+        task_run = _run(
             impl=refuse,
             plugins=[_binding(EXTENSION_OP_BEFORE)],
         )
         # 这一跳确实没有 op 记录
-        assert all(o["op_id"] != "op1" for o in record["op_trace"]), record["op_trace"]
+        assert "op1" not in task_run.operations, task_run.operations
         # **但事实还在**
-        assert len(record["plugin_trace"]) == 1, record["plugin_trace"]
-        fact = record["plugin_trace"][0]
-        assert fact["status"] == "rejected", fact
-        assert fact["op_id"] == "op1", fact
+        assert len(task_run.plugin_trace) == 1, task_run.plugin_trace
+        fact = task_run.plugin_trace[0]
+        assert fact.status == "rejected", fact
+        assert fact.op_id == "op1", fact
 
     def test_the_same_plugin_called_many_times_is_one_fact(self):
         """同一个插件调多次 → **一条**事实，`calls` 累加
@@ -231,7 +229,7 @@ class TestTheBrokenGateIsNotTheGateThatSaidNo:
         def boom(view, params):
             raise RuntimeError("闸炸了")
 
-        task_run, record = _run(
+        task_run = _run(
             impl=boom,
             plugins=[_binding(EXTENSION_OP_BEFORE)],
         )
@@ -246,7 +244,7 @@ class TestTheBrokenGateIsNotTheGateThatSaidNo:
         def refuse(view, params):
             return {"problems": ["输入不合法"]}
 
-        task_run, record = _run(
+        task_run = _run(
             impl=refuse,
             plugins=[_binding(EXTENSION_OP_BEFORE)],
         )
@@ -256,14 +254,19 @@ class TestTheBrokenGateIsNotTheGateThatSaidNo:
         assert fact.error_kind is None, "说不行不是机制故障，不该带 error_kind"
 
     def test_the_two_outcomes_are_readable_apart(self):
-        """两种结局在落盘记录里也分得开"""
+        """两种结局要分得开"""
         def boom(view, params):
             raise RuntimeError("炸")
 
-        _t, record = _run(impl=boom, plugins=[_binding(EXTENSION_OP_BEFORE)])
-        fact = record["plugin_trace"][0]
-        assert fact["status"] == "failed"
-        assert fact["error_kind"] == "plugin_error"
+        def refuse(view, params):
+            return {"problems": ["输入不合法"]}
+
+        failed = _run(impl=boom, plugins=[_binding(EXTENSION_OP_BEFORE)])
+        rejected = _run(impl=refuse, plugins=[_binding(EXTENSION_OP_BEFORE)])
+        assert failed.plugin_trace[0].status == "failed"
+        assert failed.plugin_trace[0].error_kind == "plugin_error"
+        assert rejected.plugin_trace[0].status == "rejected"
+        assert rejected.plugin_trace[0].error_kind is None
 
 
 # ============================================================
@@ -285,8 +288,8 @@ class TestTheBoxLevelPluginHangsOnNoHop:
         )
         assert task_run.plugin_trace[0].op_id is None
 
-    def test_the_box_level_facts_land_on_the_top_level(self):
-        """落盘时盒级插件**不在任何一跳上**（`op_id` 为 null）"""
+    def test_the_box_level_fact_has_no_op_id(self):
+        """盒级插件挂在 task run 上时没有 `op_id`"""
         task_run = _task_run()
         task_run.plugin_trace.append(
             __import__("runtime.models", fromlist=["PluginExecution"]).PluginExecution(
@@ -294,39 +297,59 @@ class TestTheBoxLevelPluginHangsOnNoHop:
                 status="completed", op_id=None,
             )
         )
-        record = task_run_to_record(task_run, box_id="some_box")
-        assert len(record["plugin_trace"]) == 1, record
-        assert record["plugin_trace"][0]["id"] == "queen_escalation"
-        assert record["plugin_trace"][0]["op_id"] is None
+        assert len(task_run.plugin_trace) == 1
+        assert task_run.plugin_trace[0].id == "queen_escalation"
+        assert task_run.plugin_trace[0].op_id is None
 
 
 # ============================================================
-# 四、旧记录不许被编造
+# 四、五张表不记录插件轨迹（读模型里没有这个键）
 # ============================================================
 
 
-class TestTheOldRecordsAreNotFabricated:
-    def test_a_record_without_the_field_reads_as_no_plugins(self):
-        """加这批之前落盘的记录没有插件字段 → 读起来是「没挂插件」，不是炸
+class TestTheReadModelDoesNotRecordPluginTrace:
+    @requires_pg
+    def test_a_read_model_record_has_no_plugin_trace_key(self, pg_service):
+        """五张表不记录插件轨迹：读模型的记录里没有 `plugin_trace` 键
 
-        跟 `has_trace` 同一族纪律：没轨迹时画一串「未执行」等于编造那次运行。
+        「未记录」不是「没跑」——看板据此显示「未记录」，不编造一条空轨迹。
         """
-        old_record = {
-            "task_run_id": "x", "box_id": "b",
-            "op_trace": [{"op_id": "op1", "status": "completed"}],
-        }
-        # 看板的组装路径：缺字段时取不到 → 空列表
-        plugins = old_record.get("plugin_trace") or []
-        assert plugins == []
+        from kanban.read_model import build_dashboard
+        from kanban.trigger import trigger_task_direct
+        from runtime.persistence import RuntimeReadModel
 
-    def test_a_new_record_always_has_the_field(self):
-        """新落盘的记录**一定有**这个字段（形状固定）"""
-        task_run, record = _run(
+        result = trigger_task_direct(
+            biz_source="human",
+            biz_type="sample_batch",
+            biz_id="PLUGIN-1",
+            task_type="sample_job",
+            task_name="插件轨迹读模型",
+            task_content="插件轨迹读模型",
+            box_id="sample_box",
+            box_task="handle_sample_request",
+            payload={"sample_id": "s1", "kind": "generic"},
+            execute=True,
+            service=pg_service,
+        )
+        read_model = RuntimeReadModel(pg_service.database, pg_service.artifact_store)
+        record = read_model.get_run_record(result["order"]["order_id"])
+        assert record is not None
+        assert "plugin_trace" not in record, "五张表不记录插件轨迹——缺键表示未记录"
+
+        trail = build_dashboard(read_model)["op_trails"][0]
+        assert trail["has_plugin_trace"] is False
+        assert trail["plugins"] == []
+
+    def test_the_runtime_object_always_has_a_plugin_trace_list(self):
+        """TaskRun 上的 `plugin_trace` 恒为列表（形状固定，不是可选字段）"""
+        task_run = _task_run()
+        assert task_run.plugin_trace == []
+        ran = _run(
             impl=lambda view, params: None,
             plugins=[_binding(EXTENSION_OP_BEFORE)],
         )
-        assert "plugin_trace" in record
-        assert isinstance(record["plugin_trace"], list)
+        assert isinstance(ran.plugin_trace, list)
+        assert len(ran.plugin_trace) == 1
 
 
 # ============================================================
@@ -336,11 +359,11 @@ class TestTheOldRecordsAreNotFabricated:
 
 class TestTheFactAgreesWithTheRun:
     def test_a_rejected_gate_stops_the_run(self):
-        """闸说不行 → 履约中止，而记录里那条事实是 `rejected`"""
+        """闸说不行 → 履约中止，而 task run 上那条事实是 `rejected`"""
         def refuse(view, params):
             return {"problems": ["输入不合法"]}
 
-        task_run, record = _run(
+        task_run = _run(
             impl=refuse,
             plugins=[_binding(EXTENSION_OP_BEFORE)],
         )

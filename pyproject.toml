@@ -41,7 +41,7 @@ packages = [
     "core",
     "boxes",
     "runtime",
-    # runtime 持久化层（五张表迁移、仓储、CAS、旧 JSONL 只读视图）。
+    # runtime 持久化层（五张表迁移、仓储、只读查询层、CAS）。
     "runtime.persistence",
     # **access 也要装**：接入面（对外调用门面）已经是独立的一层，
     # 漏了 → 装出来的环境里没有接入面，外部调用方 import 不到。

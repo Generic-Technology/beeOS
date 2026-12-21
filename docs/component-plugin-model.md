@@ -19,7 +19,7 @@
 | 装配器**编译**出运行时认识的东西（`Operation` 列表 + `Beeline` + `BeeBoxDefinition`），盒子不再手写 `Operation` | `core/scaffold.py` 的组装段 |
 | `Operation` **还有一条手写路径**：夹具盒手写 `Operation`（多个测试文件在用），另有多处测试直接构造 `Operation(...)` | `tests/fixtures/sample_box/beeline.py` |
 | **实现不进 `Operation`**：handler 走盒子给的 `HandlerRunner` 表，`Operation` 里只有 `type` | `runtime/runner.py` / `core/beeline_models.py` |
-| **`Operation` 必须可序列化**：作业路线要落盘、要导出 JSON 做差分比对 | `runtime/store.py` / 差分脚本 |
+| **`Operation` 必须可序列化**：接口输出与组件清单要走 `to_jsonable` 转 JSON（履约单落库存的是 `beeline_id` / `beeline_version` 引用） | `core/beeline_models.py`、`runtime/service.py`（`to_jsonable`） |
 | 「幂等 / 留产物」这件事**活在两层**：声明层 `Component.idempotency` / `Component.leaves_artifact` → 装配器拷贝 → 运行时层 `Operation.idempotency` / `Operation.leaves_artifact` | `core/scaffold.py` / `core/beeline_models.py` |
 | 运行时**读它**：重试判据读 `Operation.idempotency`，「留没留东西」读 `Operation.leaves_artifact` | `runtime/executor.py` |
 | 体检台在「任务与路线」中逐步展示作业路线的 `leaves_artifact` | `workshop/views.py`、`frontend/src/Workshop.tsx` |
@@ -554,7 +554,7 @@ core 校验每一次登记：参数模型给了吗、宿主约束写了吗、
 - **Runtime 只用装配结果**（那份**冻结的快照**），**不重新查全局注册表**。
 
 **为什么实现不进 `Operation`**：`Operation` 必须**可序列化**
-（作业路线要落盘、要导出 JSON 做差分比对）。
+（履约单只落 `beeline_id` / `beeline_version` 引用，接口输出与组件清单走 `to_jsonable` 转 JSON）。
 所以绑定里放**实现键**，实现本体跟 handler 一样走**盒子给的表**——
 `HandlerRunner` 已经解决过同一个问题，照抄它的形状就行。
 
@@ -926,7 +926,7 @@ runtime 是**执行**（真的把它做出来）。通用重试、审计这类�
     → **M8 已落地**（2026-12-02，M8-A 声明与递归装配 + M8-B 执行器递归；
     见 §1.1.2 与 §14）。
 14. **不把插件实现塞进 `Operation`。** `Operation` 必须可序列化
-    （落盘 + 导出 JSON 做差分）；实现跟 handler 一样走盒子给的表（§4.5）。
+    （接口输出走 `to_jsonable` 转 JSON）；实现跟 handler 一样走盒子给的表（§4.5）。
 15. **不把「插件不能改宿主数据」说成绝对保证。**
     深拷贝只挡住「通过传入视图直接改」（§4.6.3）。
 
@@ -1402,7 +1402,7 @@ M7 把第三种形状补上，并给「这一跳最多花多久」一个答案�
               ↓
          验收（runtime/acceptance.py）← 判据 + 升级决策
               ↓
-         落盘（编排层 kanban/trigger.py）← 唯一宣布交付的地方
+         落盘（runtime/service.py 写五张表；投料口 kanban/trigger.py）← 唯一宣布交付的地方
 ```
 
 **`BeelineExecutor.execute()` 是机制（跑一条作业路线），不是履约入口**——
@@ -1456,15 +1456,15 @@ M7 把第三种形状补上，并给「这一跳最多花多久」一个答案�
 | `op.around` 包住**整跳**（含它内部的所有尝试）；它拿得到 `observe` 回调（只加事实，不改产出、不改状态） | `runtime/executor.py:427-470` |
 | 插件**崩了 / 契约违反** → `PluginFailure` → `abort_on_plugin_failure`：状态按阶段落（途中 → `partially_completed` / `failed`；走完 → `failed`）+ 事件流记一条 `plugin_failure` | `runtime/plugins.py:592-637` |
 | 准入**拒绝**（verdict 有问题）→ `PluginRejected` → 履约中止，**不进重试**（重试只会再拒一次） | `runtime/executor.py:407-425, 640-660` |
-| **事件流不落盘**：store 只在内存里读它算 `error_kind` / `error_reason` | `runtime/store.py:100-118` |
-| 落盘的 `op_trace` 只有 op_id / status / error / error_kind / started_at / finished_at | `runtime/store.py:132-143` |
-| 落盘的记录里**现已包含 `plugin_trace`**（执行事实：这次真的跑了哪些插件，平铺、每条带 `op_id`，`op_id=null` 为盒级） | `runtime/store.py:170-174`、`runtime/models.py:432` |
-| 看板拿到的 `op_trails` 除 ops / declared_ops / subject_ref / subject_kind / has_trace 外，还返回 `components` / `plugins` / `has_plugin_trace` | `kanban/web.py:396-408` |
+| **事件流不落盘**：读模型从履约单的 `failure`（`order_ext_json`）与失败的过程记录推 `error_kind` / `error_reason` | `runtime/persistence/read_model.py:278-295` |
+| 读模型给出的 `op_trace` 只有 op_id / status / error / error_kind / started_at / finished_at | `runtime/persistence/read_model.py:266-276` |
+| 五张表**不记录插件轨迹**：执行事实留在运行期的 `TaskRun.plugin_trace`（平铺、每条带 `op_id`，`op_id=null` 为盒级）；读模型的记录里没有 `plugin_trace` 键 | `runtime/models.py:414`、`runtime/persistence/read_model.py:17` |
+| 看板拿到的 `op_trails` 除 ops / declared_ops / subject_ref / subject_kind / has_trace 外，还返回 `components` / `plugins` / `has_plugin_trace` | `kanban/read_model.py:257-277` |
 | `declared_beeline_ops` 给的是**声明的 op 链**（一串 op_id），从盒子自己的 beeline 读，不从落盘轨迹反推 | `kanban/trigger.py:419-433` |
 | 生产代码里登记了 **5 个插件类型**（watchdog、queen、wms_design ×2、receipt ×1） | `runtime/watchdog.py:137`、`runtime/queen.py:262`、`boxes/wms_design/plugins.py:186,265`、`boxes/receipt/plugins.py:153` |
 | **8 只盒子声明了盒级插件**（共 10 条 `PluginSpec`：8 条 `queen_escalation` + 2 条 `box.verify`，后者在 wms_design 与 receipt） | `boxes/*/definition.py` |
 | **跳级插件只有 2 处**（receipt 的 watchdog → `op.around`；wms_design 的一个 → `op.after`） | `boxes/receipt/beeline.py:61`、`boxes/wms_design/beeline.py:159` |
-| 落盘纪律的老规矩：op_trace **只存事实，不存 output**（产出本体里已经有了，抄两份就是两份事实） | `runtime/store.py:130` |
+| 落盘纪律的老规矩：op_trace **只存事实，不存 output**（产出本体里已经有了，抄两份就是两份事实；过程记录行只有 `op_status` / `error_code` / `error_msg`，产出另走结果记录） | `runtime/persistence/read_model.py:266-276` |
 | **op 记录是在重试循环里创建的**，而 `per_call` 的准入闸跑在循环**外面** → **被闸拦下的那一跳压根没有 op 记录** | `runtime/executor.py:640`（闸）vs `:680`（建记录） |
 | 事件流里只有 `plugin_failure`（插件崩了），**「闸说不行」连事件都没有** | `runtime/plugins.py:612` |
 
@@ -1566,7 +1566,7 @@ op 记录是在重试循环里创建的，而 `per_call` 的准入闸跑在循�
   不是「插件自己花了多久」。把它记成插件耗时 = **换个名字说另一件事**。
   这一跳花了多久，`op_trace` 里的 `started_at` / `finished_at` 已经答了。
 
-### 13.3 记录形状（落盘）
+### 13.3 记录形状（历史形状：旧 JSONL 记录；五张表不落 `plugin_trace`）
 
 ```jsonc
 {
@@ -1648,7 +1648,7 @@ requirement  req_set_nl_432b9da8
 
 | 批 | 做什么 | 动哪 | 守卫（必须同时补） |
 | --- | --- | --- | --- |
-| **B1** | 插件执行事实落盘 | `runtime/models.py`（`PluginExecution` + `TaskRun.plugin_trace`）+ `runtime/executor.py` / `runtime/plugins.py` / `runtime/finalize.py` / `kanban/trigger.py`（记事实）+ `runtime/store.py`（落盘） | ① 真跑一次带插件的履约，断言落盘记录里有它<br>② **闸拦下的那一跳没有 op 记录，事实不许跟着丢**<br>③ `rejected` 与 `failed` 分得开<br>④ 同一插件调多次 → 一条事实、`calls` 累加、status 取最坏<br>⑤ 旧记录（没这字段）读起来不炸、不编造 |
+| **B1** | 插件执行事实（运行期，不落五张表） | `runtime/models.py`（`PluginExecution` + `TaskRun.plugin_trace`）+ `runtime/executor.py` / `runtime/plugins.py` / `runtime/finalize.py` / `kanban/trigger.py`（记事实）；旧 `runtime/store.py` 的落盘已随第 3 步删除 | ① 真跑一次带插件的履约，断言 `TaskRun.plugin_trace` 里有它<br>② **闸拦下的那一跳没有 op 记录，事实不许跟着丢**<br>③ `rejected` 与 `failed` 分得开<br>④ 同一插件调多次 → 一条事实、`calls` 累加、status 取最坏<br>⑤ 旧记录（没这字段）读起来不炸、不编造 |
 | **B3** | 组件层显式化（声明面） | `kanban/trigger.py`（组件清单）+ `kanban/web.py` | ① 声明链与执行链分得开（没跑到的组件显示「未执行」）<br>② 声明只从盒子自己的 beeline 读 |
 | **B2** | 看板三层展示 | `kanban/web.py`（右栏那张卡） | ① node 里真跑渲染函数，断言三层结构<br>② 插件层默认收起<br>③ 旧记录显示成「没挂插件」 |
 | **B4** | M8 之后：复合组件进这条链 | 另开一批 | —— |

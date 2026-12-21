@@ -74,7 +74,7 @@ bounded 的含义是业务责任边界：
   `TaskRunIdentity` 里的 `release_id` / `runtime_id` / `instance_id` 是记录用的字符串标签
   （当前分别为 `box_id@vN`、`runtime_kanban`、`instance_kanban`）。
 - **执行在进程内完成**：`kanban/trigger.py` 校验投料 → `runtime/executor.py` 按 beeline 执行 →
-  `runtime/acceptance.py` 验收 → `runtime/store.py` 追加 JSONL 记录。
+  `runtime/acceptance.py` 验收 → `runtime/service.py` 写入 PostgreSQL 五张表。
 
 ```mermaid
 flowchart LR
@@ -584,7 +584,7 @@ b.get_start_operations()                         # 入口 ops
 | `plugin_trace` | 插件执行事实（三态 `completed` / `rejected` / `failed`，按 `op_id` 或盒级）|
 
 **触发流程**：`kanban/trigger.py` 校验 box / task_type / 投料形状 → `create_task_run`（`triggered`）→
-执行器按 beeline 执行 → 验收 → `runtime/store.py` 追加落盘。当前同步执行。
+执行器按 beeline 执行 → 验收 → `runtime/service.py` 写入 PostgreSQL 五张表。当前同步执行。
 
 ### 4.3 版本引用
 
@@ -657,7 +657,7 @@ b.get_start_operations()                         # 入口 ops
   `partially_completed` 还是 `failed`；`timeout_seconds` 是整跳时间预算，到期不再开新尝试。
 - 其他机制模块：`runtime/contract.py`（投料结构契约闸）、`runtime/handoff.py`（盒间接力）、
   `runtime/finalize.py`（产出定案：形状闸 + 盒级核验）、`runtime/plugins.py`（插件执行机制）、
-  `runtime/resume.py`（等待恢复）、`runtime/store.py`（JSONL 持久化）。
+  `runtime/service.py`（持久化受理 / 执行 / 判定 / 接管）。
 
 ### 5.4 验收与人工等待
 
@@ -665,7 +665,7 @@ b.get_start_operations()                         # 入口 ops
 - 失败且命中 `escalate` 时由 queen 决策；`human_review` 使履约停在 `waiting_external`，
   `pending_external` 记录等待内容。
 - 人工判定通过 `POST /api/orders/{order_id}/decision` 进入 `runtime/service.py::decide_order`，
-  记录决定并继续/结束履约（旧 `/api/runs/{id}/decision` + `runtime/resume.py` 已废弃，待删除）。外部系统回调分支尚未实现。
+  记录决定并继续/结束履约（旧 `/api/runs/{id}/decision` 与 `runtime/resume.py` 已删除）。外部系统回调分支尚未实现。
 - `rollback` 与补偿动作尚未实现。
 
 ### 5.5 Queen 的自治边界

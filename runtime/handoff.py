@@ -85,7 +85,7 @@ def assemble_handoff(
         handoff: {目标投料字段名: 上游 task_run_id}
         task_schema: 目标盒子的投料 schema
         schemas: 目标盒子的全部 schemas（用来解析 ref:）
-        get_run: 取上游履约记录的函数（通常是 store.get_run）
+        get_run: 取上游履约记录的函数（返回 {status, artifact}）
 
     Returns:
         新的投料 dict

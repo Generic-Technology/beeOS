@@ -13,22 +13,15 @@
 2. **失败但查无此事**
    executor 的 try 只包着 `runner.run(op)`；链上别的几处异常
    （`_pick_next` 的 when、`dict(op_output)`、非法状态转移）
-   会冒到 trigger.py，**直接跳过 store.append** →
+   会冒到调用方，**直接跳过落盘** →
    这次履约在看板里根本不存在。
    → 守卫 4：任何异常路径都要落成一条 failed 记录。
-
-3. **看板看不见别的进程写的记录**
-   store 构造时全量载入一次，之后只读内存缓存 →
-   看板陈旧、`get_run` 找不到上游 run → **假失败**。
-   → 守卫 5~6：外部写入要看得见，坏行要计数。
 
 **每条守卫都必须能独立触发它要守的那个失败**：
 别的闸先拦下来 = 这条守卫不承重。所以每条都带注入。
 """
 from __future__ import annotations
 
-import json
-from pathlib import Path
 from typing import Any
 
 import httpx
@@ -41,7 +34,6 @@ from runtime.llm import (
     _backoff_delay,
     complete,
 )
-from runtime.store import TaskRunStore
 
 
 # ============================================================
@@ -269,151 +261,3 @@ def test_executor_records_failure_when_op_raises():
     assert op.error_kind == "llm_parse", (
         f"解析类失败应归因为 llm_parse，实际 {op.error_kind}"
     )
-
-
-# ============================================================
-# 4) store：外部写入看得见 + 坏行不静默
-# ============================================================
-
-def test_store_sees_records_written_by_another_process(tmp_path):
-    """**别的进程写的记录要看得见**
-
-    **注入**：直接往文件里追加一行（模拟链脚本在另一个进程写），
-    然后用**同一个 store 实例**去读 —— 必须读得到。
-    """
-    path = tmp_path / "runs.jsonl"
-    store = TaskRunStore(path)
-    assert store.get_run("ext-1") is None
-
-    with path.open("a", encoding="utf-8") as f:
-        f.write(json.dumps({
-            "task_run_id": "ext-1", "box_id": "b", "created_at": "2026-01-01",
-            "status": "completed",
-        }) + "\n")
-
-    assert store.get_run("ext-1") is not None, \
-        "别的进程写的记录读不到 → 看板陈旧 + 交接假失败"
-
-
-def test_store_counts_corrupt_lines(tmp_path):
-    """**坏行要计数，不能静默吞掉**
-
-    静默吞掉的代价是「少了一条记录，没人知道」。
-    """
-    path = tmp_path / "runs.jsonl"
-    path.write_text(
-        json.dumps({"task_run_id": "ok-1", "box_id": "b", "created_at": "2026-01-01"})
-        + "\n"
-        + "{这不是合法 JSON\n"
-        + json.dumps({"task_run_id": "ok-2", "box_id": "b", "created_at": "2026-01-02"})
-        + "\n",
-        encoding="utf-8",
-    )
-
-    store = TaskRunStore(path)
-
-    assert store.corrupt_lines == 1, f"坏行没被计数：{store.corrupt_lines}"
-    assert store.get_run("ok-1") is not None
-    assert store.get_run("ok-2") is not None
-
-
-def test_store_write_is_flushed_to_disk(tmp_path):
-    """**写完立刻落盘**（append 之后文件里就有那一行）
-
-    这条守住「写时同步落盘（保证持久性）」这个承诺：
-    模块头写了它，就得兑现。光 close() 只是交给页缓存，断电会丢。
-    """
-    from core.beeline_models import Bee, Beeline, Operation
-    from runtime.models import create_task_run
-
-    path = tmp_path / "runs.jsonl"
-    store = TaskRunStore(path)
-
-    beeline = Beeline(
-        id="b1", version=1, description="x",
-        operations=[Operation(op_id="op1", type="noop", input_from="external",
-                              input="s_in", output="s_out", bee=Bee(type="t"))],
-    )
-    task_run = create_task_run("o", "i", "c", "r", "b1", 1, "rt", "in")
-
-    store.append(task_run, box_id="b")
-
-    text = path.read_text(encoding="utf-8").strip()
-    assert text, "落盘文件是空的"
-    assert json.loads(text.splitlines()[0])["task_run_id"] == task_run.identity.task_run_id
-
-
-# ============================================================
-# 5) 视图（view）：过滤后的快照，不能被磁盘重读破坏
-# ============================================================
-
-def test_view_can_be_read_without_crashing(tmp_path):
-    """**view() 出来的对象要能正常读**
-
-    **注入**：view() 用 `TaskRunStore.__new__` 造对象（不走 __init__），
-    少一个状态字段就是一个「读的时候才炸」的暗雷。
-    实测：refresh 挪进读路径后，view 出来的对象一调 list_recent
-    就 AttributeError → 看板整个请求 500（连接被关闭）。
-    """
-    path = tmp_path / "runs.jsonl"
-    store = TaskRunStore(path)
-    store._cache = [
-        {"task_run_id": "a1", "box_id": "kept", "created_at": "2026-01-01"},
-        {"task_run_id": "a2", "box_id": "hidden", "created_at": "2026-01-02"},
-    ]
-
-    v = store.view({"kept"})
-
-    # 不该炸
-    assert v.list_recent(limit=10) is not None
-    assert v.get_run("a1") is not None
-
-
-def test_view_does_not_get_unfiltered_data_back(tmp_path):
-    """**视图不能被磁盘重读灌回全量数据**
-
-    **这是更危险的一半**：视图装的是「过滤后的子集」，
-    如果它去重读磁盘，过滤就失效了 →
-    **看板会显示未注册盒子的历史记录**（用户没要求隐藏的东西冒出来）。
-
-    **注入**：视图造好之后，往源文件里追加一条别的盒子的记录，
-    再让视图读一次 —— 它**不该**看到那条。
-    """
-    path = tmp_path / "runs.jsonl"
-    store = TaskRunStore(path)
-    store._cache = [
-        {"task_run_id": "a1", "box_id": "kept", "created_at": "2026-01-01"},
-    ]
-
-    v = store.view({"kept"})
-
-    # 源文件变化了（模拟别的进程写了新记录）
-    with path.open("a", encoding="utf-8") as f:
-        f.write(json.dumps({
-            "task_run_id": "a2", "box_id": "hidden", "created_at": "2026-01-02",
-        }) + "\n")
-
-    v.list_recent(limit=10)
-
-    assert v.get_run("a2") is None, \
-        "视图被磁盘重读灌回了未过滤的记录 —— 看板会显示本该隐藏的盒子"
-
-
-def test_source_store_is_refreshed_before_view_is_taken(tmp_path):
-    """**切视图之前，源 store 要先刷到最新**
-
-    否则视图装的是刷新前的旧数据 —— 看板少显示几条记录，
-    而且**没有任何报错**（数据陈旧长得跟「本来就没这些记录」一样）。
-    """
-    path = tmp_path / "runs.jsonl"
-    store = TaskRunStore(path)
-
-    with path.open("a", encoding="utf-8") as f:
-        f.write(json.dumps({
-            "task_run_id": "ext-9", "box_id": "kept", "created_at": "2026-01-03",
-        }) + "\n")
-
-    v = store.view({"kept"})
-
-    assert v.get_run("ext-9") is not None, \
-        "切视图前没刷新 —— 视图装的是旧数据（少显示记录且不报错）"

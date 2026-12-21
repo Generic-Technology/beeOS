@@ -2,8 +2,8 @@
 
 覆盖两类行为契约：
 
-1. 结构契约闸（runtime.contract.validate_payload + trigger_task）
-   - 形状非法在投料口抛 TriggerError，且不产生 TaskRun
+1. 结构契约闸（runtime.contract.validate_payload + RuntimeService 受理）
+   - 形状非法在受理口抛 IntakeError，且不产生任务 / 履约单
    - 空需求集结构上合法（放行到 acceptance）
 2. rejected 归因（RejectionClass）
    - 空输入 / 覆盖不足 / 规则矛盾 / 结构问题四类分流
@@ -14,27 +14,24 @@
 
 from __future__ import annotations
 
-import tempfile
-from pathlib import Path
-
 import pytest
 
 from core.models import FieldDef, SchemaDef
-from kanban.trigger import TriggerError, trigger_task
 from runtime.acceptance import _classify_failure
 from runtime.contract import validate_payload
 from runtime.models import RejectionClass
-from runtime.store import TaskRunStore
+from runtime.persistence.errors import IntakeError
+from tests.pg_support import (  # noqa: F401
+    clean_db,
+    pg_database,
+    pg_service,
+    requires_pg,
+)
 
 
 # ============================================================
 # 1. 结构契约闸
 # ============================================================
-
-
-@pytest.fixture
-def store() -> TaskRunStore:
-    return TaskRunStore(Path(tempfile.mktemp(suffix=".jsonl")))
 
 
 def _requirement_set_schema() -> SchemaDef:
@@ -138,32 +135,56 @@ class TestContractGate:
         assert validate_payload({"kind": 123}, schema)
 
 
+def _intake(service, payload: dict, *, box_id: str = "sample_box", execute: bool = False):
+    return service.intake_direct(
+        biz_source="human",
+        biz_type="sample_batch",
+        biz_id=f"CONTRACT-{payload.get('sample_id', 'x')}",
+        task_type="sample_job",
+        task_name="契约闸测试",
+        task_content="契约闸测试",
+        box_id=box_id,
+        box_task="handle_sample_request",
+        payload=payload,
+    )
+
+
+def _read_model(service):
+    from runtime.persistence import RuntimeReadModel
+
+    return RuntimeReadModel(service.database, service.artifact_store)
+
+
+@requires_pg
 class TestIntakeRejectsBeforeFulfillment:
-    """结构非法的投料在 create_task_run 之前就被拦——不产生 TaskRun"""
+    """结构非法的投料在开出履约单之前就被拦——不产生任务 / 履约单"""
 
-    def test_bad_payload_raises_and_creates_nothing(
-        self, store: TaskRunStore, sample_box_registered
-    ):
-        with pytest.raises(TriggerError, match="violates task_schema"):
-            trigger_task(
-                sample_box_registered, "handle_sample_request",
-                {"kind": "k"}, store,   # 缺 required 的 sample_id
-            )
-        assert store.list_recent() == []
-
-    def test_unknown_box_raises(self, store: TaskRunStore):
-        with pytest.raises(TriggerError, match="unknown box_id"):
-            trigger_task("no_such_box", "handle_sample_request", {}, store)
-        assert store.list_recent() == []
-
-    def test_a_valid_payload_passes_the_gate(self, store: TaskRunStore, sample_box_registered):
-        """形状合法 → 放行到履约 → 留下一条记录"""
-        r = trigger_task(
-            sample_box_registered, "handle_sample_request",
-            {"sample_id": "s1", "kind": "k"}, store,
+    def test_bad_payload_raises_and_creates_nothing(self, pg_service):
+        with pytest.raises(IntakeError, match="不合结构契约") as exc:
+            _intake(pg_service, {"kind": "k"})  # 缺 required 的 sample_id
+        assert "sample_id" in str(exc.value), (
+            f"报错没点名缺的是哪个字段：{exc.value}"
         )
-        assert r["acceptance_status"] == "accepted"
-        assert len(store.list_recent()) == 1
+        read_model = _read_model(pg_service)
+        assert read_model.list_tasks() == []
+        assert read_model.list_run_records() == []
+
+    def test_unknown_box_raises(self, pg_service):
+        with pytest.raises(IntakeError, match="unknown box_id"):
+            _intake(pg_service, {"sample_id": "s1", "kind": "k"}, box_id="no_such_box")
+        read_model = _read_model(pg_service)
+        assert read_model.list_tasks() == []
+        assert read_model.list_run_records() == []
+
+    def test_a_valid_payload_passes_the_gate(self, pg_service):
+        """形状合法 → 放行到履约 → 留下一条记录"""
+        intake = _intake(pg_service, {"sample_id": "s1", "kind": "k"})
+        order_id = intake["order"]["order_id"]
+        pg_service.execute_order(order_id)
+        record = _read_model(pg_service).get_run_record(order_id)
+        assert record is not None
+        assert record["acceptance_status"] == "accepted"
+        assert len(_read_model(pg_service).list_run_records()) == 1
 
 
 # ============================================================
@@ -221,24 +242,20 @@ class TestRejectionClassification:
         ) == RejectionClass.STRUCTURAL
 
 
+@requires_pg
 class TestAcceptanceOutcomeCarriesReason:
-    def test_accepted_has_no_rejection_class(
-        self, store: TaskRunStore, sample_box_registered
-    ):
-        r = trigger_task(
-            sample_box_registered, "handle_sample_request",
-            {"sample_id": "s1", "kind": "k"}, store,
-        )
-        assert r["acceptance_status"] == "accepted"
-        assert r["rejection_class"] is None
+    def test_accepted_has_no_rejection_class(self, pg_service):
+        intake = _intake(pg_service, {"sample_id": "s1", "kind": "k"})
+        order_id = intake["order"]["order_id"]
+        pg_service.execute_order(order_id)
+        record = _read_model(pg_service).get_run_record(order_id)
+        assert record["acceptance_status"] == "accepted"
+        assert record["rejection_class"] is None
 
-    def test_acceptance_status_persisted_to_store(
-        self, store: TaskRunStore, sample_box_registered
-    ):
-        trigger_task(
-            sample_box_registered, "handle_sample_request",
-            {"sample_id": "s1", "kind": "k"}, store,
-        )
-        rec = store.list_recent()[0]
+    def test_acceptance_status_persisted_to_store(self, pg_service):
+        intake = _intake(pg_service, {"sample_id": "s1", "kind": "k"})
+        order_id = intake["order"]["order_id"]
+        pg_service.execute_order(order_id)
+        rec = _read_model(pg_service).get_run_record(order_id)
         assert rec["acceptance_status"] == "accepted"
         assert rec.get("rejection_class") is None

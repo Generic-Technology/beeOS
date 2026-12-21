@@ -19,13 +19,11 @@ WAITING_EXTERNAL / REJECTED。
 另外两条：
 
 - 履约层的终态要跟验收结果对齐（以前「没交付」的履约写着 completed）
-- 人给判定之后，这次履约能**接回去**（resume），且放行不抹掉没过的判据
+- 人给判定之后的接回与留痕由 `runtime/service.py` 的判定路径覆盖（见 test_runtime_service）
 """
 
 from __future__ import annotations
 
-import json
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -41,8 +39,6 @@ from runtime.models import (
     TaskRunStatus,
     create_task_run,
 )
-from runtime.resume import ResumeError, resume_waiting_run
-from runtime.store import TaskRunStore
 
 
 # ============================================================
@@ -300,145 +296,3 @@ class TestWaitingExternal:
                 task_run, _evaluation(action="escalate", queen_decision=decision),
             )
             assert task_run.status == TaskRunStatus.REJECTED, decision
-
-    def test_a_person_can_answer_and_the_run_continues(self, tmp_path: Path):
-        """等人判定 → 人给了说法 → 这次履约接回去（不是永远停着）"""
-        store = TaskRunStore(path=tmp_path / "runs.jsonl")
-        task_run = self._parked_run()
-        store.append(
-            task_run, box_id="sample_box",
-            acceptance_status="rejected",
-            acceptance_detail=[{
-                "metric": "review_coverage", "outcome": "failed", "passed": False,
-            }],
-        )
-        record = resume_waiting_run(store, task_run.identity.task_run_id, "approve", "人看过")
-        assert record["status"] == "completed"
-        assert record["acceptance_status"] == "accepted"
-
-    def test_an_approval_does_not_erase_the_failed_rule(self, tmp_path: Path):
-        """**人工放行 ≠ 判据过了**
-
-        放行了哪条没过、谁放的、为什么——都要留痕。
-        「人放行了」和「判据过了」混成一件就是造假信号。
-        """
-        store = TaskRunStore(path=tmp_path / "runs.jsonl")
-        task_run = self._parked_run()
-        store.append(
-            task_run, box_id="sample_box",
-            acceptance_status="rejected",
-            acceptance_detail=[{
-                "metric": "review_coverage", "outcome": "failed", "passed": False,
-            }],
-        )
-        record = resume_waiting_run(store, task_run.identity.task_run_id, "approve", "人看过")
-        decision = record["human_decision"]
-        assert decision["decision"] == "approve"
-        assert "review_coverage" in decision["overridden_rules"]
-        assert decision["note"] == "人看过"
-        # 没过的那条判据**还在**明细里
-        assert any(
-            row.get("metric") == "review_coverage"
-            and row.get("outcome") == "failed"
-            for row in record["acceptance_detail"]
-        )
-
-    def test_rejecting_keeps_the_run_rejected(self, tmp_path: Path):
-        store = TaskRunStore(path=tmp_path / "runs.jsonl")
-        task_run = self._parked_run()
-        store.append(task_run, box_id="b", acceptance_status="rejected")
-        record = resume_waiting_run(store, task_run.identity.task_run_id, "reject", "不行")
-        assert record["status"] == "rejected"
-        assert record["acceptance_status"] == "rejected"
-
-    def test_only_a_waiting_run_can_be_answered(self, tmp_path: Path):
-        """别的状态不许接回去——否则就是随便改历史"""
-        store = TaskRunStore(path=tmp_path / "runs.jsonl")
-        task_run = create_task_run("o", "i", "c", "r", "b", 1, "rt", "in")
-        task_run.transition_to(TaskRunStatus.RUNNING, reason="x")
-        task_run.transition_to(TaskRunStatus.COMPLETED, reason="x")
-        store.append(task_run, box_id="b", acceptance_status="accepted")
-        with pytest.raises(ResumeError):
-            resume_waiting_run(store, task_run.identity.task_run_id, "approve", "")
-
-    def test_an_unknown_decision_is_refused(self, tmp_path: Path):
-        store = TaskRunStore(path=tmp_path / "runs.jsonl")
-        task_run = self._parked_run()
-        store.append(task_run, box_id="b", acceptance_status="rejected")
-        with pytest.raises(ResumeError):
-            resume_waiting_run(store, task_run.identity.task_run_id, "随便", "")
-
-    def test_the_latest_record_wins(self, tmp_path: Path):
-        """同一次履约追加了新记录 → 取**最新**那条（当前状态）"""
-        store = TaskRunStore(path=tmp_path / "runs.jsonl")
-        task_run = self._parked_run()
-        store.append(task_run, box_id="b", acceptance_status="rejected")
-        run_id = task_run.identity.task_run_id
-        assert store.get_run(run_id)["status"] == "waiting_external"
-        resume_waiting_run(store, run_id, "approve", "行")
-        assert store.get_run(run_id)["status"] == "completed"
-
-
-# ============================================================
-# 5) 履约层的终态 = 交付了没有
-# ============================================================
-
-
-class TestTheRunStatusAnswersDelivery:
-    def test_a_rejected_delivery_is_not_recorded_as_completed(self, sample_box_registered):
-        """一次没交付的履约，履约层不能写「跑完了」
-
-        线上真跑出来过：status=completed + acceptance_status=rejected。
-        读者看到「completed」根本不知道这次成没成。
-        """
-        from kanban.trigger import trigger_task
-
-        store = TaskRunStore(path=Path("/tmp/beeos_states_probe.jsonl"))
-        result = trigger_task(
-            sample_box_registered, "handle_sample_request",
-            {"sample_id": "s1", "kind": "generic"}, store,
-        )
-        assert result["status"] in ("completed", "rejected", "failed")
-        if result["acceptance_status"] == "accepted":
-            assert result["status"] == "completed"
-        else:
-            assert result["status"] != "completed", (
-                "验收没过，履约层却写着 completed"
-            )
-
-    def test_the_record_says_what_the_acceptance_says(
-        self, tmp_path: Path, sample_box_registered
-    ):
-        """记录里两个状态都要在——读者不用猜"""
-        from kanban.trigger import trigger_task
-
-        store = TaskRunStore(path=tmp_path / "runs.jsonl")
-        trigger_task(
-            sample_box_registered, "handle_sample_request",
-            {"sample_id": "s1", "kind": "generic"}, store,
-        )
-        record = store.list_recent()[-1]
-        assert record["status"] in (
-            "completed", "rejected", "failed", "partially_completed",
-        )
-        assert record["acceptance_status"] in (
-            "accepted", "rejected", "compensating_acceptance",
-        )
-
-    def test_the_judgement_detail_is_stored_not_just_returned(
-        self, tmp_path: Path, sample_box_registered
-    ):
-        """**判据明细要落盘**——不能只活在 HTTP 响应里"""
-        from kanban.trigger import trigger_task
-
-        store = TaskRunStore(path=tmp_path / "runs.jsonl")
-        trigger_task(
-            sample_box_registered, "handle_sample_request",
-            {"sample_id": "s1", "kind": "generic"}, store,
-        )
-        record = store.list_recent()[-1]
-        detail = record["acceptance_detail"]
-        assert detail, "判据明细没落盘——历史记录里查不到为什么判红"
-        for row in detail:
-            assert row.get("metric"), f"明细行没有判据名：{row}"
-            assert row.get("outcome") in ("passed", "failed", "not_applicable")

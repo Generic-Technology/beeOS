@@ -26,7 +26,7 @@ from kanban.trigger import (
 
 
 def _aggregate_metrics(records: list[dict[str, Any]]) -> dict[str, Any]:
-    """与旧 `TaskRunStore.aggregate_metrics` 同口径的聚合统计"""
+    """看板顶层聚合统计（总数 / 通过率 / 平均时长）"""
     total = len(records)
     if total == 0:
         return {"total": 0}
@@ -120,7 +120,7 @@ def build_dashboard(
 ) -> dict[str, Any]:
     """生成看板 JSON 数据（五张表只读查询层）
 
-    与旧 `kanban.web.dashboard_data(store)` 返回同一形状；只展示已注册
+    返回 `/api/data` 的载荷形状；只展示已注册
     盒子（BOX_REGISTRY），未注册盒子的历史履约不进入看板。
     `task_ref` = 选中某件任务时的口径：中间只摆这件任务涉及的盒子，
     右栏只给这件任务的轨迹。

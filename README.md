@@ -108,8 +108,8 @@ flowchart LR
 
 当前 Python 项目版本为 `0.1.0`，接口与声明仍在演进。盒子声明中的 `live` 是项目内部的成熟度标记，不代表生产认证或 SLA 承诺。
 
-- **可本地验证**：契约校验、盒内执行、验收、人工等待与恢复、盒间交接、JSONL 记录、PostgreSQL 五张持久化表（单盒直投、履约单生命周期、过程/结果记录、人工判定接回、故障接管、CAS 对象存储）、看板只读查询层（`/api/data`、`/api/runs/{id}`、`/api/boxes/{id}/artifacts` 与体检台指标读数）、CLI / Web 看板和只读体检台。
-- **生产接入仍需补齐**：Web 看板尚无认证；任务同步执行。新持久化入口在 `/api/tasks`（单盒直投或 `items` 拆解受理）与 `/api/orders/*`，支持 `task_item` 图（`pre_item` 依赖与 `handoff` 盒间接力）；看板只读接口已改读 PostgreSQL 五张表，控制台提交任务与人工判定也已改走 `/api/tasks` 与 `/api/orders/{order_id}/decision`；旧 `/api/trigger`、`/api/structure` 与 `/api/runs/{id}/decision` 服务端仍保留（已废弃，待删除）。请仅在可信本地环境启动体验服务。
+- **可本地验证**：契约校验、盒内执行、验收、人工等待与恢复、盒间交接、PostgreSQL 五张持久化表（单盒直投、履约单生命周期、过程/结果记录、人工判定接回、故障接管、CAS 对象存储）、看板只读查询层（`/api/data`、`/api/runs/{id}`、`/api/boxes/{id}/artifacts` 与体检台指标读数）、CLI / Web 看板和只读体检台。
+- **生产接入仍需补齐**：Web 看板尚无认证；任务同步执行。新持久化入口在 `/api/tasks`（单盒直投或 `items` 拆解受理）与 `/api/orders/*`，支持 `task_item` 图（`pre_item` 依赖与 `handoff` 盒间接力）；看板只读接口读 PostgreSQL 五张表，控制台提交任务与人工判定走 `/api/tasks` 与 `/api/orders/{order_id}/decision`；旧 JSONL 路径（`runtime/store.py`、`runtime/resume.py` 等）及其 HTTP 接口（`/api/trigger`、`/api/structure`、`/api/runs/{id}/decision`）已删除，POST 这些路径返回 404。请仅在可信本地环境启动体验服务。
 - **尚未完成**：补偿反向操作、独立发布与版本实体、第三方盒子安装与隔离、盒子市场及商业认证体系。
 - **业务验证边界**：当前仓库没有已注册的业务盒子，框架自检通过不代表任何具体业务已交付。
 
@@ -151,7 +151,7 @@ python -m kanban.web
 ```bash
 python -m pytest tests/ -q
 npm --prefix frontend test
-python -m kanban.cli
+BEEOS_DATABASE_URL=postgresql://... python -m kanban.cli
 python scripts/new_box.py --help
 ```
 
@@ -226,17 +226,14 @@ Python 测试验证服务与数据契约，Playwright 测试使用构建后的�
   - `plugins.py` — 插件执行机制：扩展点钩子 + 受限视图调用 + 失败按阶段落状态
   - `watchdog.py` — 通用插件「看门狗」（挂在 `op.around` 上：整跳超时就算这一跳没成，只对没有副作用的跳）
   - `finalize.py` — 产出定案后的统一收口：形状闸 + 盒级核验（执行完、交出去之前必过）
-  - `resume.py` — 「等外部」的履约怎么回来（转人工后由人接回去）
   - `images.py` — 图片格式归一（HEIC → JPEG，模型接口才收得下）
-  - `store.py` — TaskRunStore（JSONL 持久化 + 查询，旧 runtime 记录）
-  - `service.py` — 新持久化 runtime 服务：单盒直投、拆解受理（`task_item` 图与就绪调度）、盒间接力、履约单执行、人工判定与接管
+  - `service.py` — 持久化 runtime 服务：单盒直投、拆解受理（`task_item` 图与就绪调度）、盒间接力、履约单执行、人工判定与接管
   - `database.py` — PostgreSQL 连接、按版本迁移、履约单执行互斥锁
   - `repository.py` — 五张持久化表的读写与乐观锁受控更新
   - `read_model.py` — 五张表的看板只读查询层（履约记录 / 任务总览 / 盒子产出）
   - `statuses.py` — 五张表的枚举与内置操作标识
   - `errors.py` — 持久化层异常类型
   - `cas.py` — 内容寻址对象存储（超过 64 KiB 的内容与二进制对象）
-  - `legacy.py` — 旧 JSONL 运行记录的只读历史视图
   - `box_health.py` — 盒子体检台：接受声明作为入参，出每条检查的结论（三态）
   - `llm.py` — LLM 客户端（只管传输与解析，业务提示词由调用方给）
   - `README.md` — 运行时内部机制说明（状态机 / 恢复 / Queen 边界）
@@ -244,10 +241,10 @@ Python 测试验证服务与数据契约，Playwright 测试使用构建后的�
 - **`frontend/`** 是 Web 前端唯一的源码目录。控制台和体检台共用 React、TypeScript 和 Vite，浏览器测试位于 `frontend/tests/`。
 
 - **`kanban/`** — 运行面板（CLI + Web + task 投料口）
-  - `cli.py` — CLI 看板（`python -m kanban.cli`）
+  - `cli.py` — CLI 看板（`python -m kanban.cli`，读取 PostgreSQL 五张表的只读层，需要 `BEEOS_DATABASE_URL`）
   - `web.py` — HTTP 服务（`python -m kanban.web`），提供 JSON API 并托管前端构建产物
   - `read_model.py` — 看板只读视图：把五张表的履约记录聚合成 `/api/data` 载荷
-  - `trigger.py` — 投料口（`BOX_REGISTRY`；`trigger_task_direct` / `trigger_task_plan` 走五张表，`trigger_task` 为旧 JSONL 路径）
+  - `trigger.py` — 投料口与盒子注册表（`BOX_REGISTRY`；`trigger_task_direct` / `trigger_task_plan` 走五张表）
   - `catalog.py` — 把注册表里的材料攒成「一只盒子」（体检台的数据源）
 
 - **`access/`** — 对外接入面（与 `kanban/` / `workshop/` 平级）：
@@ -265,10 +262,9 @@ Python 测试验证服务与数据契约，Playwright 测试使用构建后的�
   - `README.md` — 工作台说明（它和看板的区别 / 三态 / 现在没有什么）
 
 - **`scripts/`** — 部署与校验
-  - `deploy.sh` — 部署上线（同步 → 合并履约历史 → 重启服务 → 线上自检）
+  - `deploy.sh` — 部署上线（同步 → 重启服务 → 线上自检）
   - `new_box.py` — 造一只合规的新盒子（接入新盒子只写业务，不写样板）
   - `_sync_release.py` — 把**提交树**同步到服务器（不带工作区在途改动）
-  - `_merge_run_history.py` — 合并本地与服务器的履约历史（两边会分叉，不能覆盖）
   - `verify_mermaid.py` — 文档里的 mermaid 块渲染校验
   - `standardization_audit.py` — 标准化审计
 
@@ -279,7 +275,7 @@ Python 测试验证服务与数据契约，Playwright 测试使用构建后的�
     `test_layering.py` / `test_intake_contract.py` / `test_metrics.py` /
     `test_scaffold.py`（装配器协议的守卫）/
     `test_new_box_scaffold.py` / `test_subject_ref.py` /
-    `test_work_item_attribution.py` / `test_op_trail.py` /
+    `test_work_item_attribution.py` /
     `test_trail_matches_beeline.py` /
     `test_queen_decision.py` / `test_stub_isolation.py` /
     `test_box_health.py` / `test_box_verify_plugin.py` /
@@ -290,10 +286,10 @@ Python 测试验证服务与数据契约，Playwright 测试使用构建后的�
     `test_queen_escalation_plugin.py` / `test_recursive_composition.py` /
     `test_runtime_persistence.py` / `test_runtime_plugins.py` /
     `test_runtime_service.py` / `test_task_graph.py`
-  - 看板：`test_kanban.py` / `test_web_kanban.py` / `test_task_panel.py` /
+  - 看板：`test_kanban.py` / `test_web_kanban.py` /
     `test_read_model.py` / `test_workshop.py`
   - 部署与文档：`test_docs_match_code.py`（本文档引用的每个路径都真实存在）/
-    `test_sync_release.py` / `test_merge_run_history.py`
+    `test_sync_release.py`
 
   > 这份清单是**导航**，不是契约——真实的条数以
   > `.venv/bin/python -m pytest tests/ -q` 报的为准。

@@ -20,10 +20,8 @@ from kanban.trigger import (
     declared_beeline_components,
     declared_beeline_ops,
 )
-from kanban.web import dashboard_data
 from runtime import BeelineExecutor, create_task_run
 from runtime.runner import HandlerRunner
-from runtime.store import TaskRunStore
 from tests.fixtures.sample_box import get_beeline as get_sample_beeline
 from tests.fixtures.sample_box import get_definition as get_sample_definition
 from tests.fixtures.sample_box.runner import RUNNER as SAMPLE_RUNNER
@@ -188,52 +186,3 @@ def test_a_failed_run_is_a_prefix_of_the_declared_chain():
     assert ran == declared[:2], "失败的轨迹必须是声明链的前缀"
     assert tr.operations["sample_resolve"].status == "failed"
     assert "sample_notify" not in tr.operations
-
-# ---------- 看板数据 ----------
-
-def test_the_dashboard_carries_the_chain_next_to_the_trail(
-    tmp_path: Path, sample_box_registered
-):
-    """看板数据里既有「跑过什么」，也有「应该跑什么」"""
-    store = TaskRunStore(path=tmp_path / "x.jsonl")
-    box = get_sample_definition()
-    beeline = get_sample_beeline()
-    tr = create_task_run(
-        "o", "handle_sample_request", box.result.result_schema,
-        f"{box.id}@v{box.version}", beeline.id, beeline.version, "rt", "in",
-    )
-    tr = BeelineExecutor(SAMPLE_RUNNER).execute(
-        tr, beeline, {"sample_id": "s1", "kind": "generic"}
-    )
-    store.append(tr, box_id=box.id, acceptance_status="accepted")
-
-    data = dashboard_data(store)
-    trail = next(t for t in data["op_trails"] if t["box_id"] == box.id)
-    declared = [op.op_id for op in beeline.operations]
-    assert trail["declared_ops"] == declared
-    # 正常路径（resolved → notify）跑的那 3 跳；声明链含分支上的 escalate
-    assert [o["op_id"] for o in trail["ops"]] == [
-        "sample_classify", "sample_resolve", "sample_notify",
-    ]
-    assert trail["has_trace"] is True
-    # 显式钉住包含关系：轨迹里**不许**出现 beeline 没声明的 op
-    assert {o["op_id"] for o in trail["ops"]} <= set(trail["declared_ops"]), (
-        "轨迹里出现了 beeline 没声明的 op"
-    )
-
-
-def test_a_record_without_a_trail_still_reports_no_trail(
-    tmp_path: Path, sample_box_registered
-):
-    """加落盘之前跑的记录：轨迹为空、has_trace=False"""
-    store = TaskRunStore(path=tmp_path / "y.jsonl")
-    store.append(
-        create_task_run("o", "i", "c", "r", "b", 1, "rt", "in"),
-        box_id=SAMPLE_BOX,
-        acceptance_status="accepted",
-    )
-    data = dashboard_data(store)
-    trail = next(t for t in data["op_trails"] if t["box_id"] == SAMPLE_BOX)
-    assert trail["ops"] == []
-    assert trail["has_trace"] is False
-    assert trail["declared_ops"], "声明的链仍然要给——那是盒子自己的事实"

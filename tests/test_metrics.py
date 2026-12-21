@@ -14,17 +14,18 @@
 
 from __future__ import annotations
 
-import tempfile
-from pathlib import Path
-
 import pytest
 
 from core import metrics as m
-from kanban.trigger import box_metrics_readings, trigger_task
-from kanban.web import dashboard_data
-from runtime.store import TaskRunStore
+from kanban.trigger import box_metrics_readings
 from tests.fixtures.sample_box import get_definition as get_sample_definition
 from tests.fixtures.sample_box.measure import COMPUTERS as SAMPLE_COMPUTERS
+from tests.pg_support import (  # noqa: F401
+    clean_db,
+    pg_database,
+    pg_service,
+    requires_pg,
+)
 from workshop import workshop_payload
 
 
@@ -40,6 +41,31 @@ def _rec(created_at, *, status="completed", acc="accepted", observed=None, error
         "error_kind": error_kind,
         "duration_ms": ms,
     }
+
+
+def _run_sample(service, biz_id: str, sample_id: str = "s1"):
+    """走持久化投料入口跑一次夹具盒履约"""
+    from kanban.trigger import trigger_task_direct
+
+    return trigger_task_direct(
+        biz_source="human",
+        biz_type="sample_batch",
+        biz_id=biz_id,
+        task_type="sample_job",
+        task_name="指标测试",
+        task_content="指标测试",
+        box_id=SAMPLE,
+        box_task="handle_sample_request",
+        payload={"sample_id": sample_id, "kind": "k"},
+        execute=True,
+        service=service,
+    )
+
+
+def _read_model(service):
+    from runtime.persistence import RuntimeReadModel
+
+    return RuntimeReadModel(service.database, service.artifact_store)
 
 
 # ============================================================
@@ -165,43 +191,37 @@ class TestAggregation:
 
 
 # ============================================================
-# 端到端：履约 → 落盘 → 聚合
+# 端到端：履约 → 五张表落盘 → 聚合
 # ============================================================
 
 
 class TestEndToEnd:
-    @pytest.fixture
-    def store(self):
-        return TaskRunStore(Path(tempfile.mktemp(suffix=".jsonl")))
-
-    def test_a_real_run_persists_measured_values(
-        self, store, sample_box_registered
-    ):
+    @requires_pg
+    def test_a_real_run_persists_measured_values(self, pg_service):
         """真跑一次：判据实测值必须落进记录，否则指标永远没数据源"""
-        trigger_task(
-            sample_box_registered, "handle_sample_request",
-            {"sample_id": "s1", "kind": "k"}, store,
-        )
+        _run_sample(pg_service, "MET-1")
+        read_model = _read_model(pg_service)
 
-        rec = store.list_recent(limit=1)[0]
+        rec = read_model.list_run_records(box_id=SAMPLE, limit=1)[0]
         assert rec["observed"], "observed 没落盘"
         assert rec["observed"]["sample_state"] == "resolved"
         assert rec["observed"]["notified"] is True
         assert rec["error_kind"] is None
         assert rec["duration_ms"] >= 0
 
-        r = next(x for x in box_metrics_readings(SAMPLE, store._cache)
+        records = read_model.list_run_records(box_id=SAMPLE)
+        r = next(x for x in box_metrics_readings(SAMPLE, records)
                  if x["name"] == "sample_pass_rate")
         assert r["actual"] == pytest.approx(100.0)
         assert r["sample_size"] == 1
 
-    def test_two_runs_aggregate_over_both(self, store, sample_box_registered):
-        for _ in range(2):
-            trigger_task(
-                sample_box_registered, "handle_sample_request",
-                {"sample_id": "s1", "kind": "k"}, store,
-            )
-        r = next(x for x in box_metrics_readings(SAMPLE, store._cache)
+    @requires_pg
+    def test_two_runs_aggregate_over_both(self, pg_service):
+        for i in range(2):
+            _run_sample(pg_service, f"MET-{i}")
+        read_model = _read_model(pg_service)
+        records = read_model.list_run_records(box_id=SAMPLE)
+        r = next(x for x in box_metrics_readings(SAMPLE, records)
                  if x["name"] == "sample_pass_rate")
         assert r["sample_size"] == 2
         assert r["actual"] == pytest.approx(100.0)
@@ -221,14 +241,17 @@ class TestDirection:
 
 
 class TestMetricPayloads:
+    @requires_pg
     def test_dashboard_and_workshop_preserve_units_targets_and_missing_values(
-        self, tmp_path, sample_box_registered
+        self, pg_service, sample_box_registered
     ):
         """尚未观测和实测为零是两种不同的读数。"""
-        store = TaskRunStore(tmp_path / "metrics.jsonl")
-        data = dashboard_data(store)
+        from kanban.read_model import build_dashboard
+
+        read_model = _read_model(pg_service)
+        data = build_dashboard(read_model)
         dashboard = {b["box_id"]: b["box_context"]["metrics"] for b in data["box_stats"]}
-        workshop = {b["box_id"]: b["metrics"] for b in workshop_payload(store)["boxes"]}
+        workshop = {b["box_id"]: b["metrics"] for b in workshop_payload(read_model)["boxes"]}
         readings = box_metrics_readings(sample_box_registered, [])
         assert readings
         assert dashboard[sample_box_registered] == readings

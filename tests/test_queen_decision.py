@@ -39,7 +39,6 @@ from runtime.queen import (
     QueenDecision,
     decide_escalation,
 )
-from runtime.store import TaskRunStore
 
 
 REPO = Path(__file__).resolve().parents[1]
@@ -287,86 +286,6 @@ def test_the_condition_evaluator_says_why_it_could_not_evaluate():
     assert missing.matched is False
     assert missing.usable is False
     assert "nope" in missing.reason
-
-
-# ============================================================
-# 4. 端到端：触发 → 决策 → 停在等判定 → 决策可追溯
-# ============================================================
-
-
-def _escalating_runner():
-    """夹具盒的「升级」变体：resolve 给出 escalated → 验收红 → escalate → 等人判"""
-    from runtime.runner import HandlerRunner
-    from tests.fixtures.sample_box.runner import SAMPLE_HANDLERS
-
-    def _resolve_escalated(input_data):
-        return {
-            "sample_id": input_data.get("sample_id", "unknown"),
-            "sample_state": "escalated",
-            "notified": False,
-            "steps": ["resolve"],
-        }
-
-    return HandlerRunner(
-        {**SAMPLE_HANDLERS, "sample_resolve": _resolve_escalated}, owner="sample_box"
-    )
-
-
-def _trigger_escalating(monkeypatch, store):
-    """用夹具盒的升级变体触发一次履约，返回结果"""
-    from kanban import trigger as trigger_mod
-    from kanban.trigger import trigger_task
-
-    monkeypatch.setitem(trigger_mod.RUNNER_REGISTRY, "sample_box", _escalating_runner())
-    return trigger_task(
-        "sample_box", "handle_sample_request",
-        {"sample_id": "s_queen_1", "kind": "generic"}, store,
-    )
-
-
-def test_the_trigger_really_asks_the_queen(
-    tmp_path: Path, monkeypatch, sample_box_registered
-):
-    """**触发入口真的把 Queen 接上了**
-
-    这条守卫盯的是「接上了」这件事本身：
-    以前 `trigger_task` 一次都没传 `queen_decision_fn`，
-    于是 escalate 永远落 rejected，**等判定这条状态永远走不到**。
-
-    夹具盒升级变体：验收红 → escalate → 升级 = 交给人
-    → 履约停在 `waiting_external`，且决策可追溯。
-    """
-    store = TaskRunStore(path=tmp_path / "runs.jsonl")
-    result = _trigger_escalating(monkeypatch, store)
-    assert result["status"] == "waiting_external", result["status"]
-    assert result["acceptance_status"] == "rejected"
-    # 等的是谁、等什么
-    assert result["pending_external"]["kind"] == "acceptance_decision"
-    # **决策可追溯**（设计文档 §3.4.7）
-    assert result["policy_decision"]["decision"] == "human_review"
-    # 记录里也要有——历史记录查得到这次为什么在等
-    record = store.list_recent()[-1]
-    assert record["policy_decision"]["decision"] == "human_review"
-    assert record["status"] == "waiting_external"
-
-
-def test_the_run_status_can_still_move_on_from_waiting(
-    tmp_path: Path, monkeypatch, sample_box_registered
-):
-    """停在等判定 → 人给了说法 → 这次履约接回去
-
-    这一条保证「等判定」不是死路：等完能回来。
-    """
-    from runtime.resume import resume_waiting_run
-
-    store = TaskRunStore(path=tmp_path / "runs.jsonl")
-    result = _trigger_escalating(monkeypatch, store)
-    assert result["status"] == "waiting_external"
-    record = resume_waiting_run(
-        store, result["task_run_id"], "reject", "探不通，不交付",
-    )
-    assert record["status"] == "rejected"
-    assert record["human_decision"]["decision"] == "reject"
 
 
 def test_a_decision_object_can_be_written_and_read_back():

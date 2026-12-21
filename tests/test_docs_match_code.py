@@ -298,6 +298,16 @@ RETIRED_PATHS = {
     "tests/test_fulfillment_scope.py",
     "tests/test_fulfillment_scope_stability.py",
     "tests/test_wiring.py",
+    # 2026-12-21 第 3 步：旧 JSONL 代码路径整体删除（持久化只走 PostgreSQL
+    # 五张表）。文档仍以它们作「已删除」的历史说明，所以按退休路径处理，
+    # 要求确实不在仓库里。
+    "runtime/store.py",
+    "runtime/resume.py",
+    "runtime/persistence/legacy.py",
+    "scripts/_merge_run_history.py",
+    "tests/test_merge_run_history.py",
+    "tests/test_task_panel.py",
+    "tests/test_op_trail.py",
 }
 # 退休的**测试文件名**（裸文件名形式）
 RETIRED_TEST_FILES = {
@@ -305,6 +315,9 @@ RETIRED_TEST_FILES = {
     "test_fulfillment_scope.py",
     "test_fulfillment_scope_stability.py",
     "test_wiring.py",
+    "test_merge_run_history.py",
+    "test_task_panel.py",
+    "test_op_trail.py",
 }
 
 # 路径 token：允许前缀目录 / 相对路径 / 通配

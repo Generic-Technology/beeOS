@@ -30,7 +30,6 @@ import pytest
 from kanban.catalog import catalog_health
 from kanban.trigger import BOX_REGISTRY
 from kanban.web import KanbanRequestHandler
-from runtime.store import TaskRunStore
 from tests.conftest import requires_checkout
 from tests.pg_support import clean_db, pg_database, requires_pg  # noqa: F401
 from workshop import workshop_payload
@@ -99,8 +98,6 @@ def test_workshop_shares_all_checks_and_verdicts_with_runtime():
 @pytest.fixture
 def server_url(tmp_path: pathlib.Path, monkeypatch):
     monkeypatch.setattr("kanban.web.CONSOLE_DIR", tmp_path / "dist")
-    store = TaskRunStore(path=tmp_path / "task_runs.jsonl")
-    monkeypatch.setattr(KanbanRequestHandler, "store", store)
     with ThreadingHTTPServer(("127.0.0.1", 0), KanbanRequestHandler) as server:
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()

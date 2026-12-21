@@ -15,33 +15,29 @@
 ```
 kanban/
   __init__.py
-  cli.py        # CLI 看板（python -m kanban.cli）
+  cli.py        # CLI 看板（读取 PostgreSQL 五张表，需 BEEOS_DATABASE_URL）
   web.py        # HTTP 服务、JSON API 和静态文件托管
   read_model.py # 看板只读视图：五张表记录聚合成 /api/data 载荷
   dist/         # Vite 构建产物，不入库
-  trigger.py    # task 投料口（BOX_REGISTRY + trigger_task：校验 → 执行 → 验收 → 落盘）
+  trigger.py    # task 投料口与盒子注册表（trigger_task_direct / trigger_task_plan）
 frontend/       # React + TypeScript 四区控制台与只读体检台，盒子目录（Topology）使用 Three.js
 runtime/
-  store.py      # TaskRunStore（旧 JSONL 持久化 + 查询 + view 过滤）
   persistence/
     read_model.py  # 五张表的看板只读查询层（履约记录 / 任务总览 / 盒子产出）
 ```
 
 > **可见性**：看板只展示 `BOX_REGISTRY`（trigger.py）里已注册的盒子；
-> 未注册盒子的历史记录保留在 JSONL 审计日志里，只是不显示、不可触发。
+> 未注册盒子的历史记录仍留在 PostgreSQL 五张表里，只是不显示、不可触发。
 > 当前已注册的盒子全部都已注册；仓库里不再有「代码保留但未注册」的盒子。
 
 ## CLI 入口
 
 ```bash
-# CLI 看板（默认读 logs/task_runs.jsonl）
-.venv/bin/python -m kanban.cli
+# CLI 看板（读取 PostgreSQL 五张表，需要 BEEOS_DATABASE_URL）
+BEEOS_DATABASE_URL=postgresql://... .venv/bin/python -m kanban.cli
 
 # 只看一只盒子（当前注册表为空，等新盒子登记）
 .venv/bin/python -m kanban.cli --box <box_id>
-
-# 自定义 store + recent 数量
-.venv/bin/python -m kanban.cli --store path/to/store.jsonl --recent 20
 ```
 
 ## 四区控制台
@@ -77,7 +73,7 @@ Agent Access 默认展开，展示运行记录中的实际调用来源，未接�
 ### 访问与操作
 
 默认服务地址为 [履约控制台](http://localhost:8765/) 和 [体检台](http://localhost:8765/workshop)。
-可用 `python -m kanban.web --port 9876 --store logs/task_runs.jsonl` 指定端口与履约记录文件。
+可用 `python -m kanban.web --port 9876` 指定端口（`--store` 已废弃，仅为兼容旧部署单元保留为空操作参数；数据源固定为 PostgreSQL 五张表）。
 
 - 任务管理支持搜索和筛选。提交任务时，候选项来自已注册的全部盒子。
 - 任务履约区以平铺布局展示 BeeBox，可选择盒子或历史资产，当前选择可通过链接分享。
@@ -91,8 +87,8 @@ Agent Access 默认展开，展示运行记录中的实际调用来源，未接�
 `GET /api/workshop` 的读数来自 PostgreSQL 五张表（`BEEOS_DATABASE_URL`）；
 未配置数据库时这些接口返回 HTTP 503。控制台提交任务走 `POST /api/tasks`
 （受理后按返回的 `order_id` 回读 `GET /api/runs/{order_id}`），人工判定走
-`POST /api/orders/{order_id}/decision`。`POST /api/trigger`、`POST /api/structure`
-与 `POST /api/runs/{run_id}/decision` 仍保留旧 JSONL 实现，已废弃，待删除。
+`POST /api/orders/{order_id}/decision`。旧 JSONL 路径接口 `POST /api/trigger`、
+`POST /api/structure` 与 `POST /api/runs/{run_id}/decision` 已删除（POST 返回 404）。
 
 | 端点 | 用途 |
 |---|---|
@@ -113,70 +109,50 @@ Agent Access 默认展开，展示运行记录中的实际调用来源，未接�
 | `POST /api/orders/{order_id}/execute` | 执行/接管该履约单 |
 | `POST /api/orders/{order_id}/decision` | 对等待外部判定的履约单给出决定（`approve` / `reject`） |
 | `POST /api/tasks/{id}/cancel` | 取消非终态任务 |
-| `POST /api/trigger` | 旧 JSONL 路径（已废弃）：触发 1 次履约，返回 `op_trace` + 验收结果 |
-| `POST /api/structure` | 旧 JSONL 路径（已废弃）：通过盒子的任务入口处理自然语言表述 |
-| `POST /api/runs/{run_id}/decision` | 旧 JSONL 路径（已废弃）：对等待外部判定的履约单给出决定 |
 
 ## 数据落盘
 
-TaskRunStore 用 JSONL 追加写（每行一条 record）：
+履约与任务数据落在 PostgreSQL 五张表（`beeos_task`、`beeos_task_item`、
+`beeos_task_fulfillment_order`、`beeos_task_fulfillment_order_process_record`、
+`beeos_task_fulfillment_order_result_record`），由 `runtime/service.py` 写入、
+`runtime/persistence/read_model.py` 读回。连接串来自 `BEEOS_DATABASE_URL`，
+超过内联阈值的内容进 `BEEOS_ARTIFACT_DIR` 指向的内容寻址对象存储。
 
-```json
-{
-  "task_run_id": "abc-123",
-  "box_id": "sample_box",
-  "beeline_id": "beeline_sample_v1",
-  "beeline_version": 1,
-  "intent": "handle_sample_request",
-  "originator": "sample.api",
-  "status": "completed",
-  "acceptance_status": "accepted",
-  "started_at": "2026-09-23T23:00:00+00:00",
-  "finished_at": "2026-09-23T23:00:00.123456+00:00",
-  "created_at": "2026-09-23T23:00:00+00:00",
-  "op_count": 3,
-  "exception_count": 0,
-  "duration_ms": 123
-}
+投料入口是 `kanban/trigger.py` 的 `trigger_task_direct`（单盒直投）与
+`trigger_task_plan`（`items` 拆解受理）；两者都经 `RuntimeService`
+（`intake_direct` / `intake_task`）受理后执行。示例：
+
+```python
+from kanban.trigger import trigger_task_direct
+
+trigger_task_direct(
+    biz_source="human",
+    biz_type="sample_batch",
+    biz_id="DEMO-1",
+    task_type="sample_job",
+    task_name="演示任务",
+    task_content="演示一次履约",
+    box_id="sample_box",
+    box_task="handle_sample_request",
+    payload={"sample_id": "s_001", "kind": "generic"},
+)
 ```
 
 > 示例里的 `sample_box` 是测试夹具盒（`tests/fixtures/sample_box/`），不是产品盒子。
 
-## 手动 record 示例
-
-```python
-from runtime.store import TaskRunStore
-from runtime import create_task_run, BeelineExecutor, evaluate_acceptance
-from tests.fixtures.sample_box import get_definition, get_beeline
-from tests.fixtures.sample_box.runner import RUNNER
-
-box = get_definition()
-beeline = get_beeline()
-
-# 跑 task run
-tr = create_task_run(...)
-tr = BeelineExecutor(RUNNER).execute(tr, beeline, input_data)
-eval_result = evaluate_acceptance(tr, box.result)
-
-# 落盘
-store = TaskRunStore(path="logs/task_runs.jsonl")
-store.append(tr, box_id=box.id, acceptance_status=eval_result.status.value)
-```
-
-## 查询接口
+## 只读查询接口
 
 | 方法 | 用途 |
 |---|---|
-| `list_recent(limit, box_id)` | 最近 task run 列表（倒序，可按 box 过滤）|
-| `count_by_status()` | 按 status 计数 |
-| `count_by_acceptance()` | 按 acceptance status 计数 |
-| `list_exceptions(limit)` | 含异常或失败的 task run |
-| `aggregate_metrics(box_id)` | 聚合指标（总数 / 通过率 / 平均时长）|
-| `list_boxes()` | 所有出现过的 box |
+| `RuntimeReadModel.list_run_records(box_id=, limit=, accepted_only=)` | 最近履约记录（倒序，可按盒 / 任务过滤）|
+| `RuntimeReadModel.get_run_record(order_id)` | 单次履约的完整记录（含产出）|
+| `RuntimeReadModel.list_artifacts(box_id, limit)` | 某只盒子的产出列表 |
+| `RuntimeReadModel.list_tasks()` | 任务 + 子项 + 履约单总览 |
+| `kanban.read_model.build_dashboard(read_model, box_filter=)` | 聚合成 `/api/data` 载荷 |
 
 ## 限制
 
-- store 由调用方 append——`trigger.py` 的 `trigger_task` 会落盘，但 executor 本身不自动落盘
+- 写入统一走 `runtime/service.py`；旧的 JSONL 追加（`runtime/store.py`）已删除
 - 触发是**同步执行**（设计盒 7 op 毫秒级，POST 直接返回终态）；
   真实 worker 接入后应异步化（POST 只落盘 triggered 状态）
 - 没有 instance / runtime 视图（设计稿有，还没做）

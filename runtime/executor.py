@@ -798,8 +798,8 @@ class BeelineExecutor:
             # - `_pick_next` 对不支持的 when 子句 raise ValueError
             # - `op_input = dict(op_output)` —— op 输出不是 dict 就 TypeError
             # - `transition_to` 非法转移
-            # 这些异常冒到 kanban/trigger.py，**直接跳过 store.append** →
-            # **这次履约在看板/store 里根本不存在**。
+            # 这些异常若冒到调用方，**直接跳过落盘** →
+            # **这次履约在看板里根本不存在**。
             #
             # 「失败但查无此事」是最贵的一种故障：连「它挂了」都看不到，
             # 事后无从判断是哪一环、为什么。

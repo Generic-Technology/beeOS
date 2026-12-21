@@ -1,6 +1,6 @@
-"""tests.test_runtime_persistence - 五张持久化表、CAS 与旧 JSONL 只读视图
+"""tests.test_runtime_persistence - 五张持久化表与 CAS
 
-对应 docs/runtime-persistence-model.md §3 / §6 / §7.1。
+对应 docs/runtime-persistence-model.md §3 / §7.1。
 """
 
 from __future__ import annotations
@@ -16,7 +16,6 @@ from runtime.persistence import (
     ContentAddressedStore,
     DatabaseUrlMissing,
     INLINE_LIMIT_BYTES,
-    LegacyJsonlView,
     MigrationChecksumMismatch,
     MigrationFileError,
     OrderLockBusy,
@@ -268,34 +267,3 @@ def test_inline_threshold_and_large_content_go_to_cas(tmp_path):
         pack_json_value(large, None)
     with pytest.raises(Exception):
         unpack_json_value(ref, None)
-
-
-# ============================================================
-# 旧 JSONL 只读历史视图
-# ============================================================
-
-
-def test_legacy_view_is_read_only(tmp_path):
-    path = tmp_path / "task_runs.jsonl"
-    records = [
-        {"task_run_id": "r1", "status": "completed", "created_at": "2026-01-01"},
-        {"task_run_id": "r2", "status": "waiting_external", "created_at": "2026-01-02"},
-        {"task_run_id": "r1", "status": "accepted", "created_at": "2026-01-03"},
-    ]
-    path.write_text("\n".join(json.dumps(r) for r in records) + "\nnot-json\n", encoding="utf-8")
-    before = path.read_bytes()
-    view = LegacyJsonlView(path)
-    assert view.read_only is True
-    assert view.corrupt_lines == 1
-    assert len(view) == 3
-    assert view.get_run("r1")["status"] == "accepted"
-    assert view.list_recent(limit=1)[0]["task_run_id"] == "r1"
-    assert view.count_by_status()["completed"] == 1
-    assert path.read_bytes() == before
-
-
-def test_legacy_view_does_not_create_file(tmp_path):
-    path = tmp_path / "missing.jsonl"
-    view = LegacyJsonlView(path)
-    assert len(view) == 0
-    assert not path.exists()

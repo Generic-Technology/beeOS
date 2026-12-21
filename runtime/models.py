@@ -409,7 +409,8 @@ class TaskRun(BaseModel):
     # 为什么单独一份、而不是塞进 operations：
     # 跳级插件在**跳的记录生成之前**就可能被调（准入闸在重试循环外），
     # 那时这一跳的 OperationRecord 还不存在。
-    # 落盘时按 op_id 分组回 op_trace（见 runtime/store.py）✓
+    # 执行事实挂在 TaskRun 上；PostgreSQL 五张表不记录插件轨迹——
+    # 读模型的记录里没有 `plugin_trace` 键（「未记录」不是「没跑」）。
     plugin_trace: list[PluginExecution] = Field(default_factory=list)
 
     def transition_to(self, new_status: TaskRunStatus, reason: Optional[str] = None) -> None:

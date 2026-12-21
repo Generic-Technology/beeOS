@@ -128,13 +128,13 @@ agent ──HTTP / CLI / MCP──▶ BeeOS（一个进程）
 
 | 能力 | 现状 | 出处 |
 | --- | --- | --- |
-| 投料入口 | `trigger_task_direct`（单盒直投）/ `trigger_task_plan`（`items` 拆解受理）走 PostgreSQL 五张表；`trigger_task` 为旧 JSONL 路径（已废弃） | `kanban/trigger.py` |
+| 投料入口 | `trigger_task_direct`（单盒直投）/ `trigger_task_plan`（`items` 拆解受理）走 PostgreSQL 五张表 | `kanban/trigger.py` |
 | 多触发源 | `originator` 参数已存在（默认 `"kanban.web"`）——**设计上早就预留了「谁投的料」** | `kanban/trigger.py` |
-| HTTP 面 | `POST /api/tasks`（直投或 `items` 拆解受理）、`/api/tasks/{id}`、`/api/tasks/{id}/advance`、`/api/orders/*`；控制台 Composer 与人工判定已改走这里，旧 `/api/trigger`、`/api/structure`、`/api/runs/{id}/decision` 已废弃待删 | `kanban/web.py` |
+| HTTP 面 | `POST /api/tasks`（直投或 `items` 拆解受理）、`/api/tasks/{id}`、`/api/tasks/{id}/advance`、`/api/orders/*`；控制台 Composer 与人工判定已改走这里；旧 `/api/trigger`、`/api/structure`、`/api/runs/{id}/decision` 已删除（POST 返回 404） | `kanban/web.py` |
 | 发现面 | `box_manifest()` 的 docstring 明写「盒子的完整自描述——它作为独立 API 单元时对外的全部契约」 | `kanban/trigger.py` |
 | 盒间接力 | `assemble_handoff()` 按目标 schema 把上游产出接到下游投料的 `ref:` 字段上；持久化路径按 `pre_item` 取上游子项的已验收产出 | `runtime/handoff.py`、`runtime/service.py` |
 | 任务图调度 | `intake_task` 一次受理多个子项（`pre_item` 依赖，成环/悬空前置拒绝）；`advance_task` 只给前置全部验收通过的子项开单；上游完成同事务开下游单；全部子项完成才收口任务 | `runtime/service.py` |
-| 升级闭环 | queen 判 `escalate` → `waiting_external` → `resume_waiting_run` 等一个说法 | `runtime/queen.py`、`runtime/resume.py` |
+| 升级闭环 | queen 判 `escalate` → `waiting_external` → `decide_order` 等一个说法（`POST /api/orders/{order_id}/decision`） | `runtime/queen.py`、`runtime/service.py` |
 | 「已接受、还没开跑」的状态 | `triggered` 是 TaskRun 的初始状态，转 `running` 才真开跑；五张表里对应履约单 `pending` | `runtime/models.py`、`runtime/persistence/statuses.py` |
 | 手写编排原型 | 旧的手写链脚本已随旧盒子一起删除；流转由任务的 `task_item` 图（`beebox_id` / `pre_item`）决定 | `runtime/service.py` |
 
@@ -149,7 +149,7 @@ agent ──HTTP / CLI / MCP──▶ BeeOS（一个进程）
 | **认证** | Web 看板无认证（README 已声明） | 不能暴露给外部 agent |
 | **调用方身份** | `decided_by` 来自请求体（`kanban/web.py`） | 任何调用方都能自称「人」放行 |
 | **跨履约幂等** | op 内有重试策略，但**跨履约的去重台账还没做**（`core/beeline_models.py` 的注释写得很直白） | agent 重试 = 重复写目标对象 |
-| **异步执行** | 任务同步执行，存储是本地 JSONL | 一条长链跑几十分钟，agent 侧必然超时 |
+| **异步执行** | 任务同步执行，存储是 PostgreSQL 五张表 | 一条长链跑几十分钟，agent 侧必然超时 |
 | **任务级评测** | 五张表已预留 `evaluation_*` 三态，尚未启用（履约完成即任务完成） | 没有任务级复盘/评测流程 |
 | **公共契约版本化** | `/api/*` 的返回形状是给前端画页面用的 | 对外一发布，形状就成契约，改不动了 |
 | **MCP / 稳定 CLI** | 全仓无 MCP | 非 shell 环境的 agent（豆包、千问办公）没有原生接入面 |
@@ -340,7 +340,7 @@ agent ──HTTP / CLI / MCP──▶ BeeOS（一个进程）
 
 **`check_intake` 单独暴露是有意的**：它让 agent 在**不产生履约**的前提下
 知道自己投错了没有。投料被第一道闸拦下时不该留下 TaskRun——
-今天的 `trigger_task` 已经是这个语义（闸在履约之前）。
+今天的 `RuntimeService.intake_task` / `intake_direct` 已经是这个语义（契约闸在开出履约单之前）。
 
 **`advance_task` 不另写链定义**：它从任务的 `task_item` 图读出结构
 （`beebox_id` 指定承接盒子、`pre_item` 串起依赖、`input` 记录投料），

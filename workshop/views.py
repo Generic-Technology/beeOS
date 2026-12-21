@@ -65,9 +65,7 @@ def _recent_records(source: Any, box_id: str) -> list[dict[str, Any]]:
     """每只盒子最近 20 条履约记录（五张表只读层的 `list_run_records`）"""
     if source is None:
         return []
-    if hasattr(source, "list_run_records"):
-        return source.list_run_records(box_id=box_id, limit=20)
-    return source.list_recent(limit=20, box_id=box_id)
+    return source.list_run_records(box_id=box_id, limit=20)
 
 
 def workshop_payload(source: Any = None) -> dict[str, Any]:

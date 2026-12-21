@@ -1,298 +1,179 @@
-"""tests.test_kanban - TaskRunStore + Kanban CLI
+"""tests.test_kanban - 看板 CLI 渲染
 
-覆盖范围：
-- TaskRunStore：append / list_recent / count_by_status / count_by_acceptance /
-  list_exceptions / aggregate_metrics / list_boxes
-- JSONL 持久化（重启后能加载）
-- render_dashboard：纯文本输出格式
+`TaskRunStore` / JSONL 已删除：看板数据来自 PostgreSQL 五张表的只读查询层
+（`RuntimeReadModel` + `build_dashboard`，由 `tests/test_read_model.py` 覆盖）。
+
+本文件只盯 CLI：
+- `render_dashboard`：把看板载荷渲染为纯文本（空看板 / 有数据 / 过滤 / 异常）
+- `kanban.cli.main`：未配 `BEEOS_DATABASE_URL` 时明确报错返回 2；
+  配上后输出五张表里的真实看板
 """
 
 from __future__ import annotations
 
-import json
-import tempfile
-from pathlib import Path
-
-import pytest
-
-from runtime.store import TaskRunStore, task_run_to_record
-from runtime import (
-    AcceptanceStatus,
-    TaskRunStatus,
-    BeelineExecutor,
-    create_task_run,
-    evaluate_acceptance,
-)
-from tests.fixtures.sample_box import get_definition as get_sample_def
-from tests.fixtures.sample_box.beeline import get_beeline as get_sample_beeline
-from tests.fixtures.sample_box.runner import RUNNER as SAMPLE_RUNNER
-from kanban.cli import render_dashboard
+from kanban.cli import main, render_dashboard
+from tests.pg_support import clean_db, pg_database, requires_pg  # noqa: F401
 
 
-@pytest.fixture
-def tmp_store_path(tmp_path: Path) -> Path:
-    return tmp_path / "task_runs.jsonl"
-
-
-@pytest.fixture
-def store(tmp_store_path: Path) -> TaskRunStore:
-    return TaskRunStore(path=tmp_store_path)
-
-
-# ============================================================
-# TaskRunStore
-# ============================================================
-
-
-class TestTaskRunStore:
-    def test_empty_store(self, store: TaskRunStore):
-        assert store.list_recent() == []
-        assert store.count_by_status() == {}
-        assert store.count_by_acceptance() == {}
-        assert store.list_exceptions() == []
-        assert store.aggregate_metrics() == {"total": 0}
-        assert store.list_boxes() == []
-
-    def test_append_writes_to_file(self, store: TaskRunStore, tmp_store_path: Path):
-        box = get_sample_def()
-        beeline = get_sample_beeline()
-        tr = create_task_run(
-            "sample.api", "handle_sample_request", box.result.result_schema,
-            f"{box.id}@v{box.version}", beeline.id, beeline.version, "rt", "in",
-        )
-        BeelineExecutor(SAMPLE_RUNNER).execute(tr, beeline, {"sample_id": "s_001"})
-
-        store.append(tr, box_id=box.id, acceptance_status="accepted")
-
-        # 文件被写入
-        assert tmp_store_path.exists()
-        # 1 行 JSONL
-        lines = tmp_store_path.read_text().strip().split("\n")
-        assert len(lines) == 1
-        record = json.loads(lines[0])
-        assert record["box_id"] == box.id
-        assert record["status"] == "completed"
-
-    def test_persistence_across_instances(self, tmp_store_path: Path):
-        box = get_sample_def()
-        beeline = get_sample_beeline()
-
-        # 实例 1：写入
-        s1 = TaskRunStore(path=tmp_store_path)
-        tr = create_task_run(
-            "o", "i", box.result.result_schema, f"{box.id}@v{box.version}",
-            beeline.id, beeline.version, "rt", "in",
-        )
-        BeelineExecutor(SAMPLE_RUNNER).execute(tr, beeline, {"sample_id": "s_001"})
-        s1.append(tr, box_id=box.id, acceptance_status="accepted")
-        del s1
-
-        # 实例 2：加载
-        s2 = TaskRunStore(path=tmp_store_path)
-        records = s2.list_recent()
-        assert len(records) == 1
-        assert records[0]["box_id"] == box.id
-
-    def test_rule_applied_note_is_persisted(self, store: TaskRunStore):
-        """「有环节没走模型」必须事后可查。
-
-        设计盒会在 business_goal、id 编号上走机械规则——这些环节
-        影响了产出内容，却只活在 result 里。result 不落盘（含 nodes/edges），
-        所以这一条 note 得单独带出去，否则「这个业务目标是谁写的」
-        事后无从回答。这里盯的就是别再退回"只在 raw JSON 里"的状态。
-        """
-        box = get_sample_def()
-        beeline = get_sample_beeline()
-        tr = create_task_run(
-            "o", "i", box.result.result_schema, f"{box.id}@v{box.version}",
-            beeline.id, beeline.version, "rt", "in",
-        )
-        tr.result = {"_extractor": "llm", "_extractor_note": "business_goal 取规则版"}
-        store.append(tr, box_id=box.id, acceptance_status="accepted")
-
-        assert store.list_recent()[0]["rule_applied"] == {
-            "note": "business_goal 取规则版",
-        }
-
-    def test_rule_applied_is_none_when_everything_went_through_the_model(
-        self, store: TaskRunStore
-    ):
-        """没有规则介入就不该有这一项——空对象也是信号，会被误读成"介入过"。"""
-        box = get_sample_def()
-        beeline = get_sample_beeline()
-        tr = create_task_run(
-            "o", "i", box.result.result_schema, f"{box.id}@v{box.version}",
-            beeline.id, beeline.version, "rt", "in",
-        )
-        tr.result = {"business_goal": "wms 入库", "requirement_count": 3}
-        store.append(tr, box_id=box.id, acceptance_status="accepted")
-
-        assert store.list_recent()[0]["rule_applied"] is None
-
-    def test_list_recent_sorted_desc(self, store: TaskRunStore):
-        box = get_sample_def()
-        beeline = get_sample_beeline()
-        for i in range(3):
-            tr = create_task_run(
-                "o", "i", box.result.result_schema, f"{box.id}@v{box.version}",
-                beeline.id, beeline.version, "rt", "in",
-            )
-            BeelineExecutor(SAMPLE_RUNNER).execute(tr, beeline, {"sample_id": "s_001"})
-            store.append(tr, box_id=box.id)
-
-        records = store.list_recent(limit=2)
-        assert len(records) == 2
-        # 倒序：最新的在前
-        assert records[0]["created_at"] >= records[1]["created_at"]
-
-    def test_list_recent_filter_by_box(self, store: TaskRunStore):
-        inv_def = get_sample_def()
-        inv_beeline = get_sample_beeline()
-        other_box_id = "other_sample_box"
-
-        # 2 inv + 1 other
-        for _ in range(2):
-            tr = create_task_run(
-                "o", "i", inv_def.result.result_schema, f"{inv_def.id}@v{inv_def.version}",
-                inv_beeline.id, inv_beeline.version, "rt", "in",
-            )
-            BeelineExecutor(SAMPLE_RUNNER).execute(tr, inv_beeline, {"sample_id": "s_001"})
-            store.append(tr, box_id=inv_def.id)
-
-        tr = create_task_run(
-            "pm", "i", inv_def.result.result_schema, f"{inv_def.id}@v{inv_def.version}",
-            inv_beeline.id, inv_beeline.version, "rt", "in",
-        )
-        BeelineExecutor(SAMPLE_RUNNER).execute(tr, inv_beeline, {"sample_id": "s_002"})
-        store.append(tr, box_id=other_box_id)
-
-        # 全部
-        assert len(store.list_recent(limit=10)) == 3
-        # 过滤 inv
-        inv_records = store.list_recent(limit=10, box_id=inv_def.id)
-        assert len(inv_records) == 2
-        assert all(r["box_id"] == inv_def.id for r in inv_records)
-
-    def test_count_by_status_and_acceptance(self, store: TaskRunStore):
-        box = get_sample_def()
-        beeline = get_sample_beeline()
-        # 2 个 accepted, 1 个 rejected
-        for status in ["accepted", "accepted", "rejected"]:
-            tr = create_task_run(
-                "o", "i", box.result.result_schema, f"{box.id}@v{box.version}",
-                beeline.id, beeline.version, "rt", "in",
-            )
-            BeelineExecutor(SAMPLE_RUNNER).execute(tr, beeline, {"sample_id": "s_001"})
-            store.append(tr, box_id=box.id, acceptance_status=status)
-
-        assert store.count_by_status() == {"completed": 3}
-        assert store.count_by_acceptance() == {"accepted": 2, "rejected": 1}
-
-    def test_aggregate_metrics(self, store: TaskRunStore):
-        box = get_sample_def()
-        beeline = get_sample_beeline()
-        for _ in range(5):
-            tr = create_task_run(
-                "o", "i", box.result.result_schema, f"{box.id}@v{box.version}",
-                beeline.id, beeline.version, "rt", "in",
-            )
-            BeelineExecutor(SAMPLE_RUNNER).execute(tr, beeline, {"sample_id": "s_001"})
-            store.append(tr, box_id=box.id, acceptance_status="accepted")
-
-        m = store.aggregate_metrics()
-        assert m["total"] == 5
-        assert m["completed"] == 5
-        assert m["accepted"] == 5
-        assert m["acceptance_rate"] == "100.0%"
-
-    def test_list_boxes(self, store: TaskRunStore):
-        inv_def = get_sample_def()
-        inv_beeline = get_sample_beeline()
-        other_box_id = "other_sample_box"
-
-        for box_id in [inv_def.id, other_box_id]:
-            tr = create_task_run(
-                "o", "handle_sample_request", inv_def.result.result_schema,
-                f"{inv_def.id}@v{inv_def.version}",
-                inv_beeline.id, inv_beeline.version, "rt", "in",
-            )
-            BeelineExecutor(SAMPLE_RUNNER).execute(tr, inv_beeline, {"sample_id": "s_001"})
-            store.append(tr, box_id=box_id)
-
-        assert set(store.list_boxes()) == {inv_def.id, other_box_id}
-
-    def test_view_filters_unregistered_boxes(self, store: TaskRunStore):
-        """view() 返回只含指定 box 的内存视图；原 store 不受影响"""
-        inv_def = get_sample_def()
-        inv_beeline = get_sample_beeline()
-        other_box_id = "other_sample_box"
-
-        tr = create_task_run(
-            "o", "i", inv_def.result.result_schema, f"{inv_def.id}@v{inv_def.version}",
-            inv_beeline.id, inv_beeline.version, "rt", "in",
-        )
-        BeelineExecutor(SAMPLE_RUNNER).execute(tr, inv_beeline, {"sample_id": "s_001"})
-        store.append(tr, box_id=inv_def.id)
-
-        tr = create_task_run(
-            "pm", "i", inv_def.result.result_schema, f"{inv_def.id}@v{inv_def.version}",
-            inv_beeline.id, inv_beeline.version, "rt", "in",
-        )
-        BeelineExecutor(SAMPLE_RUNNER).execute(tr, inv_beeline, {"sample_id": "s_002"})
-        store.append(tr, box_id=other_box_id)
-
-        v = store.view({other_box_id})
-        assert v.list_boxes() == [other_box_id]
-        assert len(v.list_recent()) == 1
-        assert v.aggregate_metrics()["total"] == 1
-        # 原 store 不受影响
-        assert len(store.list_recent()) == 2
-        assert set(store.list_boxes()) == {inv_def.id, other_box_id}
-
-
-# ============================================================
-# Kanban CLI 渲染
-# ============================================================
+def _empty_dashboard() -> dict:
+    """`build_dashboard` 在空库上的载荷形状"""
+    return {
+        "box_filter": None,
+        "task_filter": None,
+        "tasks": [],
+        "boxes": [],
+        "box_stats": [],
+        "op_trails": [],
+        "status_counts": {},
+        "acceptance_counts": {},
+        "metrics": {"total": 0},
+        "excluded_skeleton_boxes": [],
+        "recent": [],
+        "exceptions": [],
+    }
 
 
 class TestKanbanRender:
-    def test_empty_dashboard(self, store: TaskRunStore):
-        out = render_dashboard(store)
+    def test_empty_dashboard(self):
+        out = render_dashboard(_empty_dashboard())
         assert "BeeOS Kanban" in out
         assert "(no boxes yet)" in out
         assert "(no task runs yet)" in out
+        assert "(no acceptance results yet)" in out
         assert "(no active exceptions)" in out
 
-    def test_dashboard_with_data(self, store: TaskRunStore):
-        box = get_sample_def()
-        beeline = get_sample_beeline()
-        tr = create_task_run(
-            "o", "i", box.result.result_schema, f"{box.id}@v{box.version}",
-            beeline.id, beeline.version, "rt", "in",
+    def test_dashboard_with_data(self):
+        data = _empty_dashboard()
+        data.update(
+            {
+                "boxes": ["sample_box"],
+                "status_counts": {"completed": 1},
+                "acceptance_counts": {"accepted": 1},
+                "metrics": {
+                    "total": 1,
+                    "completed": 1,
+                    "accepted": 1,
+                    "acceptance_rate": "100.0%",
+                },
+                "recent": [
+                    {
+                        "task_run_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+                        "box_id": "sample_box",
+                        "status": "completed",
+                        "acceptance_status": "accepted",
+                        "duration_ms": 120,
+                        "op_count": 3,
+                    }
+                ],
+            }
         )
-        BeelineExecutor(SAMPLE_RUNNER).execute(tr, beeline, {"sample_id": "s_001"})
-        eval_result = evaluate_acceptance(tr, box.result)
-        store.append(tr, box_id=box.id, acceptance_status=eval_result.status.value)
-
-        out = render_dashboard(store)
+        out = render_dashboard(data)
         assert "BeeOS Kanban" in out
-        assert box.id in out
+        assert "sample_box" in out
         assert "completed" in out
         assert "Boxes Registered" in out
         assert "Recent Task Runs" in out
         assert "Aggregate Metrics" in out
+        assert "a1b2c3d4-e5f" in out
+        assert "120ms" in out
+        assert "3" in out
 
-    def test_dashboard_shows_acceptance_outcomes(self, store: TaskRunStore):
-        box = get_sample_def()
-        beeline = get_sample_beeline()
-        for _ in range(3):
-            tr = create_task_run(
-                "o", "i", box.result.result_schema, f"{box.id}@v{box.version}",
-                beeline.id, beeline.version, "rt", "in",
-            )
-            BeelineExecutor(SAMPLE_RUNNER).execute(tr, beeline, {"sample_id": "s_001"})
-            store.append(tr, box_id=box.id, acceptance_status="accepted")
-
-        out = render_dashboard(store)
-        assert "accepted" in out
+    def test_dashboard_shows_acceptance_outcomes(self):
+        data = _empty_dashboard()
+        data.update({"acceptance_counts": {"accepted": 2, "rejected": 1}})
+        out = render_dashboard(data)
         assert "Acceptance Outcomes" in out
+        assert "accepted" in out
+        assert "rejected" in out
+
+    def test_sub_millisecond_duration_reads_as_lt_1ms(self):
+        data = _empty_dashboard()
+        data.update(
+            {
+                "recent": [
+                    {
+                        "task_run_id": "run-0001",
+                        "box_id": "sample_box",
+                        "status": "completed",
+                        "acceptance_status": None,
+                        "duration_ms": 0,
+                        "op_count": 0,
+                    }
+                ]
+            }
+        )
+        out = render_dashboard(data)
+        assert "<1ms" in out
+        assert "pending" in out, "还没验收的履约不能显示成 accepted"
+
+    def test_filter_and_exceptions_are_rendered(self):
+        data = _empty_dashboard()
+        data.update(
+            {
+                "box_filter": "ghost_box",
+                "exceptions": [
+                    {
+                        "task_run_id": "deadbeef-0000-0000-0000-000000000000",
+                        "box_id": "sample_box",
+                        "status": "failed",
+                        "exception_count": 2,
+                    }
+                ],
+            }
+        )
+        out = render_dashboard(data)
+        assert "[filter: ghost_box]" in out
+        assert "(no box matches filter)" in out
+        assert "deadbeef" in out
+        assert "exceptions=2" in out
+
+
+class TestKanbanCli:
+    def test_missing_database_url_fails_loudly(self, monkeypatch, capsys):
+        monkeypatch.delenv("BEEOS_DATABASE_URL", raising=False)
+        assert main([]) == 2
+        captured = capsys.readouterr()
+        assert "BEEOS_DATABASE_URL" in captured.err
+        assert "BeeOS Kanban" not in captured.out
+
+    @requires_pg
+    def test_cli_renders_dashboard_from_postgres(
+        self, clean_db, sample_box_registered, tmp_path, monkeypatch, capsys
+    ):
+        from kanban.trigger import resolve_box_binding, trigger_task_direct
+        from runtime.persistence import ContentAddressedStore
+        from runtime.service import RuntimeService
+
+        service = RuntimeService(
+            clean_db, resolve_box_binding, ContentAddressedStore(tmp_path / "cas")
+        )
+        trigger_task_direct(
+            biz_source="human",
+            biz_type="sample_batch",
+            biz_id="CLI-1",
+            task_type="sample_job",
+            task_name="CLI 看板测试",
+            task_content="CLI 看板测试",
+            box_id="sample_box",
+            box_task="handle_sample_request",
+            payload={"sample_id": "s_cli", "kind": "generic"},
+            execute=True,
+            service=service,
+        )
+        monkeypatch.setattr(
+            "kanban.trigger.create_runtime_service", lambda **kw: service
+        )
+
+        assert main([]) == 0
+        out = capsys.readouterr().out
+        assert "sample_box" in out
+        assert "completed" in out
+        assert "accepted" in out
+
+        assert main(["--box", "sample_box"]) == 0
+        filtered = capsys.readouterr().out
+        assert "[filter: sample_box]" in filtered
+
+        assert main(["--box", "ghost_box"]) == 0
+        ghost = capsys.readouterr().out
+        assert "(no box matches filter)" in ghost

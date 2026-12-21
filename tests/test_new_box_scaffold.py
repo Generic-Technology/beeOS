@@ -28,9 +28,7 @@ from kanban.trigger import (
     METRIC_COMPUTERS,
     RUNNER_REGISTRY,
     list_task_entries,
-    trigger_task,
 )
-from runtime.store import TaskRunStore
 from scripts.new_box import (
     apply_registration,
     build_spec,
@@ -39,6 +37,7 @@ from scripts.new_box import (
     write_box,
 )
 from tests.conftest import requires_checkout
+from tests.pg_support import clean_db, pg_database  # noqa: F401
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 
@@ -159,24 +158,43 @@ class TestTheScaffoldedBoxPassesTheRealGuards:
 
 
 class TestTheScaffoldedBoxIsHonestlyRed:
-    def test_it_really_fails_its_criteria(self, scaffolded, tmp_path):
+    def test_it_really_fails_its_criteria(self, scaffolded, clean_db, tmp_path):
         """骨架盒必须**真的红**
 
         「未实现」这三个字的唯一凭据是跑一遍红。
         只看 `maturity` 字段的话，那只是一行声明。
         """
+        from kanban.trigger import resolve_box_binding, trigger_task_direct
+        from runtime.persistence import ContentAddressedStore, RuntimeReadModel
+        from runtime.service import RuntimeService
+
         entry = list_task_entries(scaffolded.box_id)[0]
-        result = trigger_task(
-            scaffolded.box_id,
-            entry["task_type"],
-            entry["sample_payload"],
-            TaskRunStore(tmp_path / "runs.jsonl"),
+        service = RuntimeService(
+            clean_db, resolve_box_binding, ContentAddressedStore(tmp_path / "cas")
         )
-        assert result["acceptance_status"] == "rejected", (
-            f"骨架盒跑成了 {result['acceptance_status']}——"
+        result = trigger_task_direct(
+            biz_source="human",
+            biz_type="probe_job",
+            biz_id="PROBE-1",
+            task_type="probe_job",
+            task_name="骨架盒验证",
+            task_content="骨架盒验证",
+            box_id=scaffolded.box_id,
+            box_task=entry["task_type"],
+            payload=entry["sample_payload"],
+            execute=True,
+            service=service,
+        )
+        record = RuntimeReadModel(
+            service.database, service.artifact_store
+        ).get_run_record(result["order"]["order_id"])
+        assert record["acceptance_status"] == "rejected", (
+            f"骨架盒跑成了 {record['acceptance_status']}——"
             "「交不出东西」不是「用不上」，更不是通过"
         )
-        outcomes = {d["metric"]: d["outcome"] for d in result["acceptance_detail"]}
+        outcomes = {
+            d["metric"]: d["outcome"] for d in record["acceptance_detail"]
+        }
         assert outcomes and all(v == "failed" for v in outcomes.values()), (
             f"骨架盒不该有判据通过或被判不适用：{outcomes}"
         )

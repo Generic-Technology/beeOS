@@ -6,7 +6,6 @@
 #   scripts/deploy.sh                      # 默认 root@101.37.146.194
 #   scripts/deploy.sh user@host            # 换目标
 #   scripts/deploy.sh user@host /some/dir  # 连部署目录一起换
-#   BEEOS_SKIP_HISTORY_MERGE=1 scripts/deploy.sh  # 仅发布，不合并运行记录
 #
 # ## 为什么不是 `git archive | ssh host 'tar xzf -'`
 #
@@ -98,29 +97,6 @@ systemctl restart "$SERVICE"
 sleep 3
 systemctl is-active "$SERVICE"
 REMOTE_SCRIPT
-
-# ===== 履约历史：本地与服务器各跑各的，**两边会分叉** =====
-#
-# 实测：服务器 156 条、本地 149 条，但各有 100 多条是对方没有的
-# （不是包含关系）→ 不能直接覆盖，会丢历史。
-#
-# 不同步的代价：**看板照常渲染，只是那几只盒子显示「RUNS 0」**——
-# 读者会以为「这些盒子从没跑过」，而它们真的跑过。
-if [ "${BEEOS_SKIP_HISTORY_MERGE:-0}" = 1 ]; then
-  echo "→ 仅发布，保留线上履约历史"
-else
-  echo "→ 合并履约历史"
-  REMOTE_RUNS="/tmp/beeos-remote-runs.jsonl"
-  scp -q -o BatchMode=yes "$HOST:$REMOTE_DIR/logs/task_runs.jsonl" "$REMOTE_RUNS"
-  python3 scripts/_merge_run_history.py \
-    --local logs/task_runs.jsonl --remote "$REMOTE_RUNS" --out /tmp/beeos-merged-runs.jsonl
-  scp -q -o BatchMode=yes /tmp/beeos-merged-runs.jsonl "$HOST:/tmp/beeos-merged-runs.jsonl"
-  ssh -o BatchMode=yes "$HOST" "set -e; \
-    cp $REMOTE_DIR/logs/task_runs.jsonl /tmp/beeos-runs-before-merge.jsonl; \
-    cp /tmp/beeos-merged-runs.jsonl $REMOTE_DIR/logs/task_runs.jsonl; \
-    chown deploy:deploy $REMOTE_DIR/logs/task_runs.jsonl; \
-    systemctl restart $SERVICE"
-fi
 
 echo "✓ 已部署 $COMMIT"
 echo

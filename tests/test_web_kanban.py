@@ -5,9 +5,12 @@
 - HTTP /api/data 返回完整 JSON（boxes / status / acceptance / metrics / recent / exceptions）
 - HTTP /api/data?box=xxx 按 box 过滤
 - HTTP /notfound 返回 404
+- 旧 JSONL 路径接口（/api/trigger、/api/structure、/api/runs/{id}/decision）
+  已删除 → POST 一律 404
 
 旧 WMS 盒子已删：端到端驱动统一改用 `tests/fixtures/sample_box` 夹具盒
-（通过 `sample_box_registered` 夹具临时登记进注册表）。
+（通过 `sample_box_registered` 夹具临时登记进注册表）；
+数据源为 PostgreSQL 五张表的只读查询层。
 """
 
 from __future__ import annotations
@@ -24,17 +27,14 @@ from pathlib import Path
 
 import pytest
 
+from kanban.read_model import build_dashboard
 from kanban.trigger import box_manifest
 from kanban.web import (
     KanbanRequestHandler,
     _int_param,
-    dashboard_data,
 )
-from runtime.store import TaskRunStore
-from runtime import create_task_run, BeelineExecutor
+from runtime.persistence import RuntimeReadModel
 from tests.fixtures.sample_box import get_definition as get_sample_def
-from tests.fixtures.sample_box.beeline import get_beeline as get_sample_beeline
-from tests.fixtures.sample_box.runner import RUNNER as SAMPLE_RUNNER
 from tests.pg_support import clean_db, pg_database, requires_pg  # noqa: F401
 
 
@@ -51,69 +51,22 @@ def _find_free_port() -> int:
         return s.getsockname()[1]
 
 
-def _append_run(store: TaskRunStore, *, acceptance: str, sample_id: str = "s_001"):
-    """往 store 里灌一条夹具盒的运行记录（形状按夹具盒 beeline 跑出来）"""
-    inv_def = get_sample_def()
-    inv_beeline = get_sample_beeline()
-    tr = create_task_run(
-        "o", "i", inv_def.result.result_schema, f"{inv_def.id}@v{inv_def.version}",
-        inv_beeline.id, inv_beeline.version, "rt", "in",
-    )
-    BeelineExecutor(SAMPLE_RUNNER).execute(tr, inv_beeline, {"sample_id": sample_id})
-    store.append(tr, box_id=inv_def.id, acceptance_status=acceptance)
-    return tr
-
-
-def _append_unregistered_run(store: TaskRunStore, box_id: str, acceptance: str = "accepted"):
-    inv_def = get_sample_def()
-    inv_beeline = get_sample_beeline()
-    tr = create_task_run(
-        "o", "i", inv_def.result.result_schema, "unregistered@v1",
-        inv_beeline.id, inv_beeline.version, "rt", "in",
-    )
-    store.append(tr, box_id=box_id, acceptance_status=acceptance)
-    return tr
-
-
-def _escalating_runner():
-    """夹具盒的「升级」变体：resolve 直接给出 escalated → 验收不通过 → 等人判"""
-    from runtime.runner import HandlerRunner
-    from tests.fixtures.sample_box.runner import SAMPLE_HANDLERS
-
-    def _resolve_escalated(input_data):
-        return {
-            "sample_id": input_data.get("sample_id", "unknown"),
-            "sample_state": "escalated",
-            "notified": False,
-            "steps": ["resolve"],
-        }
-
-    return HandlerRunner(
-        {**SAMPLE_HANDLERS, "sample_resolve": _resolve_escalated}, owner="sample_box"
-    )
+def _read_model(service) -> RuntimeReadModel:
+    return RuntimeReadModel(service.database, service.artifact_store)
 
 
 @pytest.fixture
-def server_url(tmp_path: Path, monkeypatch, sample_box_registered):
-    """启动一个临时 Kanban server（旧 JSONL 投料/判定路径用），返回 base url"""
+def server_url(tmp_path: Path, monkeypatch):
+    """启动一个临时 Kanban server（静态页面 / 404 检查用），返回 base url"""
     # Each server starts without a Vite build, independent of the developer's checkout.
     monkeypatch.setattr("kanban.web.CONSOLE_DIR", tmp_path / "dist")
-    store = TaskRunStore(path=tmp_path / "task_runs.jsonl")
-
-    # 1 条已注册夹具盒记录（accepted）+ 2 条未注册盒子的历史记录（应被隐藏）
-    _append_run(store, acceptance="accepted")
-    _append_run(store, acceptance="accepted")
-    _append_unregistered_run(store, "legacy_unregistered_box", "accepted")
-
-    # 起 server
     port = _find_free_port()
-    KanbanRequestHandler.store = store
     server = ThreadingHTTPServer(("127.0.0.1", port), KanbanRequestHandler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     time.sleep(0.1)
 
-    yield f"http://127.0.0.1:{port}", store
+    yield f"http://127.0.0.1:{port}"
 
     server.shutdown()
     server.server_close()
@@ -185,14 +138,14 @@ def pg_server_url(pg_service, tmp_path: Path, monkeypatch):
 
 
 # ============================================================
-# dashboard_data 函数测试
+# 看板载荷（build_dashboard）
 # ============================================================
 
 
+@requires_pg
 class TestDashboardData:
-    def test_returns_expected_keys(self, tmp_path: Path):
-        store = TaskRunStore(path=tmp_path / "x.jsonl")
-        data = dashboard_data(store)
+    def test_returns_expected_keys(self, pg_service):
+        data = build_dashboard(_read_model(pg_service))
         assert set(data.keys()) == {
             "box_filter",
             # task_filter：选中的活儿（没有就是 None）。
@@ -212,41 +165,43 @@ class TestDashboardData:
             "op_trails",
         }
 
-    def test_box_filter_applied(self, tmp_path: Path, sample_box_registered):
-        store = TaskRunStore(path=tmp_path / "x.jsonl")
+    def test_box_filter_applied(self, pg_service):
         mod_def = get_sample_def()
+        _direct_run(pg_service, "FLT-1", "s_1")
+        _direct_run(pg_service, "FLT-2", "s_2")
+        read_model = _read_model(pg_service)
 
-        # 1 条已注册夹具盒记录 + 2 条未注册盒子的记录
-        _append_run(store, acceptance="accepted")
-        for _ in range(2):
-            _append_unregistered_run(store, "legacy_unregistered_box", "rejected")
-
-        # 无 filter：未注册盒子的记录被隐藏，只剩 1 条夹具盒。
-        # 名单是注册表，运行记录只影响计数。
-        data = dashboard_data(store)
-        assert data["metrics"]["total"] == 1
+        # 无 filter：名单是注册表，运行记录只影响计数。
+        data = build_dashboard(read_model)
+        assert data["metrics"]["total"] == 2
         assert data["boxes"] == _registry_roster()
         # 过滤已注册盒子
-        data_mod = dashboard_data(store, box_filter=mod_def.id)
-        assert data_mod["metrics"]["total"] == 1
+        data_mod = build_dashboard(read_model, box_filter=mod_def.id)
+        assert data_mod["metrics"]["total"] == 2
         assert data_mod["box_filter"] == mod_def.id
         assert data_mod["boxes"] == [mod_def.id]
         # 过滤未注册盒子：空
-        data_inv = dashboard_data(store, box_filter="legacy_unregistered_box")
+        data_inv = build_dashboard(read_model, box_filter="legacy_unregistered_box")
         assert data_inv["metrics"]["total"] == 0
         assert data_inv["boxes"] == []
+        assert data_inv["recent"] == []
 
-    def test_box_stats_per_box(self, tmp_path: Path, sample_box_registered):
+    def test_box_stats_per_box(self, pg_service, monkeypatch):
         """box_stats 只含已注册盒子的聚合数据（未注册盒子隐藏）"""
-        store = TaskRunStore(path=tmp_path / "x.jsonl")
+        from kanban import trigger as trigger_mod
+        from tests.fixtures.sample_box.runner import RUNNER
+
         mod_def = get_sample_def()
+        _direct_run(pg_service, "STAT-OK", "s_1")
+        monkeypatch.setitem(
+            trigger_mod.RUNNER_REGISTRY, "sample_box", _unnotified_runner()
+        )
+        try:
+            _direct_run(pg_service, "STAT-REJ", "s_2")
+        finally:
+            monkeypatch.setitem(trigger_mod.RUNNER_REGISTRY, "sample_box", RUNNER)
 
-        # 1 条未注册盒子的记录（应被隐藏）
-        _append_unregistered_run(store, "legacy_unregistered_box", "accepted")
-        # 1 条已注册夹具盒记录（rejected）
-        _append_run(store, acceptance="rejected")
-
-        stats = dashboard_data(store)["box_stats"]
+        stats = build_dashboard(_read_model(pg_service))["box_stats"]
         # 所有注册盒子都在，哪怕只有 1 只跑过——「没跑过」读成 0 次运行，
         # 不是读成不存在。未注册的盒子不在名单里。
         assert [s["box_id"] for s in stats] == _registry_roster()
@@ -256,10 +211,30 @@ class TestDashboardData:
 
         mod_stat = next(s for s in stats if s["box_id"] == mod_def.id)
         assert mod_stat["box_id"] == mod_def.id
-        assert mod_stat["total"] == 1
-        assert mod_stat["accepted"] == 0
+        assert mod_stat["total"] == 2
+        assert mod_stat["accepted"] == 1
         assert mod_stat["rejected"] == 1
-        assert mod_stat["acceptance_rate"] == "0.0%"
+        assert mod_stat["acceptance_rate"] == "50.0%"
+
+    def test_task_entries_in_dashboard_data(self, pg_service):
+        """看板 box_stats 带 task 入口（task_type + 示例 payload）"""
+        _direct_run(pg_service, "ENTRY-1", "s_1")
+
+        stats = build_dashboard(
+            _read_model(pg_service), box_filter="sample_box"
+        )["box_stats"]
+        entries = stats[0]["task_entries"]
+        assert len(entries) == 1
+        assert entries[0]["task_type"] == "handle_sample_request"
+        # 示例 payload 符合 task_schema 顶层字段
+        assert set(entries[0]["sample_payload"]) >= {"sample_id", "kind"}
+        # 内部工位图：beeline 全部 op 按声明顺序
+        assert entries[0]["beeline_ops"] == [
+            "sample_classify",
+            "sample_resolve",
+            "sample_notify",
+            "sample_escalate",
+        ]
 
 
 # ============================================================
@@ -269,7 +244,7 @@ class TestDashboardData:
 
 class TestKanbanServer:
     def test_serves_built_console_and_assets(self, server_url, tmp_path):
-        url, _ = server_url
+        url = server_url
         dist = tmp_path / "dist"
         assets = dist / "console-assets"
         assets.mkdir(parents=True)
@@ -360,9 +335,8 @@ class TestKanbanServer:
         assert data["recent"] == []
         conn.close()
 
-    def test_404_for_unknown_path(self, server_url: tuple[str, TaskRunStore]):
-        url, _ = server_url
-        conn = HTTPConnection(url.replace("http://", ""))
+    def test_404_for_unknown_path(self, server_url: str):
+        conn = HTTPConnection(server_url.replace("http://", ""))
         conn.request("GET", "/notfound")
         resp = conn.getresponse()
         assert resp.status == 404
@@ -412,319 +386,50 @@ class TestKanbanServer:
 
 
 # ============================================================
-# POST /api/trigger（task 投料口）
+# 旧 JSONL 路径的接口已删除
 # ============================================================
 
 
-class TestTriggerApi:
-    def _post(self, url: str, body: dict | None, raw: bytes | None = None):
-        conn = HTTPConnection(url.replace("http://", ""))
-        payload = raw if raw is not None else json.dumps(body).encode("utf-8")
+class TestRemovedLegacyRoutes:
+    """旧路径的路由删干净了：POST 到它们一律 404，不静默接住"""
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "/api/trigger",
+            "/api/structure",
+            "/api/runs/whatever/decision",
+        ],
+    )
+    def test_legacy_post_route_is_gone(self, server_url: str, path: str):
+        conn = HTTPConnection(server_url.replace("http://", ""))
         conn.request(
-            "POST", "/api/trigger", body=payload,
+            "POST",
+            path,
+            body=json.dumps(
+                {"box_id": "sample_box", "text": "一句话"}
+            ).encode("utf-8"),
             headers={"Content-Type": "application/json"},
         )
         resp = conn.getresponse()
-        data = json.loads(resp.read())
+        resp.read()
         conn.close()
-        return resp.status, data
-
-    def test_trigger_sample_box_accepted(self, server_url: tuple[str, TaskRunStore]):
-        """有效触发：夹具盒走完整履约链 → completed + accepted，并落盘"""
-        url, store = server_url
-        before = len(store._cache)
-        status, data = self._post(url, {
-            "box_id": "sample_box",
-            "task_type": "handle_sample_request",
-            "payload": {"sample_id": "req_api_1", "kind": "generic"},
-        })
-        assert status == 200
-        assert data["status"] == "completed"
-        assert data["acceptance_status"] == "accepted"
-        assert data["result"]["sample_id"] == "req_api_1"
-        # 真实执行轨迹：3 个 op 按顺序全部 completed
-        assert [s["op_id"] for s in data["op_trace"]] == [
-            "sample_classify",
-            "sample_resolve",
-            "sample_notify",
-        ]
-        assert all(s["status"] == "completed" for s in data["op_trace"])
-        # 已追加到 store
-        assert len(store._cache) == before + 1
-        assert store._cache[-1]["task_run_id"] == data["task_run_id"]
-        assert store._cache[-1]["acceptance_status"] == "accepted"
-
-    def test_trigger_rejected_flow(
-        self, server_url: tuple[str, TaskRunStore], monkeypatch
-    ):
-        """履约跑完了但验收没过 → **停在等判定** + 验收层 rejected
-
-        夹具盒的例外写的是 `action="escalate"` + 插件规则
-        「sample_state == escalated → 交给人」：所以停在 `waiting_external`，等人给判定。
-        """
-        from kanban import trigger as trigger_mod
-
-        monkeypatch.setitem(trigger_mod.RUNNER_REGISTRY, "sample_box", _escalating_runner())
-        url, _ = server_url
-        status, data = self._post(url, {
-            "box_id": "sample_box",
-            "task_type": "handle_sample_request",
-            "payload": {"sample_id": "req_api_2", "kind": "generic"},
-        })
-        assert status == 200
-        assert data["status"] == "waiting_external", data["status"]
-        assert data["acceptance_status"] == "rejected"
-        # 等的是谁、等什么——只有状态没有内容，读者不知道该干什么
-        assert data["pending_external"]["kind"] == "acceptance_decision"
-        # 决策可追溯（设计文档 §3.4.7）
-        assert data["policy_decision"]["decision"] == "human_review"
-
-    def test_removed_box_not_triggerable(self, server_url: tuple[str, TaskRunStore]):
-        """未注册 = trigger 拒收"""
-        url, _ = server_url
-        status, data = self._post(url, {
-            "box_id": "not_a_registered_box",
-            "task_type": "handle_sample_request",
-            "payload": {},
-        })
-        assert status == 400
-        assert "not_a_registered_box" in data["error"]
-
-    def test_unknown_box_400(self, server_url: tuple[str, TaskRunStore]):
-        url, _ = server_url
-        status, data = self._post(url, {
-            "box_id": "ghost_box", "task_type": "x", "payload": {},
-        })
-        assert status == 400
-        assert "ghost_box" in data["error"]
-
-    def test_unknown_task_type_400(self, server_url: tuple[str, TaskRunStore]):
-        url, _ = server_url
-        status, data = self._post(url, {
-            "box_id": "sample_box",
-            "task_type": "handle_unknown_task",
-            "payload": {},
-        })
-        assert status == 400
-        assert "handle_unknown_task" in data["error"]
-
-    def test_invalid_json_400(self, server_url: tuple[str, TaskRunStore]):
-        url, _ = server_url
-        status, data = self._post(url, None, raw=b"{not json")
-        assert status == 400
-        assert "error" in data
-
-    def test_missing_fields_400(self, server_url: tuple[str, TaskRunStore]):
-        url, _ = server_url
-        status, data = self._post(url, {"box_id": "sample_box"})
-        assert status == 400
-        assert "error" in data
-
-    def test_task_entries_in_dashboard_data(
-        self, tmp_path: Path, sample_box_registered
-    ):
-        """dashboard_data 的 box_stats 带 task 入口（task_type + 示例 payload）"""
-        store = TaskRunStore(path=tmp_path / "x.jsonl")
-        _append_run(store, acceptance="accepted")
-
-        stats = dashboard_data(store, box_filter=sample_box_registered)["box_stats"]
-        entries = stats[0]["task_entries"]
-        assert len(entries) == 1
-        assert entries[0]["task_type"] == "handle_sample_request"
-        # 示例 payload 符合 task_schema 顶层字段
-        assert set(entries[0]["sample_payload"]) >= {"sample_id", "kind"}
-        # 内部工位图：beeline 全部 op 按声明顺序
-        assert entries[0]["beeline_ops"] == [
-            "sample_classify",
-            "sample_resolve",
-            "sample_notify",
-            "sample_escalate",
-        ]
-
-# ============================================================
-# POST /api/runs/{id}/decision（人在等判定时的回答口子）
-# ============================================================
-
-
-class TestDecisionApi:
-    """「停在等判定」的履约，得有一个**能回答**的口子"""
-
-    def _post_decision(self, url: str, run_id: str, body: dict):
-        conn = HTTPConnection(url.replace("http://", ""))
-        conn.request(
-            "POST", f"/api/runs/{run_id}/decision",
-            body=json.dumps(body).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
-        )
-        resp = conn.getresponse()
-        data = json.loads(resp.read())
-        conn.close()
-        return resp.status, data
-
-    def _waiting_run(self, store: TaskRunStore):
-        """造一条**停在等判定**的履约（带「在等什么」）"""
-        from runtime.models import TaskRunStatus
-
-        tr = create_task_run(
-            "pm", "i", "schema", "rel", "b", 1, "rt", "in",
-        )
-        tr.transition_to(TaskRunStatus.RUNNING, reason="x")
-        tr.transition_to(TaskRunStatus.COMPLETED, reason="x")
-        tr.transition_to(TaskRunStatus.WAITING_EXTERNAL, reason="等人判")
-        tr.pending_external = {
-            "kind": "acceptance_decision",
-            "question": "这次交付要不要放行？",
-            "failed_rules": [{"metric": "review_coverage", "actual": False}],
-            "decidable_by": "human",
-        }
-        store.append(
-            tr, box_id="sample_box", acceptance_status="rejected",
-            acceptance_detail=[{
-                "metric": "review_coverage", "outcome": "failed", "passed": False,
-            }],
-        )
-        return tr
-
-    def test_a_person_can_release_a_waiting_run(
-        self, server_url: tuple[str, TaskRunStore],
-    ):
-        """放行 → 这次履约接回去（不再是永远停着）"""
-        url, store = server_url
-        run = self._waiting_run(store)
-        status, data = self._post_decision(
-            url, run.identity.task_run_id,
-            {"decision": "approve", "note": "人看过，同意"},
-        )
-        assert status == 200
-        assert data["status"] == "completed"
-        assert data["acceptance_status"] == "accepted"
-
-    def test_the_release_leaves_a_trace(
-        self, server_url: tuple[str, TaskRunStore],
-    ):
-        """**放行要留痕**：放行了哪条没过、谁放的、为什么"""
-        url, store = server_url
-        run = self._waiting_run(store)
-        _status, data = self._post_decision(
-            url, run.identity.task_run_id,
-            {"decision": "approve", "note": "人看过，同意"},
-        )
-        decision = data["human_decision"]
-        assert decision["decision"] == "approve"
-        assert decision["note"] == "人看过，同意"
-        assert "review_coverage" in decision["overridden_rules"]
-
-    def test_the_record_still_shows_the_failed_rule(
-        self, server_url: tuple[str, TaskRunStore],
-    ):
-        """没过的那条判据**不许被抹掉**——历史记录里也要看得见"""
-        url, store = server_url
-        run = self._waiting_run(store)
-        self._post_decision(
-            url, run.identity.task_run_id, {"decision": "approve", "note": "行"},
-        )
-        record = store.get_run(run.identity.task_run_id)
-        assert record["status"] == "completed"
-        assert any(
-            row.get("metric") == "review_coverage"
-            and row.get("outcome") == "failed"
-            for row in record["acceptance_detail"]
-        ), "放行把没过的判据抹了"
-
-    def test_refusing_keeps_the_run_rejected(
-        self, server_url: tuple[str, TaskRunStore],
-    ):
-        url, store = server_url
-        run = self._waiting_run(store)
-        status, data = self._post_decision(
-            url, run.identity.task_run_id, {"decision": "reject", "note": "不行"},
-        )
-        assert status == 200
-        assert data["status"] == "rejected"
-
-    def test_a_run_that_is_not_waiting_cannot_be_answered(
-        self, server_url: tuple[str, TaskRunStore],
-    ):
-        """**别的状态不许接回去**——否则就是随便改历史"""
-        url, store = server_url
-        tr = create_task_run("pm", "i", "schema", "rel", "b", 1, "rt", "in")
-        store.append(tr, box_id="sample_box", acceptance_status="accepted")
-        status, data = self._post_decision(
-            url, tr.identity.task_run_id, {"decision": "approve", "note": ""},
-        )
-        assert status == 409, data
-        assert "等" in data["error"], data
-
-    def test_an_unknown_decision_is_refused(
-        self, server_url: tuple[str, TaskRunStore],
-    ):
-        url, store = server_url
-        run = self._waiting_run(store)
-        status, data = self._post_decision(
-            url, run.identity.task_run_id, {"decision": "随便", "note": ""},
-        )
-        assert status == 409, data
-
-    def test_an_unknown_run_is_404_not_409(
-        self, server_url: tuple[str, TaskRunStore],
-    ):
-        """**没有这次履约**（404）跟「有，但此刻不接受回答」（409）是两回事"""
-        url, _store = server_url
-        status, data = self._post_decision(
-            url, "no_such_run_id", {"decision": "approve", "note": ""},
-        )
-        assert status == 404, data
-
-
-# ============================================================
-# POST /api/structure（自然语言 → TASK IN 结构化表达）
-# ============================================================
-
-
-class TestStructureApi:
-    def _post(self, url: str, body: dict):
-        conn = HTTPConnection(url.replace("http://", ""))
-        conn.request(
-            "POST", "/api/structure", body=json.dumps(body).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
-        )
-        resp = conn.getresponse()
-        data = json.loads(resp.read())
-        conn.close()
-        return resp.status, data
-
-    def test_structure_empty_text_400(self, server_url: tuple[str, TaskRunStore]):
-        url, _ = server_url
-        status, data = self._post(url, {"text": "   "})
-        assert status == 400
-        assert "text" in data["error"]
-
-    def test_no_text_capable_box_is_refused_with_a_reason(
-        self, server_url: tuple[str, TaskRunStore]
-    ):
-        """没有盒子声明「吃自然语言」→ 明确 400，不猜盒子、不静默降级"""
-        url, _ = server_url
-        status, data = self._post(url, {"text": "随便一句话"})
-        assert status == 400
-        assert "stage" in data and data["stage"] == "intake"
-        assert "text" in data["error"]
+        assert resp.status == 404, path
 
 
 class TestTheRosterComesFromTheRegistry:
     """看板列哪些盒子，由注册表说了算，不由运行记录说了算"""
 
-    def _fresh_store(self, tmp_path: Path) -> TaskRunStore:
-        return TaskRunStore(path=tmp_path / "empty.jsonl")
-
+    @requires_pg
     def test_an_empty_store_still_lists_every_registered_box(
-        self, tmp_path: Path, sample_box_registered
+        self, pg_service, sample_box_registered
     ):
         """刚开箱、一条都没跑过的看板，该是「注册盒子都在 · 0 次运行」"""
         from kanban.trigger import BOX_REGISTRY, registered_box_ids
 
-        data = dashboard_data(self._fresh_store(tmp_path))
+        data = build_dashboard(_read_model(pg_service))
         assert set(data["boxes"]) == set(BOX_REGISTRY), (
-            "空 store 下看板列不出全部注册盒子——"
+            "空库下看板列不出全部注册盒子——"
             "读者会以为这些盒子不存在，而不是没跑过"
         )
         assert len(data["box_stats"]) == len(BOX_REGISTRY)
@@ -735,70 +440,27 @@ class TestTheRosterComesFromTheRegistry:
         assert "order_exception_box" not in data["boxes"]
         assert "order_exception_box" not in registered_box_ids()
 
-    def test_the_roster_is_sorted_by_box_id(self, tmp_path: Path, sample_box_registered):
+    @requires_pg
+    def test_the_roster_is_sorted_by_box_id(self, pg_service):
         """名册顺序稳定：一律按 box_id 排"""
         from kanban.trigger import registered_box_ids
 
-        data = dashboard_data(self._fresh_store(tmp_path))
+        data = build_dashboard(_read_model(pg_service))
         assert data["boxes"] == sorted(registered_box_ids())
 
 
 class TestABoxIsAQueryableUnit:
     """盒子作为独立 API 单元：能调、能读回产出"""
 
-    def _api(self, tmp_path):
-        store = TaskRunStore(path=str(Path(tmp_path) / "runs.jsonl"))
-        server = ThreadingHTTPServer(("127.0.0.1", 0), KanbanRequestHandler)
-        server.RequestHandlerClass.store = store
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        return server, store
-
-    def test_the_produced_artifact_survives_the_response(self, tmp_path, sample_box_registered):
+    @requires_pg
+    def test_the_produced_artifact_survives_the_response(self, pg_service):
         """产出必须落盘——不然「引用一次产出」根本无从谈起"""
-        box = get_sample_def()
-        beeline = get_sample_beeline()
-        tr = create_task_run(
-            "o", "i", box.result.result_schema, f"{box.id}@v{box.version}",
-            beeline.id, beeline.version, "rt", "in",
-        )
-        tr.result = {"sample_id": "s_001", "sample_state": "resolved"}
-        server, store = self._api(tmp_path)
-        try:
-            store.append(tr, box_id=box.id, acceptance_status="accepted")
-            rec = store.list_recent()[0]
-            assert rec["artifact"] == {
-                "sample_id": "s_001", "sample_state": "resolved",
-            }, f"产出没落盘：{rec}"
-            assert rec["artifact_truncated"] is False
-        finally:
-            server.shutdown()
-            server.server_close()
-
-    def test_an_oversized_artifact_is_truncated_loudly_not_silently(
-        self, tmp_path, sample_box_registered
-    ):
-        """超限要**显式标 truncated**——静默丢字段就是「算了却看不见」"""
-        from runtime.store import ARTIFACT_MAX_BYTES
-
-        box = get_sample_def()
-        beeline = get_sample_beeline()
-        tr = create_task_run(
-            "o", "i", box.result.result_schema, f"{box.id}@v{box.version}",
-            beeline.id, beeline.version, "rt", "in",
-        )
-        tr.result = {"nodes": ["x" * 4096 for _ in range(200)]}
-        server, store = self._api(tmp_path)
-        try:
-            store.append(tr, box_id=box.id, acceptance_status="accepted")
-            rec = store.list_recent()[0]
-            assert rec["artifact_truncated"] is True
-            assert rec["artifact"]["_truncated"] is True
-            assert "超过上限" in rec["artifact"]["_note"]
-        finally:
-            server.shutdown()
-            server.server_close()
-        assert ARTIFACT_MAX_BYTES > 0
+        result = _direct_run(pg_service, "ART-SURVIVE", "s_001")
+        rec = _read_model(pg_service).get_run_record(result["order"]["order_id"])
+        assert rec["artifact"]["sample_id"] == "s_001", f"产出没落盘：{rec}"
+        assert rec["artifact"]["sample_state"] == "resolved"
+        assert rec["artifact"]["notified"] is True
+        assert rec["artifact_truncated"] is False
 
     def _pg_api(self, monkeypatch, service):
         monkeypatch.setattr(

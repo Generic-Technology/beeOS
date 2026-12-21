@@ -9,8 +9,3 @@
   CLI:  python -m kanban.cli
   Web:  python -m kanban.web    （简易 HTTP server）
 """
-
-# 懒导入：避免 runpy "found in sys.modules" 警告
-from runtime.store import TaskRunStore
-
-__all__ = ["TaskRunStore"]
