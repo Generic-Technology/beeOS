@@ -1,15 +1,14 @@
 """
 runtime.models - TaskRun durable object + 状态机 + Acceptance 事件 + event log
 
-按 [beebox-design.md §3.4] 实现：
+按 [beebox-design.md §4.2] 实现：
 - Task Run 是 durable object —— 持久化对象（不依赖 instance 内存）
 - 9 状态状态机（履约层）：triggered / running / RETRYING / PARTIALLY_COMPLETED /
   WAITING_EXTERNAL / COMPENSATING / REJECTED / COMPLETED / FAILED
 - Acceptance 4 状态（独立阶段）：AWAITING_ACCEPTANCE / ACCEPTED / REJECTED /
   COMPENSATING_ACCEPTANCE
-- 12 字段履约事实（originator / intent / contract_ref / release_id /
-  beeline_id+version / runtime_id / instance_id / result / acceptance /
-  evidence / cost / latency）
+- TaskRun 顶层字段：identity / status / current_op / operations / event_log /
+  result / acceptance / pending_external / policy_decision / evidence / plugin_trace
 
 PoC 2 范围：
 - 状态机支持 triggered / running / COMPLETED / FAILED（其余状态下一轮）
@@ -247,7 +246,7 @@ class OperationRecord(BaseModel):
 
 
 # ============================================================
-# 12 字段履约事实
+# TaskRunIdentity（创建瞬间固化的履约身份）
 # ============================================================
 
 
@@ -360,16 +359,20 @@ class PluginExecution(BaseModel):
 class TaskRun(BaseModel):
     """Task Run durable object
 
-    12 字段履约事实：
-    - identity（originator / intent / contract_ref / release_id /
-      beeline_id+version / runtime_id / instance_id）
+    TaskRun 顶层字段：
+    - identity（创建瞬间固化的身份：task_run_id / originator / intent / contract_ref /
+      release_id / beeline_id+version / runtime_id / instance_id / subject_ref /
+      subject_kind / 时间戳）
     - status（9 状态机）
     - current_op（当前执行的 op）
-    - inputs / outputs（按 op_id 索引的 operation 记录）
+    - operations（按 op_id 索引的 OperationRecord）
     - event_log（持久化事件流）
     - result（业务结果数据）
     - acceptance（验收判定）
+    - pending_external（等待外部时的内容）
+    - policy_decision（Queen 决策记录）
     - evidence（证据包：event_log + operations + cost + latency）
+    - plugin_trace（插件执行事实）
     """
 
     identity: TaskRunIdentity
@@ -390,7 +393,7 @@ class TaskRun(BaseModel):
     pending_external: Optional[dict[str, Any]] = None
     # **Queen 这次做了什么决策**（可追溯、可复盘）
     #
-    # 设计文档 §3.4.7 要求：「Queen 每次决策都记录到 task run.policy_decision
+    # 设计文档 §5.5 要求：「Queen 每次决策都记录到 task run.policy_decision
     # 字段，决策可追溯、可复盘」。
     #
     # 为什么必须落盘：决策会**改变这次履约的走向**

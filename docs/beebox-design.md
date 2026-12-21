@@ -697,6 +697,6 @@ b.get_start_operations()                         # 入口 ops
 - 独立的 release / instance / runtime 平台对象与切流、回滚
 - 补偿（反向 op）与 `compensating` / `compensating_acceptance` 分支
 - 外部系统回调式的等待与恢复
-- 跨履约幂等台账（现有 5 只盒子已声明 `idempotency.mode=required` 且带 `key`，
+- 跨履约幂等台账（当前注册表为空，仅 `tests/fixtures/sample_box` 演示 `idempotency.mode=required` 且带 `key`，
   runtime 尚未按 key 跨履约去重）
 - 对外接入面实现（`access/` 目前是骨架，见 [`agent-integration.md`](./agent-integration.md)）
