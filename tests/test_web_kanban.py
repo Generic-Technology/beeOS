@@ -35,6 +35,7 @@ from runtime import create_task_run, BeelineExecutor
 from tests.fixtures.sample_box import get_definition as get_sample_def
 from tests.fixtures.sample_box.beeline import get_beeline as get_sample_beeline
 from tests.fixtures.sample_box.runner import RUNNER as SAMPLE_RUNNER
+from tests.pg_support import clean_db, pg_database, requires_pg  # noqa: F401
 
 
 def _registry_roster() -> list[str]:
@@ -94,7 +95,7 @@ def _escalating_runner():
 
 @pytest.fixture
 def server_url(tmp_path: Path, monkeypatch, sample_box_registered):
-    """启动一个临时 Kanban server，返回 base url"""
+    """启动一个临时 Kanban server（旧 JSONL 投料/判定路径用），返回 base url"""
     # Each server starts without a Vite build, independent of the developer's checkout.
     monkeypatch.setattr("kanban.web.CONSOLE_DIR", tmp_path / "dist")
     store = TaskRunStore(path=tmp_path / "task_runs.jsonl")
@@ -114,6 +115,71 @@ def server_url(tmp_path: Path, monkeypatch, sample_box_registered):
 
     yield f"http://127.0.0.1:{port}", store
 
+    server.shutdown()
+    server.server_close()
+
+
+@pytest.fixture
+def pg_service(clean_db, sample_box_registered, tmp_path):
+    """指向测试库的五张表 runtime 服务（只读接口的数据源）"""
+    from kanban.trigger import resolve_box_binding
+    from runtime.persistence import ContentAddressedStore
+    from runtime.service import RuntimeService
+
+    return RuntimeService(
+        clean_db, resolve_box_binding, ContentAddressedStore(tmp_path / "cas")
+    )
+
+
+def _direct_run(service, biz_id: str, sample_id: str = "s_001"):
+    from kanban.trigger import trigger_task_direct
+
+    return trigger_task_direct(
+        biz_source="human",
+        biz_type="sample_batch",
+        biz_id=biz_id,
+        task_type="sample_job",
+        task_name=f"任务 {biz_id}",
+        task_content="看板 HTTP 测试",
+        box_id="sample_box",
+        box_task="handle_sample_request",
+        payload={"sample_id": sample_id, "kind": "generic"},
+        execute=True,
+        service=service,
+    )
+
+
+def _unnotified_runner():
+    from runtime.runner import HandlerRunner
+    from tests.fixtures.sample_box.runner import SAMPLE_HANDLERS
+
+    def _notify(input_data):
+        return {
+            "sample_id": input_data.get("sample_id", "unknown"),
+            "sample_state": input_data.get("sample_state", "resolved"),
+            "notified": False,
+            "steps": list(input_data.get("steps", [])) + ["notify"],
+        }
+
+    return HandlerRunner(
+        {**SAMPLE_HANDLERS, "sample_notify": _notify}, owner="sample_box"
+    )
+
+
+@pytest.fixture
+def pg_server_url(pg_service, tmp_path: Path, monkeypatch):
+    """PG 只读接口的临时 server：夹具盒跑出 2 条 accepted 履约"""
+    _direct_run(pg_service, "NET-1", "s_001")
+    _direct_run(pg_service, "NET-2", "s_002")
+    monkeypatch.setattr(
+        KanbanRequestHandler, "runtime_service", pg_service, raising=False
+    )
+    port = _find_free_port()
+    server = ThreadingHTTPServer(("127.0.0.1", port), KanbanRequestHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    time.sleep(0.1)
+    yield f"http://127.0.0.1:{port}", pg_service
     server.shutdown()
     server.server_close()
 
@@ -232,22 +298,23 @@ class TestKanbanServer:
             assert conn.getresponse().status == 404
             conn.close()
 
-    def test_api_data_full(self, server_url: tuple[str, TaskRunStore]):
-        url, _ = server_url
+    @requires_pg
+    def test_api_data_full(self, pg_server_url: tuple[str, object]):
+        url, _ = pg_server_url
         conn = HTTPConnection(url.replace("http://", ""))
         conn.request("GET", "/api/data")
         resp = conn.getresponse()
         assert resp.status == 200
         data = json.loads(resp.read())
-        # 只展示已注册盒子：未注册盒子的 1 条历史记录被隐藏，只剩夹具盒的 2 条
         assert data["metrics"]["total"] == 2
         # **名单是注册表，不是运行记录**：注册盒子全在，哪怕只有 1 只跑过。
         assert data["boxes"] == _registry_roster()
         assert data["box_filter"] is None
         conn.close()
 
-    def test_api_data_box_filter(self, server_url: tuple[str, TaskRunStore]):
-        url, store = server_url
+    @requires_pg
+    def test_api_data_box_filter(self, pg_server_url: tuple[str, object]):
+        url, _ = pg_server_url
         mod_box_id = get_sample_def().id
         conn = HTTPConnection(url.replace("http://", ""))
         conn.request("GET", f"/api/data?box={mod_box_id}")
@@ -261,11 +328,17 @@ class TestKanbanServer:
             assert r["box_id"] == mod_box_id
         conn.close()
 
-    def test_api_data_unregistered_box_hidden(self, server_url: tuple[str, TaskRunStore]):
+    @requires_pg
+    def test_api_data_unregistered_box_hidden(
+        self, pg_server_url: tuple[str, object], monkeypatch
+    ):
         """未注册盒子即使有历史记录也不显示"""
-        url, _ = server_url
+        from kanban import trigger as trigger_mod
+
+        url, _ = pg_server_url
+        monkeypatch.delitem(trigger_mod.BOX_REGISTRY, "sample_box")
         conn = HTTPConnection(url.replace("http://", ""))
-        conn.request("GET", "/api/data?box=not_a_registered_box")
+        conn.request("GET", "/api/data?box=sample_box")
         resp = conn.getresponse()
         assert resp.status == 200
         data = json.loads(resp.read())
@@ -274,8 +347,9 @@ class TestKanbanServer:
         assert data["recent"] == []
         conn.close()
 
-    def test_api_data_unknown_box(self, server_url: tuple[str, TaskRunStore]):
-        url, _ = server_url
+    @requires_pg
+    def test_api_data_unknown_box(self, pg_server_url: tuple[str, object]):
+        url, _ = pg_server_url
         conn = HTTPConnection(url.replace("http://", ""))
         conn.request("GET", "/api/data?box=nonexistent_box")
         resp = conn.getresponse()
@@ -314,13 +388,16 @@ class TestKanbanServer:
         # 空输入不炸
         assert _readable_error("   \n  ") == ""
 
-    def test_box_context_exposes_box_level_facts(self, server_url: tuple[str, TaskRunStore]):
+    @requires_pg
+    def test_box_context_exposes_box_level_facts(self, pg_server_url: tuple[str, object]):
         """盒子上下文是四栏共同依赖的底座——不是第五个先后步骤。
         它只讲这只盒子自己的事实，不含与其他盒子的固定依赖。"""
-        url, _ = server_url
+        url, _ = pg_server_url
         conn = HTTPConnection(url.replace("http://", ""))
         conn.request("GET", "/api/data?box=sample_box")
-        body = json.loads(conn.getresponse().read().decode("utf-8"))
+        resp = conn.getresponse()
+        assert resp.status == 200
+        body = json.loads(resp.read().decode("utf-8"))
         conn.close()
         ctx = body["box_stats"][0]["box_context"]
         assert ctx["self_name"] == "Sample Fixture Box"
@@ -677,25 +754,6 @@ class TestABoxIsAQueryableUnit:
         thread.start()
         return server, store
 
-    def _get(self, server, path: str):
-        host, port = server.server_address
-        conn = HTTPConnection(host, port, timeout=10)
-        conn.request("GET", path)
-        resp = conn.getresponse()
-        body = json.loads(resp.read() or b"{}")
-        return resp.status, body
-
-    def _post(self, server, path: str, payload: dict):
-        host, port = server.server_address
-        conn = HTTPConnection(host, port, timeout=30)
-        conn.request(
-            "POST", path, json.dumps(payload),
-            {"Content-Type": "application/json"},
-        )
-        resp = conn.getresponse()
-        body = json.loads(resp.read() or b"{}")
-        return resp.status, body
-
     def test_the_produced_artifact_survives_the_response(self, tmp_path, sample_box_registered):
         """产出必须落盘——不然「引用一次产出」根本无从谈起"""
         box = get_sample_def()
@@ -742,27 +800,49 @@ class TestABoxIsAQueryableUnit:
             server.server_close()
         assert ARTIFACT_MAX_BYTES > 0
 
+    def _pg_api(self, monkeypatch, service):
+        monkeypatch.setattr(
+            KanbanRequestHandler, "runtime_service", service, raising=False
+        )
+        port = _find_free_port()
+        server = ThreadingHTTPServer(("127.0.0.1", port), KanbanRequestHandler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        return server
+
+    @staticmethod
+    def _get_from(server, path: str):
+        host, port = server.server_address
+        conn = HTTPConnection(host, port, timeout=10)
+        conn.request("GET", path)
+        resp = conn.getresponse()
+        body = json.loads(resp.read() or b"{}")
+        conn.close()
+        return resp.status, body
+
+    @requires_pg
     def test_the_artifacts_endpoint_answers_what_the_box_produced(
-        self, tmp_path, sample_box_registered
+        self, pg_service, monkeypatch
     ):
-        server, store = self._api(tmp_path)
+        from kanban import trigger as trigger_mod
+        from tests.fixtures.sample_box.runner import RUNNER
+
+        _direct_run(pg_service, "ART-ACC", "s_1")
+        time.sleep(0.01)
+        monkeypatch.setitem(
+            trigger_mod.RUNNER_REGISTRY, "sample_box", _unnotified_runner()
+        )
         try:
-            box = get_sample_def()
-            beeline = get_sample_beeline()
+            _direct_run(pg_service, "ART-REJ", "s_2")
+        finally:
+            monkeypatch.setitem(trigger_mod.RUNNER_REGISTRY, "sample_box", RUNNER)
 
-            def _run(n: int, acceptance: str):
-                tr = create_task_run(
-                    "o", "i", box.result.result_schema,
-                    f"{box.id}@v{box.version}", beeline.id, beeline.version,
-                    "rt", "in",
-                )
-                tr.result = {"sample_id": f"s_{n}"}
-                store.append(tr, box_id=box.id, acceptance_status=acceptance)
-
-            _run(1, "accepted")
-            _run(2, "rejected")
-
-            status, body = self._get(server, f"/api/boxes/{box.id}/artifacts")
+        box = get_sample_def()
+        server = self._pg_api(monkeypatch, pg_service)
+        try:
+            status, body = self._get_from(
+                server, f"/api/boxes/{box.id}/artifacts"
+            )
             assert status == 200, body
             assert body["result_schema"] == box.result.result_schema
             assert body["count"] == 2
@@ -776,41 +856,37 @@ class TestABoxIsAQueryableUnit:
             server.shutdown()
             server.server_close()
 
-    def test_a_single_run_is_retrievable_by_id(self, tmp_path, sample_box_registered):
-        server, store = self._api(tmp_path)
+    @requires_pg
+    def test_a_single_run_is_retrievable_by_id(self, pg_service, monkeypatch):
+        result = _direct_run(pg_service, "RUN-1", "s_001")
+        rid = str(result["order"]["order_id"])
+        server = self._pg_api(monkeypatch, pg_service)
         try:
-            box = get_sample_def()
-            beeline = get_sample_beeline()
-            tr = create_task_run(
-                "o", "i", box.result.result_schema, f"{box.id}@v{box.version}",
-                beeline.id, beeline.version, "rt", "in",
-            )
-            tr.result = {"sample_id": "s_001"}
-            store.append(tr, box_id=box.id, acceptance_status="accepted")
-            rid = tr.identity.task_run_id
-
-            status, body = self._get(server, f"/api/runs/{rid}")
+            status, body = self._get_from(server, f"/api/runs/{rid}")
             assert status == 200, body
             assert body["task_run_id"] == rid
-            assert body["artifact"] == {"sample_id": "s_001"}
+            assert body["artifact"]["sample_id"] == "s_001"
 
-            status, _ = self._get(server, "/api/runs/does-not-exist")
+            status, _ = self._get_from(server, "/api/runs/does-not-exist")
             assert status == 404, "不存在的 run 必须 404，不能静默返空"
         finally:
             server.shutdown()
             server.server_close()
 
+    @requires_pg
     def test_the_artifacts_route_does_not_swallow_the_single_box_route(
-        self, tmp_path, sample_box_registered
+        self, pg_service, monkeypatch
     ):
         """/api/boxes/{id} 和 /api/boxes/{id}/artifacts 两条路由都得活着"""
-        server, _store = self._api(tmp_path)
+        server = self._pg_api(monkeypatch, pg_service)
         try:
-            assert self._get(server, "/api/boxes/sample_box")[0] == 200
-            assert self._get(
+            assert self._get_from(server, "/api/boxes/sample_box")[0] == 200
+            assert self._get_from(
                 server, "/api/boxes/sample_box/artifacts"
             )[0] == 200
-            assert self._get(server, "/api/boxes/no_such_box/artifacts")[0] == 404
+            assert self._get_from(
+                server, "/api/boxes/no_such_box/artifacts"
+            )[0] == 404
         finally:
             server.shutdown()
             server.server_close()
@@ -827,26 +903,23 @@ class TestABoxIsAQueryableUnit:
         assert _int_param({"limit": ["-5"]}, "limit", 20, maximum=200) == 1
         assert _int_param({"limit": ["999999"]}, "limit", 20, maximum=200) == 200
 
+    @requires_pg
     def test_the_artifacts_route_honours_the_limit(
-        self, tmp_path, sample_box_registered
+        self, pg_service, monkeypatch
     ):
         """接口本身也要真的按 limit 截断——夹取在两层都得成立"""
-        server, store = self._api(tmp_path)
+        for i in range(5):
+            _direct_run(pg_service, f"LIM-{i}", f"s_{i}")
+        box = get_sample_def()
+        server = self._pg_api(monkeypatch, pg_service)
         try:
-            box = get_sample_def()
-            beeline = get_sample_beeline()
-            for i in range(5):
-                tr = create_task_run(
-                    "o", "i", box.result.result_schema,
-                    f"{box.id}@v{box.version}", beeline.id, beeline.version,
-                    "rt", "in",
-                )
-                tr.result = {"sample_id": f"s_{i}"}
-                store.append(tr, box_id=box.id, acceptance_status="accepted")
-
-            _, body = self._get(server, f"/api/boxes/{box.id}/artifacts?limit=2")
+            _, body = self._get_from(
+                server, f"/api/boxes/{box.id}/artifacts?limit=2"
+            )
             assert body["count"] == 2, body["count"]
-            _, body = self._get(server, f"/api/boxes/{box.id}/artifacts?limit=999999")
+            _, body = self._get_from(
+                server, f"/api/boxes/{box.id}/artifacts?limit=999999"
+            )
             assert body["count"] == 5, "条数本来就少于上限，不该被截"
         finally:
             server.shutdown()

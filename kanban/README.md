@@ -17,11 +17,14 @@ kanban/
   __init__.py
   cli.py        # CLI 看板（python -m kanban.cli）
   web.py        # HTTP 服务、JSON API 和静态文件托管
+  read_model.py # 看板只读视图：五张表记录聚合成 /api/data 载荷
   dist/         # Vite 构建产物，不入库
   trigger.py    # task 投料口（BOX_REGISTRY + trigger_task：校验 → 执行 → 验收 → 落盘）
 frontend/       # React + TypeScript 四区控制台与只读体检台，盒子目录（Topology）使用 Three.js
 runtime/
-  store.py      # TaskRunStore（JSONL 持久化 + 查询 + view 过滤）
+  store.py      # TaskRunStore（旧 JSONL 持久化 + 查询 + view 过滤）
+  persistence/
+    read_model.py  # 五张表的看板只读查询层（履约记录 / 任务总览 / 盒子产出）
 ```
 
 > **可见性**：看板只展示 `BOX_REGISTRY`（trigger.py）里已注册的盒子；
@@ -68,6 +71,8 @@ Agent Access 默认展开，展示运行记录中的实际调用来源，未接�
 
 浏览器测试使用独立的 18765 端口和测试记录。构建后运行 `npm --prefix frontend test`。
 可在 `frontend` 下运行 `npx playwright install chromium`，或用环境变量 `BEEOS_TEST_BROWSER=chrome` 选择已安装的 Chrome。
+只读接口读 PostgreSQL：浏览器测试可用 `BEEOS_DATABASE_URL`（或 `BEEOS_TEST_DATABASE_URL`）指向测试库；
+未配置时体检台的实接口用例会跳过。
 
 ### 访问与操作
 
@@ -81,6 +86,11 @@ Agent Access 默认展开，展示运行记录中的实际调用来源，未接�
 - 控制台每 15 秒刷新数据，也可以手动刷新。体检台在打开页面或手动刷新时读取体检结果。
 
 ### Web API
+
+`GET /api/data`、`GET /api/runs/{run_id}`、`GET /api/boxes/{id}/artifacts` 与
+`GET /api/workshop` 的读数来自 PostgreSQL 五张表（`BEEOS_DATABASE_URL`）；
+未配置数据库时这些接口返回 HTTP 503。`POST /api/trigger`、`POST /api/structure`
+与 `POST /api/runs/{run_id}/decision` 仍走旧 JSONL 路径，已废弃。
 
 | 端点 | 用途 |
 |---|---|

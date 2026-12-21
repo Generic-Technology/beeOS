@@ -32,6 +32,7 @@ from kanban.trigger import BOX_REGISTRY
 from kanban.web import KanbanRequestHandler
 from runtime.store import TaskRunStore
 from tests.conftest import requires_checkout
+from tests.pg_support import clean_db, pg_database, requires_pg  # noqa: F401
 from workshop import workshop_payload
 
 
@@ -110,6 +111,30 @@ def server_url(tmp_path: pathlib.Path, monkeypatch):
             thread.join()
 
 
+@pytest.fixture
+def pg_server_url(tmp_path: pathlib.Path, monkeypatch, clean_db):
+    """读接口（/api/data、/api/workshop）的数据源是 PostgreSQL 五张表"""
+    from kanban.trigger import resolve_box_binding
+    from runtime.persistence import ContentAddressedStore
+    from runtime.service import RuntimeService
+
+    monkeypatch.setattr("kanban.web.CONSOLE_DIR", tmp_path / "dist")
+    service = RuntimeService(
+        clean_db, resolve_box_binding, ContentAddressedStore(tmp_path / "cas")
+    )
+    monkeypatch.setattr(
+        KanbanRequestHandler, "runtime_service", service, raising=False
+    )
+    with ThreadingHTTPServer(("127.0.0.1", 0), KanbanRequestHandler) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}"
+        finally:
+            server.shutdown()
+            thread.join()
+
+
 class TestHealthEndpoints:
     def test_the_catalog_endpoint_answers_with_every_box(self, server_url):
         with urllib.request.urlopen(f"{server_url}/api/boxes/health") as resp:
@@ -139,15 +164,22 @@ class TestHealthEndpoints:
         else:
             pytest.fail("不存在的盒子居然答了 200")
 
-    def test_workshop_delivers_declarations_health_and_recent_metrics(self, server_url, monkeypatch):
-        # 让每个盒子的近期指标带一个可识别的值，验证路由确实传入了当前服务的 store。
-        def recent(*, limit, box_id):
+    @requires_pg
+    def test_workshop_delivers_declarations_health_and_recent_metrics(
+        self, pg_server_url, monkeypatch
+    ):
+        # 让每个盒子的近期指标带一个可识别的值，验证路由确实传入了只读查询层。
+        from runtime.persistence.read_model import RuntimeReadModel
+
+        def recent(self, *, box_id=None, limit=None, **kwargs):
             assert limit == 20
             return [{"box_id": box_id}]
 
-        monkeypatch.setattr(KanbanRequestHandler.store, "list_recent", recent)
-        monkeypatch.setattr("workshop.views.box_metrics_readings", lambda _id, records: records)
-        with urllib.request.urlopen(f"{server_url}/api/workshop") as resp:
+        monkeypatch.setattr(RuntimeReadModel, "list_run_records", recent)
+        monkeypatch.setattr(
+            "workshop.views.box_metrics_readings", lambda _id, records: records
+        )
+        with urllib.request.urlopen(f"{pg_server_url}/api/workshop") as resp:
             assert resp.headers.get_content_type() == "application/json"
             data = json.load(resp)
         assert data["title"] == "BeeOS Workshop"
@@ -171,14 +203,17 @@ class TestHealthEndpoints:
                 assert resp.headers["Cache-Control"] == "no-cache"
                 assert resp.read().decode("utf-8") == entry
 
-    def test_missing_build_offers_instructions_and_keeps_apis_available(self, server_url):
+    @requires_pg
+    def test_missing_build_offers_instructions_and_keeps_apis_available(
+        self, pg_server_url
+    ):
         for path in ("/", "/index.html", "/workshop", "/workshop/"):
             with pytest.raises(urllib.error.HTTPError) as error:
-                urllib.request.urlopen(server_url + path)
+                urllib.request.urlopen(pg_server_url + path)
             assert error.value.code == 503
             assert b"npm --prefix frontend run build" in error.value.read()
         for path in ("/api/data", "/api/workshop"):
-            with urllib.request.urlopen(server_url + path) as resp:
+            with urllib.request.urlopen(pg_server_url + path) as resp:
                 assert resp.headers.get_content_type() == "application/json"
                 assert "boxes" in json.load(resp)
 

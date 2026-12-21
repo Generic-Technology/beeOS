@@ -1,5 +1,10 @@
 import { defineConfig } from '@playwright/test'
 
+// 看板与体检台的只读接口读 PostgreSQL 五张表（BEEOS_DATABASE_URL）。
+// 本地跑浏览器测试时可用 BEEOS_TEST_DATABASE_URL 提供测试库。
+const databaseUrl =
+  process.env.BEEOS_DATABASE_URL || process.env.BEEOS_TEST_DATABASE_URL || ''
+
 export default defineConfig({
   testDir: './tests',
   timeout: 45000,
@@ -14,5 +19,6 @@ export default defineConfig({
     command: 'python3 -m kanban.web --port 18765 --store frontend/test-results/console.jsonl',
     url: 'http://127.0.0.1:18765/',
     reuseExistingServer: false,
+    env: { ...process.env, BEEOS_DATABASE_URL: databaseUrl },
   },
 })

@@ -27,6 +27,9 @@ const catalog = {
 
 test('workshop returns a valid live catalog and opens a shared box link', async ({ page, request }) => {
   const response = await request.get('/api/workshop')
+  if (!process.env.BEEOS_DATABASE_URL && !process.env.BEEOS_TEST_DATABASE_URL) {
+    test.skip(true, '需要 PostgreSQL：看板与体检台只读接口读五张表')
+  }
   expect(response.ok()).toBeTruthy()
   const live: { boxes: { box_id: string; display_name: string }[] } = await response.json()
   expect(Array.isArray(live.boxes)).toBeTruthy()

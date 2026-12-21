@@ -19,7 +19,9 @@ runtime/
   queen.py               # Queen 升级决策插件（queen_escalation）
   watchdog.py            # 通用看门狗插件（op.around 整跳超时）
   resume.py              # 等待恢复：人工判定接回等待中的履约
-  store.py               # TaskRunStore（JSONL 持久化 + 查询）
+  store.py               # TaskRunStore（JSONL 持久化 + 查询，旧路径）
+  service.py             # 新持久化 runtime 服务（受理 / 执行 / 验收 / 判定 / 接管 / 取消）
+  persistence/           # 五张表持久化层（database / repository / read_model / cas / legacy / statuses / errors）
   images.py              # 图片格式归一（HEIC → JPEG）
   box_health.py          # 盒子体检台判定（三态）
   llm.py                 # LLM 客户端（只管传输与解析）

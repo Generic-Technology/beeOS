@@ -3,6 +3,8 @@
 > **第一阶段已实现（2026-12-20）**：PostgreSQL 迁移与仓储、单盒直投、履约单生命周期、
 > 过程/结果记录、人工判定接回、CAS 对象存储与旧 JSONL 只读视图落在
 > `runtime/persistence/` 与 `runtime/service.py`（见 §4.4）。
+> 2026-12-21 补齐看板只读查询层：`/api/data`、`/api/runs/{id}`、`/api/boxes/{id}/artifacts`
+> 与体检台指标读数改从五张表读取，记录形状与旧看板兼容（见 §4.4）。
 > 初稿 2026-12-03，本次修订 2026-12-19：补齐开工前必须确定的实现口径
 > （PostgreSQL、履约单状态机、执行互斥与恢复、过程记录字段、入口契约与对象存储）。
 > 本稿沿用任务管理与履约执行两层，描述 Runtime 的五张持久化表：字段、关系、约束与状态流转。
@@ -438,7 +440,7 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 
 | 阶段 | 范围 |
 | --- | --- |
-| 第一阶段（已实现） | PostgreSQL 迁移与仓储层（事务、乐观锁、advisory lock 互斥接管）、单盒直投与多子项拆解受理（任务+子项+履约单、按业务申请号幂等受理）、`task_item` 图就绪调度与盒间接力、履约单生命周期、过程/结果记录、人工判定接回、取消与重新履约、对象存储（§7.1）、旧 JSONL 只读历史视图 |
+| 第一阶段（已实现） | PostgreSQL 迁移与仓储层（事务、乐观锁、advisory lock 互斥接管）、单盒直投与多子项拆解受理（任务+子项+履约单、按业务申请号幂等受理）、`task_item` 图就绪调度与盒间接力、履约单生命周期、过程/结果记录、人工判定接回、取消与重新履约、对象存储（§7.1）、旧 JSONL 只读历史视图、看板只读查询层（`/api/data`、`/api/runs/{id}`、`/api/boxes/{id}/artifacts`、`/api/workshop` 指标读数改读五张表） |
 | 第二阶段（待实现） | 任务暂停/恢复、任务级评测流程、子项改派、逻辑删除保留策略、旧 JSONL 数据导入 |
 
 ### 4.4 第一阶段实现落点（2026-12-20）
@@ -449,6 +451,7 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 | 单盒直投、履约单生命周期、过程/结果记录、人工判定接回、接管恢复、取消与重新履约 | [runtime/service.py](../runtime/service.py) | [tests/test_runtime_service.py](../tests/test_runtime_service.py) |
 | `task_item` 图：拆解受理、就绪开单与依赖闸、上游完成后自动开下游单、盒间接力（`handoff` → `assemble_handoff()`） | [runtime/service.py](../runtime/service.py)、[runtime/handoff.py](../runtime/handoff.py) | [tests/test_task_graph.py](../tests/test_task_graph.py) |
 | 入口接线（看板 HTTP：`POST /api/tasks`（直投或 `items` 拆解）、`GET /api/tasks/{id}`、`POST /api/tasks/{id}/advance`、`GET /api/orders/{id}`、`POST /api/orders/{id}/execute`、`POST /api/orders/{id}/decision`、`POST /api/tasks/{id}/cancel`；旧 `POST /api/trigger` 已废弃） | [kanban/trigger.py](../kanban/trigger.py)、[kanban/web.py](../kanban/web.py) | [tests/test_runtime_service.py](../tests/test_runtime_service.py)、[tests/test_task_graph.py](../tests/test_task_graph.py) |
+| 看板只读查询层（履约记录 / 任务总览 / 盒子产出）与只读接口切换（`/api/data`、`/api/runs/{id}`、`/api/boxes/{id}/artifacts`、`/api/workshop` 指标读数） | [runtime/persistence/read_model.py](../runtime/persistence/read_model.py)、[kanban/read_model.py](../kanban/read_model.py)、[kanban/web.py](../kanban/web.py)、[workshop/views.py](../workshop/views.py) | [tests/test_read_model.py](../tests/test_read_model.py)、[tests/test_web_kanban.py](../tests/test_web_kanban.py)、[tests/test_workshop.py](../tests/test_workshop.py) |
 | 旧 JSONL 只读历史视图 | [runtime/persistence/legacy.py](../runtime/persistence/legacy.py) | [tests/test_runtime_persistence.py](../tests/test_runtime_persistence.py) |
 
 测试库通过环境变量 `BEEOS_TEST_DATABASE_URL` 指定；未配置时 PostgreSQL 相关测试整组 skip。

@@ -18,7 +18,7 @@ URL：
   GET /             → HTML 页面
   GET /workshop     → 只读体检台
   GET /api/workshop → JSON（目录、声明、体检结论、指标与作业路线）
-  GET /api/data     → JSON（boxes / status / acceptance / metrics / recent）
+  GET /api/data     → JSON（boxes / status / acceptance / metrics / recent，读 PostgreSQL 五张表）
   GET /api/data?box=...  → JSON（过滤单个 box）
   POST /api/trigger → 触发 1 次履约（box_id + task_type + payload）
   POST /api/structure → 自然语言业务表述 → TASK IN 结构化表达（text → payload）
@@ -31,7 +31,13 @@ URL：
   POST /api/orders/{order_id}/decision → 人工判定接回（approve / reject）
   POST /api/tasks/{task_id}/cancel → 取消非终态任务
 
-`POST /api/trigger` 走旧 JSONL 路径，已废弃，仅为历史视图保留。
+`GET /api/data`、`GET /api/runs/{id}`、`GET /api/boxes/{id}/artifacts`、
+`GET /api/workshop` 的读数来自 PostgreSQL 五张表的只读查询层
+（`runtime/persistence/read_model.py` + `kanban/read_model.py`）。
+
+`POST /api/trigger`、`POST /api/structure` 与 `POST /api/runs/{id}/decision`
+仍走旧 JSONL 路径，已废弃，保留到投料与人工判定切到 `/api/tasks`、
+`/api/orders/*` 之后删除。
 """
 
 from __future__ import annotations
@@ -46,6 +52,7 @@ from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
 from kanban.catalog import catalog_health
+from kanban.read_model import build_dashboard
 from kanban.trigger import (
     BOX_REGISTRY,
     TriggerError,
@@ -436,6 +443,15 @@ class KanbanRequestHandler(BaseHTTPRequestHandler):
             service = create_runtime_service()
         return service
 
+    def _read_model(self):
+        """五张表的只读查询层（与 runtime 服务共用连接串与对象存储）"""
+        from runtime.persistence.read_model import RuntimeReadModel
+
+        service = self._runtime_service()
+        return RuntimeReadModel(
+            service.database, getattr(service, "artifact_store", None)
+        )
+
     def _send_runtime_error(self, exc: Exception) -> None:
         from runtime.persistence.errors import (
             ArtifactStoreError,
@@ -474,7 +490,12 @@ class KanbanRequestHandler(BaseHTTPRequestHandler):
         elif parsed.path in ("/workshop", "/workshop/"):
             self._serve_html("workshop.html")
         elif parsed.path == "/api/workshop":
-            self._send_json(200, workshop_payload(self.store))
+            try:
+                payload = workshop_payload(self._read_model())
+            except Exception as exc:
+                self._send_runtime_error(exc)
+                return
+            self._send_json(200, payload)
         elif parsed.path == "/api/data":
             box_filter = (qs.get("box") or [None])[0] or None
             self._serve_json(box_filter, (qs.get("task") or [None])[0] or None)
@@ -507,10 +528,13 @@ class KanbanRequestHandler(BaseHTTPRequestHandler):
             self._send_json(200, to_jsonable(detail))
         elif parsed.path.startswith("/api/runs/"):
             # 单次履约的完整记录（含产出本体）——「引用一次产出」的最小单位。
-            # 以前产出只活在 trigger 那一瞬间的响应体里，请求一关就没了；
-            # 响应体也不引用得到，因为没人记 run_id。
+            # 读数来自 PostgreSQL 五张表（一次履约单 = 一条记录，task_run_id 即 order_id）。
             run_id = unquote(parsed.path[len("/api/runs/"):])
-            record = self.store.get_run(run_id) if self.store else None
+            try:
+                record = self._read_model().get_run_record(run_id)
+            except Exception as exc:
+                self._send_runtime_error(exc)
+                return
             if record is None:
                 self._send_json(404, {
                     "error": f"unknown task_run_id: {run_id!r}",
@@ -554,9 +578,13 @@ class KanbanRequestHandler(BaseHTTPRequestHandler):
                 return
             limit = _int_param(qs, "limit", 20, maximum=200)
             accepted_only = (qs.get("accepted_only") or [""])[0] == "1"
-            rows = self.store.list_artifacts(
-                bid, limit, accepted_only=accepted_only
-            ) if self.store else []
+            try:
+                rows = self._read_model().list_artifacts(
+                    bid, limit, accepted_only=accepted_only
+                )
+            except Exception as exc:
+                self._send_runtime_error(exc)
+                return
             self._send_json(200, {
                 "box_id": bid,
                 "result_schema": manifest["produces"]["schema"],
@@ -896,7 +924,13 @@ class KanbanRequestHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _serve_json(self, box_filter: str | None, task_ref: str | None = None) -> None:
-        data = dashboard_data(self.store, box_filter=box_filter, task_ref=task_ref)
+        try:
+            data = build_dashboard(
+                self._read_model(), box_filter=box_filter, task_ref=task_ref
+            )
+        except Exception as exc:
+            self._send_runtime_error(exc)
+            return
         self._send_json(200, data)
 
     def _send_json(self, status: int, obj: Any) -> None:

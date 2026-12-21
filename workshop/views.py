@@ -61,15 +61,25 @@ def _box_payload(inspection: BoxInspection, records: list[dict[str, Any]]) -> di
     }
 
 
-def workshop_payload(store: Any = None) -> dict[str, Any]:
-    """从同一次体检结果中提取逐盒明细和目录统计。"""
+def _recent_records(source: Any, box_id: str) -> list[dict[str, Any]]:
+    """每只盒子最近 20 条履约记录（五张表只读层的 `list_run_records`）"""
+    if source is None:
+        return []
+    if hasattr(source, "list_run_records"):
+        return source.list_run_records(box_id=box_id, limit=20)
+    return source.list_recent(limit=20, box_id=box_id)
+
+
+def workshop_payload(source: Any = None) -> dict[str, Any]:
+    """从同一次体检结果中提取逐盒明细和目录统计。
+
+    `source` 是五张表只读查询层（`RuntimeReadModel`）；留空表示不读历史，
+    指标读数停在「还没测过」（actual 为 None）。
+    """
     inspections = catalog_inspections()
     boxes = []
     for inspection in inspections:
-        records = (
-            store.list_recent(limit=20, box_id=inspection.box_id)
-            if store is not None else []
-        )
+        records = _recent_records(source, inspection.box_id)
         boxes.append(_box_payload(inspection, records))
 
     verdicts = Counter(box["health"]["verdict"] for box in boxes)

@@ -107,11 +107,13 @@ export function boxName(box: Box) {
 
 export function stateText(status?: string | null, acceptance?: string | null) {
   if (status === 'waiting_external') return '待判定'
+  if (status === 'pending') return '待执行'
+  if (status === 'cancelled') return '已取消'
   if (status === 'failed') return '已失败'
   if (status === 'partially_completed') return '部分完成'
   if (status === 'rejected' || acceptance === 'rejected') return '未通过'
   if (acceptance === 'accepted') return '已通过'
-  if (status === 'completed') return '已完成'
+  if (status === 'completed' || status === 'succeeded') return '已完成'
   if (status === 'triggered') return '待执行'
   if (status === 'retrying') return '重试中'
   return status ? '执行中' : '未运行'
@@ -120,7 +122,8 @@ export function stateText(status?: string | null, acceptance?: string | null) {
 export function tone(status?: string | null, acceptance?: string | null) {
   if (status === 'waiting_external' || status === 'partially_completed') return 'warn'
   if (status === 'failed' || status === 'rejected' || acceptance === 'rejected') return 'bad'
-  if (status === 'completed' || acceptance === 'accepted') return 'good'
+  if (status === 'completed' || status === 'succeeded' || acceptance === 'accepted') return 'good'
+  if (status === 'cancelled') return 'muted'
   return status ? 'info' : 'muted'
 }
 
