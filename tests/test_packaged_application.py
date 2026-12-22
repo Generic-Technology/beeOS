@@ -64,4 +64,6 @@ print(json.dumps(sorted(BOX_REGISTRY)))
         cwd=tmp_path, capture_output=True, text=True, timeout=30,
     )
     assert smoke.returncode == 0, smoke.stdout + smoke.stderr
-    assert json.loads(smoke.stdout) == []
+    from kanban.trigger import BOX_REGISTRY
+
+    assert json.loads(smoke.stdout) == sorted(BOX_REGISTRY)

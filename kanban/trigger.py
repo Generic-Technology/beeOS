@@ -25,6 +25,11 @@ from core.beeline_models import Beeline
 from core.models import BeeBoxDefinition, FieldDef, SchemaDef
 from core.plugins import PluginContext
 from runtime.runner import HandlerRunner
+from boxes.project_archive import get_beeline as get_project_archive_beeline
+from boxes.project_archive.measure import COMPUTERS as PROJECT_ARCHIVE_COMPUTERS
+from boxes.project_archive.runner import RUNNER as PROJECT_ARCHIVE_RUNNER
+from boxes.project_archive import get_definition as get_project_archive_definition
+from boxes.project_archive import ASSEMBLED as PROJECT_ARCHIVE_ASSEMBLED
 
 
 # box_id → (definition 加载器, {beeline_id: beeline 加载器})
@@ -33,18 +38,27 @@ from runtime.runner import HandlerRunner
 BOX_REGISTRY: dict[
     str,
     tuple[Callable[[], BeeBoxDefinition], dict[str, Callable[[], Beeline]]],
-] = {}
+] = {
+    "project_archive_box": (
+        get_project_archive_definition,
+        {"beeline_project_archive_v1": get_project_archive_beeline},
+    ),
+}
 
 # box_id → 指标采集算法表。跟 BOX_REGISTRY 一一对应：
 # 在这里注册一只盒子，就必须同时给出它的指标采集算法，
 # 否则 definition.metrics 里声明的指标在看板上是拿不到的数字。
-METRIC_COMPUTERS: dict[str, dict[str, core_metrics.Computer]] = {}
+METRIC_COMPUTERS: dict[str, dict[str, core_metrics.Computer]] = {
+    "project_archive_box": PROJECT_ARCHIVE_COMPUTERS,
+}
 
 # box_id → 该盒自带的 op 实现。
 # op 的执行代码住在 boxes/<box>/runner.py，不在 runtime/：
 # 盒子必须带得走自己的实现，否则它只是个声明，不是可独立交付的单元。
 # 内核（runtime/executor.py）只认分派协议，不认识任何一只盒子的 op。
-RUNNER_REGISTRY: dict[str, HandlerRunner] = {}
+RUNNER_REGISTRY: dict[str, HandlerRunner] = {
+    "project_archive_box": PROJECT_ARCHIVE_RUNNER,
+}
 
 #: box_id → 该盒装配时**冻结**的插件上下文（类型表 / 扩展点表 / 实现表的快照）
 #:
@@ -52,7 +66,9 @@ RUNNER_REGISTRY: dict[str, HandlerRunner] = {}
 #: 那张全局表对每只盒子不一定一样。
 #: 运行时**只认装配结果**——装配期验过的那份，必须就是运行时跑的那份
 #: （否则「装配时存在的实现」运行时不保证在，装配期的校验就白做了）。
-PLUGIN_CONTEXT_REGISTRY: dict[str, PluginContext] = {}
+PLUGIN_CONTEXT_REGISTRY: dict[str, PluginContext] = {
+    "project_archive_box": PROJECT_ARCHIVE_ASSEMBLED.plugin_context,
+}
 
 # ~~Box 元信息（展示位）~~
 #

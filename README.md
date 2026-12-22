@@ -57,9 +57,9 @@ source .venv/bin/activate
 python -m pytest tests/ -q
 ```
 
-当前仓库**不包含业务盒子**：旧 WMS 7 只盒子与小票盒已整体移除，
-`boxes/` 只剩下包入口，`BOX_REGISTRY` 为空。
-新的盒子将按新设计、用 `scripts/new_box.py` 脚手架重建。
+当前仓库已接入第一只业务盒子 **项目档案盒**（`project_archive_box`）：
+把万鑫运营提供的项目档案录入内网业务系统，并通过官网发布链路发布上线、回读核验。
+旧 WMS 7 只盒子与小票盒已整体移除；新盒子按新设计、用 `scripts/new_box.py` 脚手架接入。
 
 配置模型后启动看板：
 
@@ -69,11 +69,15 @@ export BEEOS_LLM_BASE_URL='https://api.minimaxi.com/v1'
 python -m kanban.web
 ```
 
-没有注册盒子时，投料口没有可选项；看板仍会展示注册表名册（空）与框架自身的运行观察面。
+没有注册盒子时投料口没有可选项；当前已注册 `project_archive_box`，可从看板按盒子投料。
 
 ## 业务场景
 
-当前仓库没有已注册的业务盒子。后续盒子由新设计逐只接入，
+当前已注册的业务盒子是 **项目档案盒**（`project_archive_box`）：运营提交项目档案字段，
+盒子调用内网业务系统接口录入档案并回读核验，再走官网发布链路（导出快照 →
+构建 → 上线）把项目发布到官网并回读页面。
+
+后续盒子由新设计逐只接入，
 接入方式见 [BeeBox 设计总稿](docs/beebox-design.md) 与 `scripts/new_box.py`。
 
 各盒子的验收规则与声明成熟度见页尾[仓库参考](#仓库参考)，运行时体检结论可在 Workshop 查看。
@@ -111,7 +115,7 @@ flowchart LR
 - **可本地验证**：契约校验、盒内执行、验收、人工等待与恢复、盒间交接、PostgreSQL 五张持久化表（单盒直投、履约单生命周期、过程/结果记录、人工判定接回、故障接管、CAS 对象存储）、看板只读查询层（`/api/data`、`/api/runs/{id}`、`/api/boxes/{id}/artifacts` 与体检台指标读数）、CLI / Web 看板和只读体检台。
 - **生产接入仍需补齐**：Web 看板尚无认证；任务同步执行。新持久化入口在 `/api/tasks`（单盒直投或 `items` 拆解受理）与 `/api/orders/*`，支持 `task_item` 图（`pre_item` 依赖与 `handoff` 盒间接力）；看板只读接口读 PostgreSQL 五张表，控制台提交任务与人工判定走 `/api/tasks` 与 `/api/orders/{order_id}/decision`；旧 JSONL 路径（`runtime/store.py`、`runtime/resume.py` 等）及其 HTTP 接口（`/api/trigger`、`/api/structure`、`/api/runs/{id}/decision`）已删除，POST 这些路径返回 404。请仅在可信本地环境启动体验服务。
 - **尚未完成**：补偿反向操作、独立发布与版本实体、第三方盒子安装与隔离、盒子市场及商业认证体系。
-- **业务验证边界**：当前仓库没有已注册的业务盒子，框架自检通过不代表任何具体业务已交付。
+- **业务验证边界**：当前已注册一只业务盒子（`project_archive_box`），它依赖内网系统账号与发布工具链的环境配置；框架自检通过不代表生产环境已经接通。
 
 架构与设计文档见 `docs/`；实现状态以本页、对应代码和可复现的检查结果为准。
 
@@ -196,9 +200,8 @@ Python 测试验证服务与数据契约，Playwright 测试使用构建后的�
   - `plugins.py` — 插件协议与**开放注册**机制：类型 / 扩展点 / 实现的登记与校验
   - `contract.py` — 「什么类型算兼容」的**唯一真源**（声明层兼容判定与运行时产物校验共用一份）
 
-- **`boxes/`** — 业务履约盒子（产品层）。**当前没有已注册盒子**：
-  旧 WMS 7 只盒子与小票盒已移除，只剩包入口 `__init__.py`。
-  后续盒子按新设计用 `scripts/new_box.py` 重建并登记。
+- **`boxes/`** — 业务履约盒子（产品层）。当前已注册一只：`project_archive_box`（项目档案盒）。
+  旧 WMS 7 只盒子与小票盒已移除；后续盒子按新设计用 `scripts/new_box.py` 接入并登记。
 
   每只新盒子：`__init__.py` / `schemas.py` / `definition.py` / `runner.py`
     / `measure.py` / `beeline.py` / `README.md`
@@ -211,6 +214,7 @@ Python 测试验证服务与数据契约，Playwright 测试使用构建后的�
 
   | 目录 | box_id | 判据 | 例外 | 状态 |
   |---|---|---|---|---|
+  | [`project_archive/`](boxes/project_archive/README.md) | `project_archive_box` | 2 | 3 | live |
 
   新盒子接入后再往这张表补一行（`scripts/new_box.py --apply` 会同步更新）。
 

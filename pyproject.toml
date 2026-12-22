@@ -40,6 +40,7 @@ build-backend = "setuptools.build_meta"
 packages = [
     "core",
     "boxes",
+    "boxes.project_archive",
     "runtime",
     # runtime 持久化层（五张表迁移、仓储、只读查询层、CAS）。
     "runtime.persistence",

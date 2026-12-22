@@ -32,6 +32,33 @@ BOX_ID = "sample_box"
 BOX_TASK = "handle_sample_request"
 
 
+@pytest.fixture(autouse=True)
+def _isolate_box_registries():
+    """本模块用夹具盒验证读模型机制：清空全局注册表，避免真实业务盒子影响断言
+
+    （全局注册表里已经有真实盒子；这里只关心 sample_box / 临时骨架盒的统计口径。
+    原地清空并恢复：其它模块 `from kanban.trigger import BOX_REGISTRY` 拿的是同一个
+    dict 对象，换成新对象会让它们看不到夹具盒。）
+    """
+    from kanban import trigger as trigger_mod
+
+    registries = [
+        trigger_mod.BOX_REGISTRY,
+        trigger_mod.RUNNER_REGISTRY,
+        trigger_mod.METRIC_COMPUTERS,
+        trigger_mod.PLUGIN_CONTEXT_REGISTRY,
+    ]
+    saved = [dict(r) for r in registries]
+    for registry in registries:
+        registry.clear()
+    try:
+        yield
+    finally:
+        for registry, data in zip(registries, saved):
+            registry.clear()
+            registry.update(data)
+
+
 @pytest.fixture()
 def service(clean_db, sample_box_registered, tmp_path):
     store = ContentAddressedStore(tmp_path / "cas")
