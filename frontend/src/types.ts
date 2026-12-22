@@ -22,6 +22,8 @@ type State = { status: string; acceptance_status: string | null }
 export type TaskBox = State & {
   box_id: string
   task_run_id: string
+  task_item_id?: string | null
+  item_key?: string | null
   display_name: string
   at: string
   runs: number
@@ -31,6 +33,9 @@ export type Task = {
   ref: string
   kind: string
   label: string
+  task_id?: string
+  task_type?: string
+  task_status?: string
   at: string
   state: string
   boxes: TaskBox[]
@@ -82,6 +87,9 @@ export type Rule = {
 export type Run = State & {
   task_run_id: string
   box_id: string
+  task_id?: string
+  task_item_id?: string
+  item_key?: string
   intent?: string
   originator?: string
   subject_ref?: string | null

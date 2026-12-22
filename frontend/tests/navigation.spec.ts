@@ -67,6 +67,14 @@ test('task items tab lists the selected task items', async ({ page }) => {
   await expect(page.locator('.item-row')).toContainText('分析盒')
   await expect(page.locator('.item-row')).toContainText('已完成')
   await expect(page.locator('.list-caption')).toContainText('任务子项 · 1')
+  await page.getByRole('tab', { name: '履约单' }).click()
+  const order = page.locator('.order-row')
+  await expect(order).toHaveCount(1)
+  await expect(order).toContainText('库区管理')
+  await expect(order).toContainText('warehouse · requirement')
+  await expect(order).toContainText('库区管理任务子项')
+  await expect(order).toContainText('分析盒')
+  await expect(order).toContainText('履约单')
 })
 
 test('tasks, map, trace and access stay in sync', async ({ page }) => {

@@ -33,7 +33,7 @@ function itemStateText(status?: string | null) {
   return status || '未开始'
 }
 
-type Summary = Pick<Run,'box_id'|'status'|'acceptance_status'|'task_run_id'|'created_at'>
+type Summary = Pick<Run,'box_id'|'status'|'acceptance_status'|'task_run_id'|'created_at'> & Pick<Run,'task_id'|'task_item_id'|'item_key'|'subject_ref'|'subject_kind'>
 
 export function AssetPicker({boxes,selected,select}: {
   boxes: Box[]; selected?: Box; select:(boxId:string,runId:string)=>void
@@ -78,7 +78,21 @@ export function Tasks({ tasks, active, boxes, recent, runId, choose, selectRun, 
   for (const run of recent) orders.set(run.task_run_id,run)
   for (const t of active ? [active] : tasks) {
     for (const b of t.boxes) {
-      if (b.task_run_id) orders.set(b.task_run_id, {...b, created_at:b.at})
+      if (!b.task_run_id) continue
+      const existing = orders.get(b.task_run_id)
+      const taskItem = t.items?.find(i => i.task_item_id === b.task_item_id)
+        ?? t.items?.find(i => i.beebox_id === b.box_id && i.item_key === b.item_key)
+        ?? t.items?.find(i => i.beebox_id === b.box_id)
+      orders.set(b.task_run_id, {
+        ...existing,
+        ...b,
+        created_at: b.at,
+        task_id: existing?.task_id ?? t.task_id,
+        subject_ref: existing?.subject_ref ?? t.ref,
+        subject_kind: existing?.subject_kind ?? t.kind,
+        task_item_id: existing?.task_item_id ?? b.task_item_id ?? taskItem?.task_item_id,
+        item_key: existing?.item_key ?? b.item_key ?? taskItem?.item_key,
+      })
     }
   }
   return <section className="panel tasks" aria-label="任务管理">
@@ -133,10 +147,26 @@ export function Tasks({ tasks, active, boxes, recent, runId, choose, selectRun, 
       <div className="list-caption">最近履约</div>
       {[...orders.values()].sort((a,b)=>b.created_at.localeCompare(a.created_at)).map(r=>{
         const box = boxes.find(b=>b.box_id===r.box_id)
+        const task = tasks.find(t =>
+          (!!r.task_id && t.task_id === r.task_id)
+          || (!!r.subject_ref && r.subject_ref === t.ref && r.subject_kind === t.kind)
+          || t.boxes.some(b => b.task_run_id === r.task_run_id))
+        const item = task?.items?.find(i => i.task_item_id === r.task_item_id)
+          ?? task?.items?.find(i => i.item_key === r.item_key && i.beebox_id === r.box_id)
+          ?? task?.items?.find(i => i.beebox_id === r.box_id)
+        const taskLabel = task?.label || r.subject_ref || '未识别任务'
+        const taskMeta = [task?.ref || r.subject_ref, task?.kind || r.subject_kind].filter(Boolean).join(' · ')
+        const itemLabel = item?.item_name || item?.item_key || r.item_key || '—'
         return box && <button key={r.task_run_id} className="order-row" aria-pressed={runId===r.task_run_id}
           onClick={()=>selectRun(r)} title={r.task_run_id}>
-          <strong>{boxName(box)}</strong><Badge {...r}/>
-          <small>{r.task_run_id.slice(0,8)}</small><time>{dateTime(r.created_at)}</time>
+          <div className="order-head">
+            <strong>{taskLabel}</strong><Badge {...r}/>
+          </div>
+          <div className="order-facts">
+            <small><b>任务</b><span>{taskMeta || '—'}</span></small>
+            <small><b>子项</b><span>{itemLabel}{item?.item_key && item.item_key !== itemLabel ? ' · ' + item.item_key : ''}</span></small>
+            <small><b>履约单</b><span>{boxName(box)} · {r.task_run_id.slice(0,8)} · {dateTime(r.created_at)}</span></small>
+          </div>
         </button>
       })}
       {!orders.size && <Empty text="暂无履约单"/>}

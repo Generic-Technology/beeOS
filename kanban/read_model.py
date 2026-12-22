@@ -82,6 +82,8 @@ def _task_payload(
                 "acceptance_status": record.get("acceptance_status"),
                 "at": record.get("created_at"),
                 "task_run_id": record.get("task_run_id"),
+                "task_item_id": record.get("task_item_id"),
+                "item_key": record.get("item_key"),
                 "runs": run_counts.get(bid, 1),
             }
         )
