@@ -32,6 +32,7 @@ async function withTasks(page: Page) {
     data.tasks.unshift({
       ref, label, kind: 'requirement', at, state: acceptance_status === 'accepted' ? 'done' : 'failed',
       boxes: [{ task_run_id, box_id, display_name: target.meta.display_name, at, runs: 1, status, acceptance_status }],
+      items: [],
     })
     Object.assign(target, {
       last_run_id: task_run_id, last_run_at: at, last_run_status: acceptance_status, last_run_state: status,
@@ -47,6 +48,26 @@ async function withTasks(page: Page) {
   })
   return data
 }
+
+test('task items tab lists the selected task items', async ({ page }) => {
+  const data = await withTasks(page)
+  const target = data.tasks.find(t => t.ref === 'warehouse')!
+  target.items = [{
+    task_item_id: 'item-warehouse', item_key: 'default', item_type: 'run_demo',
+    item_name: '库区管理任务子项', item_desc: null, pre_item: [],
+    beebox_id: 'demo_analysis_box', item_status: 'completed',
+    handoff: null, created_at: '2026-12-01T10:02:00Z',
+    updated_at: '2026-12-01T10:02:00Z', finished_at: '2026-12-01T10:02:00Z',
+  }]
+  await page.goto('/')
+  await page.locator('.task-row').filter({ hasText: '库区管理' }).click()
+  await page.getByRole('tab', { name: '任务子项' }).click()
+  await expect(page.locator('.item-row')).toHaveCount(1)
+  await expect(page.locator('.item-row')).toContainText('库区管理任务子项')
+  await expect(page.locator('.item-row')).toContainText('分析盒')
+  await expect(page.locator('.item-row')).toContainText('已完成')
+  await expect(page.locator('.list-caption')).toContainText('任务子项 · 1')
+})
 
 test('tasks, map, trace and access stay in sync', async ({ page }) => {
   const data = await withTasks(page)

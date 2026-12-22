@@ -24,6 +24,15 @@ export function Badge({ status, acceptance_status }: Pick<Run, 'status' | 'accep
   </span>
 }
 
+function itemStateText(status?: string | null) {
+  if (status === 'pending') return '待履约'
+  if (status === 'in_progress') return '履约中'
+  if (status === 'completed') return '已完成'
+  if (status === 'failed') return '已失败'
+  if (status === 'cancelled') return '已取消'
+  return status || '未开始'
+}
+
 type Summary = Pick<Run,'box_id'|'status'|'acceptance_status'|'task_run_id'|'created_at'>
 
 export function AssetPicker({boxes,selected,select}: {
@@ -100,7 +109,26 @@ export function Tasks({ tasks, active, boxes, recent, runId, choose, selectRun, 
     </>}
     {tab !== 0 && active && <div className="filter-tag"><span>{active.label || active.ref}</span>
       <button className="tool" title="取消任务选择" onClick={()=>choose()}><X/></button></div>}
-    {tab === 1 && <Empty text={active ? '当前任务暂无独立子项记录' : '尚未选择任务'}/>}
+    {tab === 1 && <div className="list-scroll">
+      {active ? <>
+        <div className="list-caption">任务子项 · {active.items?.length || 0}</div>
+        {(active.items || []).map(item => {
+          const box = boxes.find(b => b.box_id === item.beebox_id)
+          const meta = [
+            item.item_key,
+            item.item_type && item.item_type !== item.item_key ? item.item_type : '',
+            box ? boxName(box) : item.beebox_id,
+          ].filter(Boolean).join(' · ')
+          return <div key={item.task_item_id} className="item-row" title={item.task_item_id}>
+            <strong>{item.item_name || item.item_key}</strong>
+            <span className={'badge ' + tone(item.item_status)}><i className="dot"/>{itemStateText(item.item_status)}</span>
+            <small className="item-meta">{meta}</small>
+            <time>{dateTime(item.finished_at || item.updated_at || item.created_at)}</time>
+          </div>
+        })}
+        {!(active.items?.length) && <Empty text="当前任务暂无任务子项记录"/>}
+      </> : <Empty text="尚未选择任务"/>}
+    </div>}
     {tab === 2 && <div className="list-scroll">
       <div className="list-caption">最近履约</div>
       {[...orders.values()].sort((a,b)=>b.created_at.localeCompare(a.created_at)).map(r=>{

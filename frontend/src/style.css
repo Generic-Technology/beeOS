@@ -95,6 +95,10 @@ time,.sync,.donut { font-variant-numeric: tabular-nums }
 .task-meta { grid-column:2; gap:5px; font-size:12px; color:var(--muted) }
 .task-meta time { margin-left:auto }
 .order-row { grid-template-columns:1fr auto; align-items:center; justify-items:start }
+.item-row { padding:15px 18px; display:grid; grid-template-columns:1fr auto; gap:7px 10px; align-items:center; border-bottom:1px solid var(--line) }
+.item-row strong { font-weight:500; overflow-wrap:anywhere }
+.item-row .item-meta { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; color:var(--muted) }
+.item-row time { font-size:12px; color:var(--muted); white-space:nowrap }
 .task-row:hover,.order-row:hover,.access-line:hover,.drawer>button:hover { background:#f5f9fa }
 .task-row[aria-pressed=true],.order-row[aria-pressed=true],.drawer>button[aria-pressed=true] {
   background:var(--active); box-shadow:inset 3px 0 var(--brand); color:#08695c;

@@ -34,6 +34,22 @@ export type Task = {
   at: string
   state: string
   boxes: TaskBox[]
+  items: TaskItem[]
+}
+
+export type TaskItem = {
+  task_item_id: string
+  item_key: string
+  item_type: string
+  item_name?: string | null
+  item_desc?: string | null
+  pre_item: string[]
+  beebox_id: string
+  item_status: string
+  handoff?: Record<string, string> | null
+  created_at?: string | null
+  updated_at?: string | null
+  finished_at?: string | null
 }
 
 export type Box = {
