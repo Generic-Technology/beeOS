@@ -596,7 +596,7 @@ def test_box_readme_mentions_its_own_box_id() -> None:
         if not readme.exists():
             continue
         module = importlib.import_module(f"boxes.{name}")
-        box_id = module.get_definition().id
+        box_id = module.BOX.definition.id
         if box_id not in readme.read_text(encoding="utf-8"):
             bad.append(f"boxes/{name}/README.md 没提到自己的 box_id（{box_id}）")
     assert not bad, "\n".join(bad)
@@ -927,7 +927,7 @@ def _box_facts() -> dict[str, tuple[int, int]]:
     facts: dict[str, tuple[int, int]] = {}
     for name in _box_dirs():
         module = importlib.import_module(f"boxes.{name}")
-        d = module.get_definition()
+        d = module.BOX.definition
         facts[name] = (len(d.result.acceptance), len(d.result.exceptions or []))
     return facts
 
@@ -1065,8 +1065,8 @@ _SCHEMA_RE = re.compile(r"(\d+)\s*个\s*schema\b")
 def _box_scale(box_dir: str) -> tuple[int, int]:
     """目录 → (op 数 = 跳数, schema 数)。"""
     module = importlib.import_module(f"boxes.{box_dir}")
-    d = module.get_definition()
-    b = module.get_beeline()
+    d = module.BOX.definition
+    b = module.BOX.beeline
     return len(b.operations), len(d.schemas)
 
 

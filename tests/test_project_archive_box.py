@@ -20,8 +20,8 @@ from urllib.parse import parse_qs, urlparse
 
 import pytest
 
-from boxes.project_archive.definition import DECLARATION
-from boxes.project_archive.publish import (
+from boxes.project_archive.beebox import DECLARATION
+from boxes.project_archive.integrations.publish import (
     CommandResult,
     HttpResult,
     PublishConfig,
@@ -29,14 +29,13 @@ from boxes.project_archive.publish import (
     PublishOutcome,
     run_publish,
 )
-from boxes.project_archive.runner import (
-    PROJECT_ARCHIVE_HANDLERS,
+from boxes.project_archive.internal.handlers import (
+    HANDLERS,
     project_archive_intake_handler,
     project_archive_packager_handler,
-    project_archive_publish_handler,
     project_archive_record_handler,
 )
-from boxes.project_archive.schemas import PROJECT_ARCHIVE_OUTPUT_SCHEMA
+from boxes.project_archive.internal.schemas import PROJECT_ARCHIVE_OUTPUT_SCHEMA
 from runtime.acceptance import _evaluate_rule, evaluate_condition
 from runtime.contract import validate_payload
 
@@ -711,14 +710,14 @@ class TestPublish:
 def _run_chain(payload: dict, *, publish_outcome: PublishOutcome | None = None, monkeypatch=None):
     if monkeypatch is not None:
         monkeypatch.setattr(
-            "boxes.project_archive.runner.run_publish",
+            "boxes.project_archive.internal.handlers.run_publish",
             lambda project, config: publish_outcome
             or PublishOutcome(verified=True, slug=project["slug"], url="http://example.test/x", release_id="r1"),
         )
-    plan = PROJECT_ARCHIVE_HANDLERS["project_archive_intake"](payload)
-    record = PROJECT_ARCHIVE_HANDLERS["project_archive_record"](plan)
-    publish = PROJECT_ARCHIVE_HANDLERS["project_archive_publish"](record)
-    output = PROJECT_ARCHIVE_HANDLERS["project_archive_packager"](publish)
+    plan = HANDLERS["project_archive_intake"](payload)
+    record = HANDLERS["project_archive_record"](plan)
+    publish = HANDLERS["project_archive_publish"](record)
+    output = HANDLERS["project_archive_packager"](publish)
     return plan, record, publish, output
 
 
@@ -758,7 +757,7 @@ class TestChainAndAcceptance:
             called["publish"] = True
             raise AssertionError("publish should not run when record failed")
 
-        monkeypatch.setattr("boxes.project_archive.runner.run_publish", boom)
+        monkeypatch.setattr("boxes.project_archive.internal.handlers.run_publish", boom)
         _, _, _, output = _run_chain(VALID_INPUT, monkeypatch=monkeypatch)
 
         assert called["publish"] is False
@@ -801,7 +800,7 @@ class TestChainAndAcceptance:
             monkeypatch.setenv("WANXIN_USERNAME", "tester")
             monkeypatch.setenv("WANXIN_PASSWORD", "correct-horse")
             monkeypatch.setattr(
-                "boxes.project_archive.runner.run_publish",
+                "boxes.project_archive.internal.handlers.run_publish",
                 lambda project, config: PublishOutcome(verified=True, slug=project["slug"]),
             )
             _, record, publish, output = _run_chain(VALID_INPUT, monkeypatch=monkeypatch)
@@ -813,3 +812,25 @@ class TestChainAndAcceptance:
         assert evaluate_condition(rules[0].condition, output).matched is True
         assert rules[0].action == "escalate"
         assert project_archive_packager_handler(publish)["recorded"] is False
+
+
+def test_legacy_imports_share_the_same_box_and_business_modules():
+    """旧导入路径和新路径须共享装配结果、处理函数及外部调用。"""
+    from boxes import project_archive as archive
+    from boxes.project_archive import definition, intranet, measure, publish, runner, schemas
+    from boxes.project_archive.integrations import intranet as intranet_api
+    from boxes.project_archive.integrations import publish as publish_api
+    from boxes.project_archive.internal import handlers
+
+    assert archive.ASSEMBLED is archive.BOX
+    assert archive.get_definition() is archive.PROJECT_ARCHIVE_BOX is archive.BOX.definition
+    assert archive.get_beeline() is archive.PROJECT_ARCHIVE_BEELINE is archive.BOX.beeline
+    assert definition.DECLARATION is DECLARATION
+    assert runner is handlers
+    assert runner.PROJECT_ARCHIVE_HANDLERS is archive.PROJECT_ARCHIVE_HANDLERS is HANDLERS
+    assert runner.RUNNER is archive.RUNNER
+    assert runner.RUNNER.handlers == archive.BOX.handlers
+    assert intranet is intranet_api
+    assert publish is publish_api
+    assert measure.COMPUTERS is archive.COMPUTERS
+    assert schemas.PROJECT_ARCHIVE_OUTPUT_SCHEMA is PROJECT_ARCHIVE_OUTPUT_SCHEMA

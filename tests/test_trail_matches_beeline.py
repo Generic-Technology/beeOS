@@ -12,7 +12,6 @@
 from __future__ import annotations
 
 import importlib
-from pathlib import Path
 from typing import Any
 
 from kanban.trigger import (
@@ -30,27 +29,6 @@ from tests.fixtures.sample_box.runner import RUNNER as SAMPLE_RUNNER
 SAMPLE_BOX = "sample_box"
 
 
-def _boxes_dir() -> Path:
-    return Path(__file__).resolve().parent.parent / "boxes"
-
-
-def _box_package_by_id(box_id: str) -> str | None:
-    """按 definition 的 id 找到盒子自己的包名（不靠命名约定猜）"""
-    for pkg in sorted(_boxes_dir().iterdir()):
-        if not pkg.is_dir() or not (pkg / "definition.py").exists():
-            continue
-        try:
-            mod = importlib.import_module(f"boxes.{pkg.name}")
-        except Exception:
-            continue
-        try:
-            if mod.get_definition().id == box_id:
-                return pkg.name
-        except Exception:
-            continue
-    return None
-
-
 # ---------- 声明本身 ----------
 
 def test_every_registered_box_declares_a_nonempty_chain():
@@ -64,10 +42,8 @@ def test_every_registered_box_declares_a_nonempty_chain():
 def test_the_declared_chain_comes_from_the_box_own_beeline():
     """看板读的声明链必须就是**盒子自己包里**的那条 beeline"""
     for box_id in sorted(BOX_REGISTRY):
-        pkg = _box_package_by_id(box_id)
-        assert pkg, f"找不到 {box_id} 对应的盒子包"
-        mod = importlib.import_module(f"boxes.{pkg}")
-        own = [op.op_id for op in mod.get_beeline().operations]
+        mod = importlib.import_module(f"boxes.{box_id.removesuffix('_box')}")
+        own = [op.op_id for op in mod.BOX.beeline.operations]
         assert declared_beeline_ops(box_id) == own, (
             f"{box_id}：看板读到的声明链跟盒子自己的 beeline 不一致"
         )

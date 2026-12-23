@@ -1,4 +1,4 @@
-"""boxes.project_archive.publish - 官网发布链路（导出快照 → 构建 → 上线 → 回读）
+"""boxes.project_archive.integrations.publish - 官网发布链路（导出快照 → 构建 → 上线 → 回读）
 
 调用的是**同一套官网发布脚本**（`wxzm` 仓库里的 `website/scripts/export-archive.mjs`
 与 `website/scripts/build.mjs`）——这一点很重要：盒子里不另写一份「从内网库拼快照」

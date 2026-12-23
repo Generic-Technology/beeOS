@@ -1,4 +1,4 @@
-"""boxes.project_archive.intranet - 万鑫内网业务系统的 HTTP 客户端
+"""boxes.project_archive.integrations.intranet - 万鑫内网业务系统的 HTTP 客户端
 
 只做四件事：登录（拿 cookie + CSRF）、按项目号检索、新建/修改项目档案、回读项目详情。
 

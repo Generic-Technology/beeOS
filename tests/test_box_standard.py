@@ -20,6 +20,7 @@ import pytest
 from kanban.trigger import (
     BOX_REGISTRY,
     box_manifest,
+    box_maturity,
     list_task_entries,
 )
 from runtime.box_health import STATUS_FAIL, STATUS_PASS, inspect_box
@@ -118,8 +119,10 @@ class TestManifest:
         assert m["produces"]["schema"], "ARTIFACTS OUT：产出契约"
         assert m["produces"]["view"], "ARTIFACTS OUT：形态声明"
         assert m["acceptance"], "ACCEPTANCE：判据"
-        assert m["metrics"], "BOX CONTEXT：实测指标"
-        assert "fed_by" not in m or True  # fed_by 走 box_context，不重复声明
+        if box_maturity(box_id) == "skeleton":
+            assert m["metrics"] == [], "骨架阶段尚无可观测的业务指标"
+        else:
+            assert m["metrics"], "已实现的盒子必须声明实测指标"
 
     def test_manifest_is_json_safe(self):
         """manifest 要能直接当 API 响应体返回——不能夹带 pydantic 对象"""
@@ -687,3 +690,51 @@ def test_the_frontend_names_no_box():
 # （_split_comparison / _value_satisfying / _literal_type / _types_compatible）。
 # 它们已经搬进 `runtime/box_health.py`——**判定住在检查器里**，
 # 守卫和工作台页面读同一份。两处各抄一份 = 两份事实 = 漂。
+
+
+class TestBoxRegistration:
+    """统一注册必须完整成功，冲突或缺失时保留原有绑定。"""
+
+    @pytest.fixture()
+    def indexes(self, monkeypatch):
+        from kanban import trigger
+
+        tables = ("BOX_REGISTRY", "RUNNER_REGISTRY", "METRIC_COMPUTERS", "PLUGIN_CONTEXT_REGISTRY")
+        for name in tables:
+            monkeypatch.setattr(trigger, name, {})
+        return [getattr(trigger, name) for name in tables]
+
+    def test_duplicate_keeps_original_binding(self, indexes):
+        from boxes import project_archive
+        from kanban.trigger import register_box, resolve_box_binding
+
+        register_box(project_archive)
+        box = project_archive.BOX
+        box_id = box.definition.id
+        original = [index[box_id] for index in indexes]
+        with pytest.raises(ValueError, match=box_id):
+            register_box(project_archive)
+        for index, value in zip(indexes, original, strict=True):
+            assert index[box_id] is value
+        binding = resolve_box_binding(box_id, box.contract.task[0].type)
+        assert binding.definition is box.definition
+        assert binding.beeline is box.beeline
+        assert binding.plugin_context is box.plugin_context
+        assert binding.runner.handlers == box.handlers
+
+    @pytest.mark.parametrize("missing", [True, False])
+    def test_missing_or_unknown_computer_never_partially_registers(self, indexes, missing):
+        from types import SimpleNamespace
+
+        from boxes import project_archive
+        from kanban.trigger import register_box
+
+        computers = dict(project_archive.COMPUTERS)
+        key, fn = next(iter(computers.items()))
+        if missing:
+            del computers[key]
+        else:
+            computers["extra_metric"] = fn
+        with pytest.raises(ValueError, match=key if missing else "extra_metric"):
+            register_box(SimpleNamespace(BOX=project_archive.BOX, COMPUTERS=computers))
+        assert all(not index for index in indexes)

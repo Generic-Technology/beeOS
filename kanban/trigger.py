@@ -11,71 +11,55 @@
 
 from __future__ import annotations
 
-from typing import Any, Callable, Optional
+from collections.abc import Callable
+from typing import Any, Optional, Protocol
 
-# beeline 住在盒子里（boxes/<box>/beeline.py）——它跟盒子是 1:1 且不可分割：
-# 它引用的 schema id 全部来自本盒的 schemas.py，每个 op 的 handler 都在
-# 本盒的 runner.py 里。顶层一个 beelines/ 目录会让人以为存在一种可复用的
-# 跨盒路线，实际上一条都没有。
-#
-# 具体业务盒子在接入层登记，Core 和 Runtime 只依赖通用协议。
+from boxes import project_archive
+from core import BeeBox, Beeline
 from core import metrics as core_metrics
-from core.beeline import Beeline
 from core.beebox import BeeBoxDefinition, PluginContext
 from core.contract import FieldDef, SchemaDef
 from runtime.runner import HandlerRunner
-from boxes.project_archive import get_beeline as get_project_archive_beeline
-from boxes.project_archive.measure import COMPUTERS as PROJECT_ARCHIVE_COMPUTERS
-from boxes.project_archive.runner import RUNNER as PROJECT_ARCHIVE_RUNNER
-from boxes.project_archive import get_definition as get_project_archive_definition
-from boxes.project_archive import ASSEMBLED as PROJECT_ARCHIVE_ASSEMBLED
 
 
-# box_id → (definition 加载器, {beeline_id: beeline 加载器})
-# 注册表为空 = 看板不显示、trigger 不接收。旧盒子已全部移除，
-# 新盒子按 new_box 脚手架登记进来。
+class BoxPackage(Protocol):
+    """业务盒子包的两个公开入口。"""
+
+    BOX: BeeBox
+    COMPUTERS: dict[str, core_metrics.Computer]
+
+
+# 保留现有调用方使用的索引。每只盒子只登记一次，由同一份装配结果填充。
 BOX_REGISTRY: dict[
-    str,
-    tuple[Callable[[], BeeBoxDefinition], dict[str, Callable[[], Beeline]]],
-] = {
-    "project_archive_box": (
-        get_project_archive_definition,
-        {"beeline_project_archive_v1": get_project_archive_beeline},
-    ),
-}
+    str, tuple[Callable[[], BeeBoxDefinition], dict[str, Callable[[], Beeline]]]
+] = {}
+METRIC_COMPUTERS: dict[str, dict[str, core_metrics.Computer]] = {}
+RUNNER_REGISTRY: dict[str, HandlerRunner] = {}
+PLUGIN_CONTEXT_REGISTRY: dict[str, PluginContext] = {}
 
-# box_id → 指标采集算法表。跟 BOX_REGISTRY 一一对应：
-# 在这里注册一只盒子，就必须同时给出它的指标采集算法，
-# 否则 definition.metrics 里声明的指标在看板上是拿不到的数字。
-METRIC_COMPUTERS: dict[str, dict[str, core_metrics.Computer]] = {
-    "project_archive_box": PROJECT_ARCHIVE_COMPUTERS,
-}
 
-# box_id → 该盒自带的 op 实现。
-# op 的执行代码住在 boxes/<box>/runner.py，不在 runtime/：
-# 盒子必须带得走自己的实现，否则它只是个声明，不是可独立交付的单元。
-# 内核（runtime/executor.py）只认分派协议，不认识任何一只盒子的 op。
-RUNNER_REGISTRY: dict[str, HandlerRunner] = {
-    "project_archive_box": PROJECT_ARCHIVE_RUNNER,
-}
+def register_box(package: BoxPackage) -> None:
+    """启动时登记完整的 BeeBox，保留装配时冻结的插件上下文。"""
+    box = package.BOX
+    box_id = box.definition.id
+    if box_id in BOX_REGISTRY:
+        raise ValueError(f"重复注册 BeeBox {box_id!r}")
 
-#: box_id → 该盒装配时**冻结**的插件上下文（类型表 / 扩展点表 / 实现表的快照）
-#:
-#: **为什么每盒一份**：盒子可以在 import 时登记自己的业务插件类型，
-#: 那张全局表对每只盒子不一定一样。
-#: 运行时**只认装配结果**——装配期验过的那份，必须就是运行时跑的那份
-#: （否则「装配时存在的实现」运行时不保证在，装配期的校验就白做了）。
-PLUGIN_CONTEXT_REGISTRY: dict[str, PluginContext] = {
-    "project_archive_box": PROJECT_ARCHIVE_ASSEMBLED.plugin_context,
-}
+    computers = package.COMPUTERS
+    missing = core_metrics.unwired(box.definition, computers)
+    extra = core_metrics.orphan_computers(box.definition, computers)
+    if missing or extra:
+        raise ValueError(f"{box_id} 度量算法与声明不符，缺少 {missing}，多出 {extra}")
 
-# ~~Box 元信息（展示位）~~
-#
-# 原先这里有一张 BOX_META 表，写着每只盒子的 display_name / value_stream /
-# role。展示位搬回了各盒自己的 definition。
-#
-# **盒子之间没有固定接线表**：一次任务里的流转由该任务的 task_item 图决定
-# （`beebox_id` / `pre_item` / `input`）。
+    runner = HandlerRunner(box.handlers, owner=box_id)
+    BOX_REGISTRY[box_id] = (lambda: box.definition, {box.beeline.id: lambda: box.beeline})
+    RUNNER_REGISTRY[box_id] = runner
+    METRIC_COMPUTERS[box_id] = computers
+    PLUGIN_CONTEXT_REGISTRY[box_id] = box.plugin_context
+
+
+register_box(project_archive)
+
 
 def box_meta(box_id: str) -> dict[str, str]:
     """盒子的展示元信息（未注册盒子返回空 dict）

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import ast
 import fnmatch
+import importlib
 import pathlib
 import re
 import tomllib
@@ -60,13 +61,6 @@ def _imports_module(tree: ast.AST, module: str) -> bool:
     return False
 
 
-def _package_of(box_id: str) -> str:
-    """这只盒子住在哪个包里（从装载函数的 __module__ 读，不另立映射表）"""
-    loader = BOX_REGISTRY[box_id][0]
-    module = loader.__module__          # 例：boxes.sample_box.definition
-    return module.split(".")[1]         # 例：sample_box
-
-
 class TestTheDirectoryNameMatchesTheBox:
     @pytest.mark.parametrize("box_id", sorted(BOX_REGISTRY))
     def test_a_box_lives_in_a_directory_named_after_its_id(self, box_id):
@@ -74,11 +68,10 @@ class TestTheDirectoryNameMatchesTheBox:
 
         目录名是给人看的，它得说清这只盒子是什么盒。
         """
-        expected = box_id[:-len("_box")]
-        assert _package_of(box_id) == expected, (
-            f"{box_id} 住在 boxes/{_package_of(box_id)}/，"
-            f"按命名规则应该是 boxes/{expected}/"
-        )
+        assert box_id.endswith("_box")
+        package = importlib.import_module(f"boxes.{box_id.removesuffix('_box')}")
+        assert package.BOX.definition is BOX_REGISTRY[box_id][0]()
+        assert package.BOX.definition.id == box_id
 
     def test_no_directory_still_uses_the_old_names(self):
         """老目录名不许复活

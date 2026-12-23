@@ -16,13 +16,12 @@ op 链（v1）：
 由 `core/internal/assembly.py` 的装配器把它组装成作业路线**并当场校验**。
 
 beeline 跟盒子是 1:1 且不可分割的：它引用的 schema id 全部来自本盒的
-`schemas.py`，每个 op 的 handler 都在本盒的 `runner.py` 里。
+`internal/schemas.py`，每个 op 的 handler 都在本盒的 `internal/handlers.py` 里。
 """
 
 from __future__ import annotations
 
 from core.beeline import Component, Idempotency
-
 
 # 同一任务重复执行必须产出同一份结果（按项目号 upsert + 重跑导出/构建/上线是幂等的）
 IDEMPOTENT_BY_TASK = Idempotency(mode="required", key="task_id")

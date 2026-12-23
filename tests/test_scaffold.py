@@ -568,9 +568,9 @@ class TestEveryRegisteredBoxSurvivesAssembly:
             runner = RUNNER_REGISTRY[box_id]
             yield (
                 box_id,
-                pkg.DECLARATION,
-                pkg.COMPONENTS,
-                pkg.ALL_SCHEMAS,
+                pkg.beebox.DECLARATION,
+                pkg.beeline.COMPONENTS,
+                pkg.internal.schemas.ALL_SCHEMAS,
                 runner.handlers,
                 get_def,
             )
@@ -619,18 +619,8 @@ class TestEveryRegisteredBoxSurvivesAssembly:
 
 
 def _module_of(box_id: str) -> str:
-    """box_id → 它在 boxes/ 下的模块名
-
-    从注册表推（不手抄名单）——手抄的名册必漂：
-    加一只盒子忘了改名单，那条守卫就永远绿着 = 形同虚设。
-    """
-    from kanban.trigger import BOX_REGISTRY
-
-    get_def = BOX_REGISTRY[box_id][0]
-    parts = get_def.__module__.split(".")
-    # 迁移前是 "boxes.<mod>.definition"，迁移后是 "boxes.<mod>"——
-    # 两种都取第二段。
-    return parts[1]
+    """按统一的 <module>_box 命名约定查找源码。"""
+    return box_id.removesuffix("_box")
 
 
 def _all_modules() -> list[str]:
@@ -641,7 +631,7 @@ def _all_modules() -> list[str]:
 
 
 def _definition_source(module: str) -> str:
-    return (REPO / "boxes" / module / "definition.py").read_text(encoding="utf-8")
+    return (REPO / "boxes" / module / "beebox.py").read_text(encoding="utf-8")
 
 
 def _uses_legacy_path(module: str) -> bool:
@@ -680,7 +670,7 @@ class TestOnePathPerBox:
             uses_new = "BoxDeclaration(" in src
             uses_old = "BeeBoxDefinition(" in src
             assert not (uses_new and uses_old), (
-                f"{module} 的 definition.py 同时用了 BoxDeclaration 和 "
+                f"{module} 的 beebox.py 同时用了 BoxDeclaration 和 "
                 f"BeeBoxDefinition——一只盒子只走一条路径"
             )
 
@@ -697,10 +687,7 @@ class TestOnePathPerBox:
             if "BoxDeclaration(" not in _definition_source(module):
                 continue
             migrated.append(module)
-            init_src = (REPO / "boxes" / module / "__init__.py").read_text(
-                encoding="utf-8"
-            )
-            assert "assemble(" in init_src, (
+            assert "assemble(" in _definition_source(module), (
                 f"{module} 已经用 BoxDeclaration 声明了，却没有调用装配器——"
                 f"声明写在文件里没人装，等于没迁移"
             )
@@ -720,8 +707,9 @@ class TestOnePathPerBox:
             if "BoxDeclaration(" not in _definition_source(module):
                 continue
             # 装配在 import 时就发生——导入得进去，说明装得出来
-            importlib.import_module(f"boxes.{module}")
-            assert box_id in BOX_REGISTRY
+            pkg = importlib.import_module(f"boxes.{module}")
+            assert isinstance(pkg.BOX, BeeBox)
+            assert pkg.BOX.definition is BOX_REGISTRY[box_id][0]()
 
     def test_no_new_box_may_use_the_legacy_path(self):
         """**新盒子必须走装配器**——手写也不例外

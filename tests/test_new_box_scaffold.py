@@ -20,18 +20,25 @@ import argparse
 import ast
 import importlib
 import pathlib
+import runpy
+import shutil
+import sys
+import tomllib
 
 import pytest
 
 from kanban.trigger import (
     BOX_REGISTRY,
     METRIC_COMPUTERS,
+    PLUGIN_CONTEXT_REGISTRY,
     RUNNER_REGISTRY,
     list_task_entries,
+    register_box,
 )
 from scripts.new_box import (
     apply_registration,
     build_spec,
+    main,
     parse_box_id,
     render,
     write_box,
@@ -54,27 +61,37 @@ def _spec(box_id: str = "fixture_probe_box"):
 
 
 @pytest.fixture()
-def scaffolded(tmp_path, monkeypatch):
-    """在临时目录造一只盒子，并把它注册进**真注册表**"""
-    spec = _spec()
-    write_box(spec, tmp_path / "boxes")
-
-    # 让 `boxes` 包能找到临时目录里那只盒子（不改真的 boxes/ 目录）
+def generated_package(tmp_path, monkeypatch):
+    """临时扩展 boxes 包路径，每次都从当前用例生成的文件导入。"""
     import boxes
 
     monkeypatch.setattr(
-        boxes, "__path__", list(boxes.__path__) + [str(tmp_path / "boxes")],
+        boxes, "__path__", [*boxes.__path__, str(tmp_path / "boxes")],
     )
-    module = importlib.import_module(f"boxes.{spec.module}")
-    measure = importlib.import_module(f"boxes.{spec.module}.measure")
+    yield
+    for path in (tmp_path / "boxes").glob("*/"):
+        prefix = f"boxes.{path.name}"
+        for name in list(sys.modules):
+            if name == prefix or name.startswith(prefix + "."):
+                del sys.modules[name]
+        if hasattr(boxes, path.name):
+            delattr(boxes, path.name)
 
-    monkeypatch.setitem(
-        BOX_REGISTRY, spec.box_id,
-        (module.get_definition, {spec.beeline_id: module.get_beeline}),
-    )
-    monkeypatch.setitem(RUNNER_REGISTRY, spec.box_id, module.RUNNER)
-    monkeypatch.setitem(METRIC_COMPUTERS, spec.box_id, measure.COMPUTERS)
-    return spec
+
+@pytest.fixture()
+def scaffolded(tmp_path, generated_package):
+    """在临时目录创建盒子，调用实际的统一注册入口。"""
+    spec = _spec()
+    write_box(spec, tmp_path / "boxes")
+    module = importlib.import_module(f"boxes.{spec.module}")
+    registries = (BOX_REGISTRY, METRIC_COMPUTERS, RUNNER_REGISTRY, PLUGIN_CONTEXT_REGISTRY)
+    assert all(spec.box_id not in registry for registry in registries)
+    try:
+        register_box(module)
+        yield spec
+    finally:
+        for registry in registries:
+            registry.pop(spec.box_id, None)
 
 
 class TestTheScaffoldedBoxPassesTheRealGuards:
@@ -122,10 +139,12 @@ class TestTheScaffoldedBoxPassesTheRealGuards:
         """新盒子注册后，清单和体检台都应提供声明的产物视图，执行器也应可用。"""
         from tests.test_box_standard import (
             TestArtifactView,
+            TestManifest,
             TestRegistryCoverage,
         )
 
         TestArtifactView().test_manifest_and_workshop_expose_the_declared_artifact_view()
+        TestManifest().test_manifest_covers_all_five_components(scaffolded.box_id)
         TestRegistryCoverage().test_every_registered_box_has_a_runner()
 
     def test_its_readme_counts_match_its_definition(self, scaffolded, tmp_path):
@@ -134,7 +153,7 @@ class TestTheScaffoldedBoxPassesTheRealGuards:
         **复用文档守卫自己的解析器**（`COUNT_PHRASE` / `_COUNT_KIND`）——
         抄一份解析规则，必然跟真的那份漂。
         """
-        from tests.test_docs_match_code import COUNT_PHRASE, _COUNT_KIND
+        from tests.test_docs_match_code import _COUNT_KIND, COUNT_PHRASE
 
         definition = BOX_REGISTRY[scaffolded.box_id][0]()
         acc_n = len(definition.result.acceptance)
@@ -158,7 +177,7 @@ class TestTheScaffoldedBoxPassesTheRealGuards:
 
 
 class TestTheScaffoldedBoxIsHonestlyRed:
-    def test_it_really_fails_its_criteria(self, scaffolded, clean_db, tmp_path):
+    def test_it_really_fails_its_criteria(self, scaffolded, clean_db, tmp_path):  # noqa: F811
         """骨架盒必须**真的红**
 
         「未实现」这三个字的唯一凭据是跑一遍红。
@@ -215,7 +234,7 @@ class TestANewBoxGoesThroughTheAssembler:
     def test_the_generated_box_declares_rather_than_hand_writes(self, tmp_path):
         spec = _spec()
         write_box(spec, tmp_path / "boxes")
-        src = (tmp_path / "boxes" / spec.module / "definition.py").read_text(
+        src = (tmp_path / "boxes" / spec.module / "beebox.py").read_text(
             encoding="utf-8",
         )
         assert "BoxDeclaration(" in src, "生成的盒子没有用 BoxDeclaration 声明"
@@ -239,7 +258,7 @@ class TestANewBoxGoesThroughTheAssembler:
     def test_the_generated_package_actually_assembles(self, tmp_path):
         spec = _spec()
         write_box(spec, tmp_path / "boxes")
-        src = (tmp_path / "boxes" / spec.module / "__init__.py").read_text(
+        src = (tmp_path / "boxes" / spec.module / "beebox.py").read_text(
             encoding="utf-8",
         )
         assert "assemble(" in src, "生成的盒子没有调用装配器"
@@ -252,7 +271,7 @@ class TestANewBoxGoesThroughTheAssembler:
         三者自洽。
         """
         module = importlib.import_module(f"boxes.{scaffolded.module}")
-        report = module.ASSEMBLED.report
+        report = module.BOX.report
         assert report.checks, "装配报告是空的 = 什么都没验"
         assert report.op_count == 3, f"跳数不对：{report.op_count}"
         assert report.schema_count == 4, f"schema 数不对：{report.schema_count}"
@@ -260,8 +279,8 @@ class TestANewBoxGoesThroughTheAssembler:
     def test_the_assembled_beeline_matches_the_declared_components(self, scaffolded):
         """装出来的作业路线 == 声明的组件链（不多不少、顺序不变）"""
         module = importlib.import_module(f"boxes.{scaffolded.module}")
-        declared = [c.op_id for c in module.COMPONENTS]
-        assembled = [op.op_id for op in module.ASSEMBLED.beeline.operations]
+        declared = [c.op_id for c in module.beeline.COMPONENTS]
+        assembled = [op.op_id for op in module.BOX.beeline.operations]
         assert assembled == declared, (
             f"装出来的作业路线跟组件链不一致：{assembled} vs {declared}"
         )
@@ -269,8 +288,8 @@ class TestANewBoxGoesThroughTheAssembler:
     def test_the_assembled_definition_matches_the_declaration(self, scaffolded):
         """装出来的声明 == 声明里写的东西（不多不少）"""
         module = importlib.import_module(f"boxes.{scaffolded.module}")
-        declaration = module.DECLARATION
-        definition = module.ASSEMBLED.definition
+        declaration = module.beebox.DECLARATION
+        definition = module.BOX.definition
         assert definition.id == declaration.id
         assert definition.result.result_schema == declaration.result_schema
         assert len(definition.result.acceptance) == len(declaration.acceptance)
@@ -284,14 +303,12 @@ class TestANewBoxGoesThroughTheAssembler:
         **复用文档守卫自己的正则**（`_HOPS_RE` / `_OPS_RE` / `_SCHEMA_RE`）——
         抄一份必然漂：文档守卫改了正则，这里就成了一条永远绿的空话。
 
-        今天模板里没有规模数字，所以这条是**空跑**——
-        它防的是「以后有人在模板里写了个「3 跳」，而盒子其实不是 3 跳」。
         """
         from tests.test_docs_match_code import _HOPS_RE, _OPS_RE, _SCHEMA_RE
 
         module = importlib.import_module(f"boxes.{scaffolded.module}")
-        ops_n = len(module.ASSEMBLED.beeline.operations)
-        schemas_n = len(module.ASSEMBLED.definition.schemas)
+        ops_n = len(module.BOX.beeline.operations)
+        schemas_n = len(module.BOX.definition.schemas)
         allowed = {"跳": {ops_n}, "op": {ops_n}, "schema": {schemas_n}}
         patterns = (("跳", _HOPS_RE), ("op", _OPS_RE), ("schema", _SCHEMA_RE))
 
@@ -321,9 +338,29 @@ class TestTheScaffoldItself:
 
     def test_box_id_must_follow_the_convention(self):
         """box_id 不合约定就当场说清楚，不生成半只盒子"""
-        for bad in ["Wms_Box", "wms-probe-box", "wmsprobe", "", "1wms_box"]:
+        for bad in ["Wms_Box", "wms-probe-box", "wmsprobe", "", "1wms_box",
+                    "class_box", "part_1_box", "part__box"]:
             with pytest.raises(ValueError):
                 parse_box_id(bad)
+
+    def test_integrations_are_optional(self, tmp_path):
+        spec = _spec()
+        assert set(render(spec)) == {
+            "__init__.py", "README.md", "beebox.py", "contract.py", "beeline.py",
+            "internal/__init__.py", "internal/handlers.py",
+            "internal/schemas.py", "internal/measure.py",
+        }
+        assert main([spec.box_id, "--integrations", "--out", str(tmp_path)]) == 0
+        assert (tmp_path / spec.module / "integrations" / "__init__.py").is_file()
+
+    def test_metadata_is_preserved_in_python_and_markdown(self, tmp_path, generated_package):
+        spec = _spec()
+        spec.description = '在 "验收" 中使用 __MODULE__ 和 \\sku\n多行描述'
+        write_box(spec, tmp_path / "boxes")
+        package = importlib.import_module(f"boxes.{spec.module}")
+        assert package.BOX.contract.task[0].trigger == spec.description
+        readme = tmp_path / "boxes" / spec.module / "README.md"
+        assert spec.description in readme.read_text(encoding="utf-8")
 
     def test_the_names_are_derived_not_hand_written(self):
         """模块名 / op 前缀 / schema id 全部**推导**出来
@@ -350,7 +387,7 @@ class TestTheScaffoldItself:
         box_dir = tmp_path / "boxes" / spec.module
 
         offenders = []
-        for path in sorted(box_dir.glob("*.py")):
+        for path in sorted(box_dir.rglob("*.py")):
             tree = ast.parse(path.read_text(encoding="utf-8"))
             for node in ast.walk(tree):
                 if isinstance(node, ast.ImportFrom) and node.module \
@@ -373,7 +410,7 @@ class TestTheScaffoldItself:
         allowed_core = {"core.beebox", "core.beeline", "core.contract"}
         imported: set[str] = set()
         writes = []
-        for path in sorted(box_dir.glob("*.py")):
+        for path in sorted(box_dir.rglob("*.py")):
             tree = ast.parse(path.read_text(encoding="utf-8"))
             for node in ast.walk(tree):
                 if isinstance(node, ast.ImportFrom) and node.module:
@@ -401,7 +438,7 @@ class TestTheGeneratedBoxDeclaresNoWiringOfItsOwn:
         spec = _spec("qa_probe_box")
         out = render(spec)
 
-        text = out["definition.py"]
+        text = out["beebox.py"]
         assert "feeds_into" not in text
         assert "feedback_into" not in text
         assert "placement" not in text
@@ -409,41 +446,11 @@ class TestTheGeneratedBoxDeclaresNoWiringOfItsOwn:
 
 @requires_checkout
 class TestTheRegistrationInsertion:
-    """注册那段插入**不许把 trigger.py 插坏**——插坏了整个看板起不来
-
-    **只在仓库里成立**：它从 `git show HEAD:...` 取一份干净副本
-    （工作区那份可能已经注册过这只盒子）。
-    装好的环境里没有 `.git`，也没有根 README / pyproject 可改。
-    """
+    """只在仓库副本上插入，检验当前工作树中的注册方式。"""
 
     def _copies(self, tmp_path):
-        """从 **git HEAD** 取一份干净的副本
-
-        用工作区那份不行：万一工作区已经注册过这只盒子，
-        「已经注册过」那条报错会先触发，测的就不是插入本身了。
-
-        **三个文件都要副本**：trigger / README / pyproject。
-        少拷一个 → 插入那段就会去改**真的**仓文件
-        （真发生过：守卫把 `boxes.<新盒子>` 写进了真的 pyproject.toml，
-        仓里多一个不存在的包 → `test_the_declared_packages_all_exist` 当场红，
-        而红的不是它自己）。
-        """
-        import subprocess
-
-        def head(path: str) -> str:
-            out = subprocess.run(
-                ["git", "show", f"HEAD:{path}"],
-                cwd=str(REPO), capture_output=True, text=True, check=True,
-            )
-            return out.stdout
-
-        trigger_copy = tmp_path / "trigger.py"
-        trigger_copy.write_text(head("kanban/trigger.py"), encoding="utf-8")
-        readme_copy = tmp_path / "README.md"
-        readme_copy.write_text(head("README.md"), encoding="utf-8")
-        pyproject_copy = tmp_path / "pyproject.toml"
-        pyproject_copy.write_text(head("pyproject.toml"), encoding="utf-8")
-        return trigger_copy, readme_copy, pyproject_copy
+        paths = (REPO / "kanban" / "trigger.py", REPO / "README.md", REPO / "pyproject.toml")
+        return tuple(shutil.copyfile(path, tmp_path / path.name) for path in paths)
 
     def test_the_inserted_file_still_parses(self, tmp_path):
         spec = _spec()
@@ -485,9 +492,10 @@ class TestTheRegistrationInsertion:
                 f"{path.name} 被这段插入改了——它必须是副本上的实验"
             )
 
-    def test_the_packaging_list_gets_the_new_package(self, tmp_path):
-        """打包清单也得加上它——漏一个 → 装出来的 wheel 里没有那只盒子"""
+    @pytest.mark.parametrize("integrations", [True, False])
+    def test_the_packaging_list_gets_the_new_package(self, tmp_path, integrations):
         spec = _spec()
+        spec.integrations = integrations
         trigger_copy, readme_copy, pyproject_copy = self._copies(tmp_path)
         apply_registration(
             spec,
@@ -495,14 +503,17 @@ class TestTheRegistrationInsertion:
             readme_path=readme_copy,
             pyproject_path=pyproject_copy,
         )
-        assert f'"boxes.{spec.module}"' in pyproject_copy.read_text(encoding="utf-8")
+        settings = tomllib.loads(pyproject_copy.read_text(encoding="utf-8"))
+        packages = settings["tool"]["setuptools"]["packages"]
+        assert f"boxes.{spec.module}" in packages
+        assert f"boxes.{spec.module}.internal" in packages
+        assert (f"boxes.{spec.module}.integrations" in packages) == integrations
+        assert spec.box_id in readme_copy.read_text(encoding="utf-8")
 
-    def test_all_three_registries_get_the_box(self, tmp_path):
-        """BOX_REGISTRY / METRIC_COMPUTERS / RUNNER_REGISTRY 三张表都要有它
-
-        少登记一处 → 盒子有一半是「声明了却拿不到」。
-        """
+    def test_auto_registration_resolves_a_complete_box(self, tmp_path, generated_package):
+        """执行注册后的 trigger 副本，确认冻结的插件、度量和执行器都属于生成的盒子。"""
         spec = _spec()
+        write_box(spec, tmp_path / "boxes")
         trigger_copy, readme_copy, pyproject_copy = self._copies(tmp_path)
         apply_registration(
             spec,
@@ -510,23 +521,32 @@ class TestTheRegistrationInsertion:
             readme_path=readme_copy,
             pyproject_path=pyproject_copy,
         )
+        trigger = runpy.run_path(str(trigger_copy))
+        package = importlib.import_module(f"boxes.{spec.module}")
+        binding = trigger["resolve_box_binding"](spec.box_id, spec.task_type)
+        assert binding.definition is package.BOX.definition
+        assert binding.beeline is package.BOX.beeline
+        assert binding.plugin_context is package.BOX.plugin_context
+        assert trigger["METRIC_COMPUTERS"][spec.box_id] == package.COMPUTERS
+        assert binding.runner.handlers == package.BOX.handlers
+        assert binding.runner.run(spec.op_intake, {"subject_ref": "PROBE-1"})["plan"] == "处理 PROBE-1"
+        assert spec.box_id not in BOX_REGISTRY
 
-        tree = ast.parse(trigger_copy.read_text(encoding="utf-8"))
-        tables = {}
-        for node in tree.body:
-            if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
-                if node.target.id in ("BOX_REGISTRY", "METRIC_COMPUTERS", "RUNNER_REGISTRY"):
-                    value = node.value
-                    if isinstance(value, ast.Dict):
-                        tables[node.target.id] = {
-                            k.value for k in value.keys
-                            if isinstance(k, ast.Constant)
-                        }
-        assert set(tables) == {"BOX_REGISTRY", "METRIC_COMPUTERS", "RUNNER_REGISTRY"}, (
-            f"没找到三张注册表：{sorted(tables)}"
-        )
-        for name, keys in tables.items():
-            assert spec.box_id in keys, f"{name} 里没有 {spec.box_id}"
+    def test_cli_registers_multiple_boxes_without_shadowing_trigger(self, tmp_path, generated_package, monkeypatch):
+        from scripts import new_box
+
+        trigger_copy, readme_copy, pyproject_copy = self._copies(tmp_path)
+        monkeypatch.setattr(new_box, "BOXES_DIR", tmp_path / "boxes")
+        monkeypatch.setattr(new_box, "TRIGGER_PATH", trigger_copy)
+        monkeypatch.setattr(new_box, "ROOT_README", readme_copy)
+        monkeypatch.setattr(new_box, "PYPROJECT_PATH", pyproject_copy)
+
+        assert main(["register_box_box", "--integrations", "--apply"]) == 0
+        assert main(["box_meta_box", "--apply"]) == 0
+        trigger = runpy.run_path(str(trigger_copy))
+        assert {"register_box_box", "box_meta_box"} <= trigger["registered_box_ids"]()
+        assert callable(trigger["register_box"])
+        assert trigger["box_meta"]("box_meta_box")["display_name"] == "Box Meta Box"
 
     def test_it_refuses_to_register_twice(self, tmp_path):
         spec = _spec()

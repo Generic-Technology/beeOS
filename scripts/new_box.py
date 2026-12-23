@@ -1,88 +1,18 @@
-#!/usr/bin/env python3
-"""scripts.new_box - 造一只**合规**的新盒子
+"""生成按统一入口注册的业务 BeeBox。
 
-## 为什么要有这个脚本
+beebox.py 用 assemble() 校验契约、路线和实现，包对外提供 BOX 和 COMPUTERS。
+骨架盒声明验收判据，业务未实现前执行结果应被拒绝。
 
-接一只新盒子要手抄 6 个文件（definition / beeline / schemas / runner /
-measure / __init__）+ 在 `kanban/trigger.py` 注册 3 处 + 根 README 加一行。
-
-**难的不是抄文件，是每处都要跟别处对得上**：
-
-- 判据的 metric 名必须是**产出 schema 里的字段名**（否则判据永远读不到值）
-- beeline 引用的 schema id 必须**是本盒声明的**（不许借别人的）
-- runner 必须认本盒 beeline 的**每一个 op**（声明了却跑不了 = 又一族的「声明了却拿不到」）
-- 每个声明的指标都要有**采集算法**（声明了却没采集器 = 看板上拿不到那个数）
-- 盒子的 README 里写的**条数必须等于实际条数**（写 5 条实际 8 条 → 读者照着验收就漏）
-- 根 README 必须**提到这只盒子**
-
-漏一处的后果不是报错，是一只「看起来注册了、其实哪儿都不对」的盒子。
-
-## 生成的盒子走**新协议**（2026-11-03 起）
-
-盒子不再是手抄一份 `BeeBoxDefinition` + `Beeline` 的样板，而是：
-
-- `definition.py` 只写 **`DECLARATION`**（这只盒子是什么）
-- `beeline.py` 只写 **`COMPONENTS`**（每一跳的形状）
-- `__init__.py` 调 **`assemble(...)`** 把它们装成运行时认识的那几样
-
-**为什么这样**：装配器在装配的时候会把 C1–C12 那些错**当场挑出来**——
-判据读不到字段、例外永远不触发、op 的数据来源指了个不存在的 op、
-末跳吐的形状跟声明的产出契约不是一回事。这些错以前要等履约跑起来才炸
-（或者更糟——永远不炸）。
-
-**「新盒子必须走装配器」这条规矩靠本脚手架保证，不靠人记着。**
-所以每只新盒子一落地就是新写法，不会有「一半新一半旧」的盒子。
-
-所以脚手架**按守卫的同一套口径生成**：生成完的盒子必须真的通过
-`tests/test_box_standard.py` 和 `tests/test_docs_match_code.py` 的检查。
-`tests/test_new_box_scaffold.py` 就是这么验的——它**调用真守卫**，
-不抄一份检查项（抄一份必然漂）。
-
-## 它不替你写业务
-
-判据是什么、产出长什么样、腿怎么实现——那些是业务知识，住在盒子里，
-不进内核。脚手架只保证**盒子长得对**。
-
-## 盒子之间不声明固定依赖
-
-盒子在任务编排层面是原子履约单元：由谁承接、和谁有先后，写在任务的
-`task_item` 图里（`beebox_id` 指定承接盒子、`pre_item` 串起依赖），
-不在盒子声明里。所以脚手架只问盒子自己的身份与骨架，不管上下游。
-
-## 默认生成的是**骨架盒**（skeleton）
-
-骨架盒 = 结构已立、判据已声明、**腿还没实现** → 跑起来一定是红的。
-
-为什么不给「live」的模板：`evaluate_acceptance` 里是
-`if not failed: ACCEPTED` —— 一只**零判据**的盒子会被判成「全过」，
-那是「看起来成功，其实什么也没验」的谎。而一只**假装 live** 的盒子
-（声明了 live 但腿是桩）更坏：看板上它不是红的，读数却毫无意义。
-
-骨架盒反过来：真声明判据，产出**不带**那些量 → 全红 → 看板标「未实现」。
-**「交不出东西」本身就是诚实的信号。**
-
-## 用法
-
-```bash
-# 只生成盒子文件（不碰 kanban/trigger.py）
-.venv/bin/python scripts/new_box.py picking_box \
-    --display-name "拣货盒" --description "把订单拣成出库单"
-
-# 生成 + 注册（改 kanban/trigger.py 和根 README）
-.venv/bin/python scripts/new_box.py picking_box --apply
-
-# 生成到别处（自测用）
-.venv/bin/python scripts/new_box.py picking_box --out /tmp/x
-```
-
-当前注册表为空，等 wxzm 的第一批盒子再按新设计接入。
-
-**不许覆盖已存在的盒子**：已交付的盒子被脚手架冲掉，比没有脚手架更糟。
+用法：
+    python scripts/new_box.py picking_box --out /tmp/boxes
+    python scripts/new_box.py picking_box --apply --integrations
 """
 
 from __future__ import annotations
 
 import argparse
+import json
+import keyword
 import re
 import sys
 from dataclasses import dataclass, field
@@ -95,6 +25,7 @@ BOXES_DIR = REPO_ROOT / "boxes"
 TRIGGER_PATH = REPO_ROOT / "kanban" / "trigger.py"
 ROOT_README = REPO_ROOT / "README.md"
 PYPROJECT_PATH = REPO_ROOT / "pyproject.toml"
+
 
 @dataclass
 class BoxSpec:
@@ -125,6 +56,7 @@ class BoxSpec:
     task_type: str = field(init=False)
     beeline_id: str = field(init=False)
     beeline_version: int = 1
+    integrations: bool = False
 
     def __post_init__(self) -> None:
         self.op_intake = f"{self.prefix}_intake"
@@ -157,19 +89,20 @@ def parse_box_id(box_id: str) -> tuple[str, str]:
     if not box_id.endswith("_box"):
         raise ValueError(
             f"box_id {box_id!r} 不合法：必须以 `_box` 结尾"
-            "（仓里 8 只盒子都守这个约定，模块名由它推导）"
         )
     module = box_id[: -len("_box")]
-    if not module:
-        raise ValueError(f"box_id {box_id!r} 去掉 `_box` 后是空的")
+    if keyword.iskeyword(module):
+        raise ValueError(f"盒子模块名 {module!r} 是 Python 关键字")
     prefix = module.split("_")[-1]
+    if not prefix or prefix[0].isdigit():
+        raise ValueError("box_id 的最后一段必须能作 handler 函数名的前缀")
     return module, prefix
 
 
 def build_spec(args: argparse.Namespace) -> BoxSpec:
     module, prefix = parse_box_id(args.box_id)
     return BoxSpec(
-        box_id=args.box_id,
+        box_id=args.box_id.strip(),
         module=module,
         prefix=prefix,
         const=module.upper(),
@@ -177,6 +110,7 @@ def build_spec(args: argparse.Namespace) -> BoxSpec:
         value_stream=args.value_stream,
         role=args.role,
         description=args.description,
+        integrations=getattr(args, "integrations", False),
     )
 
 
@@ -187,103 +121,15 @@ def build_spec(args: argparse.Namespace) -> BoxSpec:
 # 用 __TOKEN__ 占位而不是 f-string：生成的代码里有大量 { } （dict 字面量），
 # f-string 里每处都要双写，可读性会塌掉。
 
-_INIT_TEMPLATE = '''"""boxes.__MODULE__ - __DISPLAY__
+_INIT_TEMPLATE = '''\
+from .beebox import BOX
+from .internal.measure import COMPUTERS
 
-__DESCRIPTION__
-
-**成熟度：skeleton（骨架）**。判据已声明、腿还没实现——
-所以这只盒子现在跑出来一定是红的。看板上标着「未实现」，
-且不计入验收率。
-
-**为什么宁可红**：一只**零判据**的盒子会被判成「全过」——
-那是「看起来成功，其实什么也没验」的谎。
-骨架盒反过来：真声明它将来要验的东西，产出**不带**那些量 → 全红。
-
-## 这只盒子的零件在哪
-
-| 文件 | 装什么 |
-| --- | --- |
-| `definition.py` | `DECLARATION`——这只盒子是什么（声明） |
-| `beeline.py` | `COMPONENTS`——每一跳的形状（组件链） |
-| `runner.py` | 每一跳的实现（handler）+ handler 表 |
-| `schemas.py` | 业务 schema（契约） |
-
-**装配在这里发生**（下面这几行）：
-
-```python
-ASSEMBLED = assemble(DECLARATION, COMPONENTS, schemas=ALL_SCHEMAS, handlers=__CONST___HANDLERS)
-```
-
-声明自相矛盾的话，装配这一步就抛出来——**装配期就报错**，
-不用等到履约跑起来才发现「判据读不到字段」「例外永远不触发」。
-"""
-
-from __future__ import annotations
-
-from core import BeeBox, Beeline, assemble
-from core.beebox import BeeBoxDefinition
-
-from boxes.__MODULE__.beeline import COMPONENTS
-from boxes.__MODULE__.definition import DECLARATION
-from boxes.__MODULE__.runner import RUNNER, __CONST___HANDLERS
-from boxes.__MODULE__.schemas import ALL_SCHEMAS
-
-
-# **装配在这一步发生。** 声明自相矛盾 → 这里抛 AssemblyError，
-# 带着「是哪个 op、哪个 schema、现在是什么、应该是什么」。
-ASSEMBLED: BeeBox = assemble(
-    DECLARATION,
-    COMPONENTS,
-    schemas=ALL_SCHEMAS,
-    handlers=__CONST___HANDLERS,
-)
-
-__CONST___BOX: BeeBoxDefinition = ASSEMBLED.definition
-__CONST___BEELINE: Beeline = ASSEMBLED.beeline
-
-
-def get_definition() -> BeeBoxDefinition:
-    return ASSEMBLED.definition
-
-
-def get_beeline() -> Beeline:
-    return ASSEMBLED.beeline
-
-
-__all__ = [
-    "ASSEMBLED",
-    "__CONST___BOX",
-    "get_definition",
-    "__CONST___BEELINE",
-    "get_beeline",
-    "RUNNER",
-    "__CONST___HANDLERS",
-    "DECLARATION",
-    "COMPONENTS",
-]
+__all__ = ["BOX", "COMPUTERS"]
 '''
 
-_SCHEMAS_TEMPLATE = '''"""boxes.__MODULE__.schemas - __DISPLAY__ 的业务 schemas
-
-**schema 归消费者所有**：本盒自己声明自己吃什么、吐什么。
-别的盒子要投料给我，得按**我的** schema 来，
-而不是照它自己的习惯另立一套同形状的定义。
-
-## 四个 schema 对应 beeline 的三跳
-
-| schema | 谁产出 | 装什么 |
-|---|---|---|
-| `__SCHEMA_INPUT__` | 外部投料 | 这次履约的输入 |
-| `__SCHEMA_PLAN__` | `__OP_INTAKE__` | 这一跳打算做什么 |
-| `__SCHEMA_OBSERVATION__` | `__OP_WORK__` | 这一跳**真的**观测到的东西 |
-| `__SCHEMA_OUTPUT__` | `__OP_PACKAGER__` | 这次履约的产出 |
-
-## 判据 metric 名就是本文件的字段名
-
-这不是风格约定：`acceptance` 指向 schema 里没有的字段，
-等于判了一条**判不出来的判据**。生成期硬校验
-（`tests/test_box_standard.py::TestDeclarationCoherence`）。
-"""
+_SCHEMAS_TEMPLATE = '''\
+"""本盒的输入、中间数据和交付结果。验收判据读取产出字段。"""
 
 from __future__ import annotations
 
@@ -350,26 +196,8 @@ ALL_SCHEMAS = [
 ]
 '''
 
-_BEELINE_TEMPLATE = '''"""boxes.__MODULE__.beeline - __DISPLAY__ 的作业路线（组件链）
-
-op 链（v__BEELINE_VERSION__）：
-  1. `__OP_INTAKE__`      取投料 → 这一跳要做什么
-  2. `__OP_WORK__`        真干活 → 真的观测到的东西
-  3. `__OP_PACKAGER__`    装配产出
-
-**为什么是「组件链」而不是一份 `Beeline(...)`**：
-盒子不手写 `Operation` / `NextRef` / `Bee` 那套样板——
-它只声明每一跳的**形状**（吃什么、吐什么、数据从哪来、下一步去哪），
-由 `core/internal/assembly.py` 的装配器把它组装成作业路线**并当场校验**。
-
-装出来的东西跟手写的那份**一模一样**（`tests/test_scaffold.py` 守着这条），
-所以「少写样板」不是「少写真相」。
-
-beeline 跟盒子是 1:1 且不可分割的：它引用的 schema id 全部来自本盒的
-`schemas.py`，每个 op 的 handler 都在本盒的 `runner.py` 里。
-所以它住在盒子里面，而不是仓库顶层一个单独的目录——
-顶层目录会让人以为存在一种「可复用的跨盒作业路线」，而实际上一条都没有。
-"""
+_BEELINE_TEMPLATE = '''\
+"""履约路线。每一步的实现见 internal/handlers.py。"""
 
 from __future__ import annotations
 
@@ -416,27 +244,33 @@ COMPONENTS: list[Component] = [
 ]
 '''
 
-_DEFINITION_TEMPLATE = '''"""boxes.__MODULE__.definition - __DISPLAY__ 的声明
+_CONTRACT_TEMPLATE = '''\
+"""履约契约。输入、交付结果和验收规则通过 BoxDeclaration 校验。"""
 
-__DESCRIPTION__
+from core.contract import AcceptanceRule, ExceptionRule
 
-按 Fulfillment 5 维度 + 度量组织：
-- 基础元信息 + 归属（价值流 / 角色）
-- 履约意图 Intent（task）
-- 履约合同 Contract（result + acceptance + exceptions）
-- 履约政策 Policy（queen）
-- 履约度量 Metrics
 
-**成熟度：skeleton**。腿还没实现 → 产出不带判据要读的量 → 全红。
+CONTRACT_FIELDS = {
+    "task_type": "__TASK_TYPE__",
+    "task_schema": "__SCHEMA_INPUT__",
+    "task_trigger": "__DESCRIPTION__",
+    "result_type": "__MODULE___result",
+    "result_schema": "__SCHEMA_OUTPUT__",
+    "maturity": "skeleton",
+    "artifact_view": "generic",
+    "acceptance": [
+        AcceptanceRule(metric="__METRIC_OK__", op="eq", value=True),
+    ],
+    "exceptions": [
+        ExceptionRule(condition="__METRIC_OK__ == false", action="escalate"),
+    ],
+}
+'''
 
-**为什么是 `BoxDeclaration` 而不是 `BeeBoxDefinition`**：
-盒子只声明**它是什么**，不负责把声明拼成运行时认识的那几样。
-拼装（以及当场校验）由 `core/internal/assembly.py` 的装配器做——
-声明自相矛盾的话，在装配那一步就报出来，而不是等到履约跑起来。
-"""
+_BEEBOX_TEMPLATE = '''\
+"""履约单元。导入时装配并检查契约、路线和处理函数。"""
 
-from __future__ import annotations
-
+from core import BeeBox, assemble
 from core.beebox import (
     BoxDeclaration,
     MetricsDef,
@@ -444,62 +278,28 @@ from core.beebox import (
     QueenDef,
     QueenRules,
 )
-from core.contract import AcceptanceRule, ExceptionRule
+
+from .beeline import COMPONENTS
+from .contract import CONTRACT_FIELDS
+from .internal.handlers import HANDLERS
+from .internal.schemas import ALL_SCHEMAS
 
 
 DECLARATION = BoxDeclaration(
     id="__BOX_ID__",
     version=1,
-    description=(
-        "__DESCRIPTION__\\n\\n"
-        "**成熟度：skeleton**。判据已声明、腿还没实现——"
-        "跑起来一定是红的，这是诚实的信号，不是故障。"
-    ),
-
-    # ---- 归属：这只盒子在企业里站在哪 ----
+    description="__DESCRIPTION__",
     display_name="__DISPLAY__",
     value_stream="__VALUE_STREAM__",
     role="__ROLE__",
-    # **这里不声明与其他盒子的固定依赖**——盒子在任务编排层面是原子履约单元，
-    # 谁承接、先后顺序由任务自己的 task_item 图（beebox_id / pre_item）决定。
-
-    # ---- 投料入口（Intent）----
-    task_type="__TASK_TYPE__",
-    task_schema="__SCHEMA_INPUT__",
-    # **不声明 subject_ref_field**：等你知道这只盒子处理的是哪一类
-    # 业务对象再补。声明了就必须真的投进来（runtime 会拒）。
-    task_trigger="__DESCRIPTION__",
-
-    # ---- 产出契约（Contract）----
-    result_type="__MODULE___result",
-    result_schema="__SCHEMA_OUTPUT__",
-    maturity="skeleton",
-    artifact_view="generic",
-    acceptance=[
-        # **判据读的是产出里的字段名**——字段不在产出 schema 里，
-        # 这条判据就永远读不到值（装配期硬校验）。
-        AcceptanceRule(metric="__METRIC_OK__", op="eq", value=True),
-    ],
-    exceptions=[
-        # **例外 = 真会发生的失败**。写不出来就先别写：
-        # 一条永远不会触发的规则看起来在守着某件事，实际什么都没守。
-        ExceptionRule(condition="__METRIC_OK__ == false", action="escalate"),
-    ],
-
-    # ---- 作业路线（Procedure）----
+    **CONTRACT_FIELDS,
     beeline_id="__BEELINE_ID__",
     beeline_version=__BEELINE_VERSION__,
-    beeline_description=(
-        "__DISPLAY__ 履约作业路线：__OP_INTAKE__ → __OP_WORK__ → __OP_PACKAGER__"
-    ),
-
-    # ---- 履约政策（Policy）----
+    beeline_description="__OP_INTAKE__ → __OP_WORK__ → __OP_PACKAGER__",
     queen=QueenDef(
         authorization=QueenAuthorization(
             task_routing="allow",
             exception_handling="allow",
-            # 持续改进这一位现在**没有运行时**：queen 接到执行路径上之前，
-            # 放开等于放开门上的锁，而锁后面没有房间。
             continuous_improvement="observe_only",
         ),
         rules=QueenRules(
@@ -508,103 +308,55 @@ DECLARATION = BoxDeclaration(
             continuous_improvement={},
         ),
     ),
-
-    # **骨架盒不声明指标**：没有产出，声明了也拿不到。
-    # 转成 live（腿实现了）时，再在这里声明指标，
-    # 并在 `measure.py` 给每个指标一个采集算法。
+    # 转成 live 后，在 internal/measure.py 提供每个指标的采集算法。
     metrics=MetricsDef(),
+)
+
+BOX: BeeBox = assemble(
+    DECLARATION,
+    COMPONENTS,
+    schemas=ALL_SCHEMAS,
+    handlers=HANDLERS,
 )
 '''
 
-_RUNNER_TEMPLATE = '''"""boxes.__MODULE__.runner - __DISPLAY__ 的 operation 实现
-
-op 链：
-  1. `__OP_INTAKE__`      取投料 → 这一跳要做什么
-  2. `__OP_WORK__`        真干活 → 真的观测到的东西
-  3. `__OP_PACKAGER__`    装配产出
-
-**这三跳现在都是骨架**：它们跑得通，但**不产出判据要读的量**
-（`__METRIC_OK__` 不在产出里）→ 判据全红 → REJECTED → 看板标「未实现」。
-
-**为什么不给一个「假装成功」的模板**：一只填了 `__METRIC_OK__=true` 的
-桩盒，看板上不是红的，读数却毫无意义——那是比红更坏的谎。
-宁可红，不要假装绿。
-
-**失败路径必须显式**：真实现时，每一次失败都要进产出并带原因，
-不要静默跳过、不要填默认值。兜底会把链路 bug 伪装成业务 bug。
-
-**这张表就是装配器要的那张表**：装配时它按 `op.type` 给每一跳
-找到实现——**没有实现的跳，装配这一步就报错**（不等到履约跑起来才炸）。
-"""
+_HANDLERS_TEMPLATE = '''\
+"""各个 op 的业务实现。骨架尚未观测到验收所需的结果。"""
 
 from __future__ import annotations
 
 from typing import Any
 
-from runtime.runner import HandlerRunner
-
 
 def __OP_INTAKE___handler(input_data: dict[str, Any]) -> dict[str, Any]:
-    """op 1：把投料变成「这一跳要做什么」
-
-    骨架实现：只把投料原样带过去。**真实现时**在这里做真正的准备动作
-    （解析、校验、查基线……）。
-    """
+    """校验输入，生成作业计划。"""
     subject = input_data.get("subject_ref")
-    return {
-        "plan": f"处理 {subject}" if subject else "处理这次投料",
-    }
+    return {"plan": f"处理 {subject}" if subject else "处理这次投料"}
 
 
 def __OP_WORK___handler(input_data: dict[str, Any]) -> dict[str, Any]:
-    """op 2：真干活 → 真的观测到的东西
-
-    骨架实现：**不观测任何东西**。`observed` 留空——留空是诚实的，
-    填一个推测值不是。
-    """
-    return {
-        "observed": "",
-    }
+    """待实现的业务动作，应记录实际观测结果。"""
+    return {"observed": ""}
 
 
 def __OP_PACKAGER___handler(input_data: dict[str, Any]) -> dict[str, Any]:
-    """op 3：装配产出
-
-    **刻意不产出 `__METRIC_OK__`** —— 这只盒子还没实现。
-    少一个字段 → 判据读不到值 → 判红 → 「未实现」。
-    """
-    return {
-        "note": "骨架盒：这一腿还没实现，产出里刻意不带判据要读的量。",
-    }
+    """业务尚未实现，因此暂不返回 __METRIC_OK__ 的值。"""
+    return {"note": "骨架盒尚未实现业务动作。"}
 
 
-__CONST___HANDLERS: dict[str, Any] = {
+HANDLERS = {
     "__OP_INTAKE__": __OP_INTAKE___handler,
     "__OP_WORK__": __OP_WORK___handler,
     "__OP_PACKAGER__": __OP_PACKAGER___handler,
 }
-
-RUNNER = HandlerRunner(__CONST___HANDLERS, owner="__BOX_ID__")
 '''
 
-_MEASURE_TEMPLATE = '''"""boxes.__MODULE__.measure - __DISPLAY__ 的实测指标采集
-
-`definition.metrics` 里写的是 target（目标）。目标是承诺，不是事实。
-这一层负责从履约历史里把 actual 算出来，让看板显示的每个数字都有出处。
-
-**骨架盒不声明指标**，所以这里没有采集算法。
-
-**转成 live 时**：在 `definition.metrics` 里声明指标，
-在这里给**每一个**指标一个采集算法。声明了却没采集器 =
-看板上拿不到那个数（`tests/test_metrics.py` 会红）。
-"""
-
-from __future__ import annotations
+_MEASURE_TEMPLATE = '''\
+"""按指标名称登记采集算法。骨架盒尚未声明业务指标。"""
 
 from core import metrics
 
 
-# 骨架盒没有指标 → 没有采集算法。键是指标名，值是算法。
 COMPUTERS: dict[str, metrics.Computer] = {}
 '''
 
@@ -612,54 +364,32 @@ _BOX_README_TEMPLATE = '''# __DISPLAY__
 
 __DESCRIPTION__
 
-| | |
+| 属性 | 取值 |
 |---|---|
 | box_id | `__BOX_ID__` |
 | 价值流 | __VALUE_STREAM__ |
-| 成熟度 | **skeleton**（腿还没实现，跑起来一定是红的） |
+| 成熟度 | `skeleton`（业务尚未实现，验收应失败） |
 | 判据 | 1 条（`__METRIC_OK__`） |
 | 例外 | 1 条（`__METRIC_OK__ == false` → escalate） |
 
-## 它是什么
+## 履约过程
 
-`__TASK_TYPE__` 吃 `__SCHEMA_INPUT__`，走 `__BEELINE_ID__`：
+`contract.py` 声明任务 `__TASK_TYPE__` 及其输入 `__SCHEMA_INPUT__`、交付和验收标准。
+`beebox.py` 把契约、路线和处理函数装配成 `BOX`。包入口导出 `BOX` 和 `COMPUTERS`。
 
-1. `__OP_INTAKE__` — 取投料 → 这一跳要做什么
-2. `__OP_WORK__` — 真干活 → 真的观测到的东西
-3. `__OP_PACKAGER__` — 装配产出 → `__SCHEMA_OUTPUT__`
+`beeline.py` 定义履约路线 `__BEELINE_ID__`，共 3 个 op，使用 4 个 schema。
 
-声明在 `definition.py`（`DECLARATION`），组件链在 `beeline.py`（`COMPONENTS`），
-`__init__.py` 把它们**装配**成运行时认识的那几样。
+1. `__OP_INTAKE__` 校验输入并生成计划。
+2. `__OP_WORK__` 执行业务动作并记录观测结果。
+3. `__OP_PACKAGER__` 组装 `__SCHEMA_OUTPUT__`。
 
-## 怎么把它变成真的
+## 实现业务
 
-骨架盒的腿在 `runner.py` 里，三个 handler 现在只把投料带过去。
-按顺序做这几件事：
-
-1. **写产出**：让 `__OP_PACKAGER___handler` 真的产出 `__METRIC_OK__`，
-   并且**填真实观测到的值**——不是常量 true。
-   判据读的就是这个字段，填错就是判据在撒谎。
-2. **写腿**：`__OP_WORK___handler` 里做真正的业务动作。
-   失败要**显式带原因**进产出，不要静默跳过、不要填默认值。
-3. **加指标**：在 `definition.py` 的 `DECLARATION.metrics` 里声明指标，
-   在 `measure.py` 里给每一个指标一个采集算法。
-   声明了却没采集器 = 看板上拿不到那个数。
-4. **改成 live**：`DECLARATION.maturity` 从 `skeleton` 改成 `live`。
-   **先做完 1~3 再改这一处**——顺序反了，看板上会出现一只
-   「标着 live、读数却毫无意义」的盒子。
-5. **看文档**：`README.md`（根目录）的盒子清单要提到这只盒子，
-   本文件里写的条数要等于实际的条数——
-   两条都有守卫盯着（`tests/test_docs_match_code.py`）。
-
-## 规矩（跟本仓其它盒子一样）
-
-- **判据只判能机械判的**：读产出里的字段，不读「我觉得对不对」。
-- **schema 归消费者所有**：本盒声明自己吃什么、吐什么。
-- **不许 import 别的盒子**：`tests/test_layering.py` 管着这条。
-- **业务知识住在盒子里**，不进 `core/`。
-- **声明自相矛盾时装配期就报错**：改完 `definition.py` 或 `beeline.py`
-  之后，import 一下这只盒子——装不上就是声明有问题，
-  错误信息会说是哪个 op、哪个 schema、现在是什么、应该是什么。
+1. 在 `internal/schemas.py` 细化字段，同步调整契约和路线。
+2. 在 `internal/handlers.py` 实现业务动作和结果组装，按实际观测值填入 `__METRIC_OK__`。
+   如需外部系统，将接口调用封装到 `integrations/`。
+3. 在 `beebox.py` 声明指标，在 `internal/measure.py` 为各指标提供采集算法。
+4. 测试真实交付及异常路径，完成后把 `contract.py` 的 `maturity` 改为 `live`，同步更新盒子清单和本说明。
 '''
 
 
@@ -688,19 +418,25 @@ def render(spec: BoxSpec) -> dict[str, str]:
     }
     templates = {
         "__init__.py": _INIT_TEMPLATE,
-        "schemas.py": _SCHEMAS_TEMPLATE,
+        "beebox.py": _BEEBOX_TEMPLATE,
+        "contract.py": _CONTRACT_TEMPLATE,
         "beeline.py": _BEELINE_TEMPLATE,
-        "definition.py": _DEFINITION_TEMPLATE,
-        "runner.py": _RUNNER_TEMPLATE,
-        "measure.py": _MEASURE_TEMPLATE,
+        "internal/__init__.py": '"""内部实现。"""\n',
+        "internal/handlers.py": _HANDLERS_TEMPLATE,
+        "internal/schemas.py": _SCHEMAS_TEMPLATE,
+        "internal/measure.py": _MEASURE_TEMPLATE,
         "README.md": _BOX_README_TEMPLATE,
     }
+    if spec.integrations:
+        templates["integrations/__init__.py"] = '"""外部系统集成。"""\n'
+
+    # 业务描述可以包含引号、换行和占位符文本。只替换一轮，保留原始文案。
+    pattern = re.compile("|".join(tokens))
+    python_tokens = {key: json.dumps(value, ensure_ascii=False)[1:-1] for key, value in tokens.items()}
     out: dict[str, str] = {}
     for filename, template in templates.items():
-        text = template
-        for token, value in tokens.items():
-            text = text.replace(token, value)
-        out[filename] = text
+        values = python_tokens if filename.endswith(".py") else tokens
+        out[filename] = pattern.sub(lambda match, values=values: values[match.group()], template)
     return out
 
 
@@ -716,6 +452,7 @@ def write_box(spec: BoxSpec, out_dir: Path, *, force: bool = False) -> list[Path
     written: list[Path] = []
     for filename, content in render(spec).items():
         path = target / filename
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content, encoding="utf-8")
         written.append(path)
     return written
@@ -727,74 +464,10 @@ def write_box(spec: BoxSpec, out_dir: Path, *, force: bool = False) -> list[Path
 
 
 def registration_snippet(spec: BoxSpec) -> str:
-    """贴进 `kanban/trigger.py` 的注册代码（打印给人看，也能被 --apply 写进去）
-
-    **为什么是「三处」**：BOX_REGISTRY（这只盒子是什么）、
-    METRIC_COMPUTERS（它的指标怎么算）、RUNNER_REGISTRY（它的腿在哪）。
-    少登记一处，盒子就有一半是「声明了却拿不到」。
-
-    **导入一律走包级 API**（`from boxes.<mod> import ...`）：
-    盒子迁到装配器之后，声明在 `definition.py`、组件链在 `beeline.py`，
-    而**装出来的东西住在包里**。从 `boxes.<mod>.beeline` 摸 `get_beeline`
-    那种写法已经不存在了。
-    """
-    return "\n".join([
-        f"from boxes.{spec.module} import get_beeline as get_{spec.module}_beeline",
-        f"from boxes.{spec.module}.measure import COMPUTERS as {spec.const}_COMPUTERS",
-        f"from boxes.{spec.module}.runner import RUNNER as {spec.const}_RUNNER",
-        f"from boxes.{spec.module} import get_definition as get_{spec.module}_definition",
-        "",
-        f'    "{spec.box_id}": (',
-        f"        get_{spec.module}_definition,",
-        f'        {{"beeline_{spec.module}_v{spec.beeline_version}": get_{spec.module}_beeline}},',
-        "    ),",
-    ])
-
-
-def _insert_before_dict_close(text: str, dict_name: str, block: str) -> str:
-    """在 `dict_name = {` 这个字面量的收尾 `}` 之前插一段
-
-    **为什么要按名字找而不是按行号**：行号会漂（别人加一行 import 就错位），
-    而插错位置的代价是**语法错误**——注册表挂掉，整个看板起不来。
-    """
-    start = text.find(f"{dict_name}")
-    if start < 0:
-        raise SystemExit(f"kanban/trigger.py 里找不到 {dict_name}")
-    brace = text.find("{", start)
-    if brace < 0:
-        raise SystemExit(f"{dict_name} 后面找不到 '{{'")
-    # 注册表可能是空字面量 `{}`（仓库里一只盒子都没有的时期）——
-    # 直接把它展开成多行，不能按「收尾括号所在行」插（那样会插到 `{}` 前面）。
-    empty = re.match(r"\{\s*\}", text[brace:])
-    if empty:
-        end = brace + empty.end()
-        return text[:brace] + "{\n" + block + "}" + text[end:]
-    # 逐字符找配对的收尾括号（跳过字符串里的括号——本仓的字面量里没有，
-    # 但用行扫描更保守）
-    lines = text[brace:].splitlines(keepends=True)
-    depth = 0
-    offset = brace
-    for line in lines:
-        depth += line.count("{") - line.count("}")
-        offset += len(line)
-        if depth <= 0:
-            insert_at = offset - len(line)
-            break
-    else:
-        raise SystemExit(f"{dict_name} 的字面量没闭合")
-    return text[:insert_at] + block + text[insert_at:]
-
-
-def _insert_after_last_import(text: str, block: str) -> str:
-    """在最后一条顶层 import 之后插入"""
-    lines = text.splitlines(keepends=True)
-    last = -1
-    for index, line in enumerate(lines):
-        if line.startswith("from ") or line.startswith("import "):
-            last = index
-    if last < 0:
-        raise SystemExit("kanban/trigger.py 里找不到顶层 import")
-    return "".join(lines[: last + 1]) + block + "".join(lines[last + 1:])
+    """在 trigger.py 导入盒子包，在 register_box 定义后登记一次。"""
+    # 模块名可能等于 register_box、box_meta 或 Python 内置函数。
+    alias = f"{spec.module}_package"
+    return f"from boxes import {spec.module} as {alias}\nregister_box({alias})"
 
 
 def apply_registration(
@@ -804,100 +477,61 @@ def apply_registration(
     readme_path: Path,
     pyproject_path: Path,
 ) -> list[str]:
-    """把注册写进 `kanban/trigger.py`，并把盒子加进根 README 的清单
+    """把盒子登记在接入层、文档和打包清单中。检查完三个位置再写文件。"""
+    trigger = trigger_path.read_text(encoding="utf-8")
+    import_line, call_line = registration_snippet(spec).splitlines()
+    if re.search(rf"^from boxes import {spec.module}(?: as \w+)?$", trigger, re.MULTILINE):
+        raise SystemExit(f"{spec.box_id} 已经注册过了")
 
-    **为什么根 README 也要改**：`tests/test_docs_match_code.py` 盯着
-    「README 覆盖全部注册盒子」——新盒子注册了却没进 README，
-    那条守卫立刻红。文档滞后是必然的，靠人记就是必然漏。
+    # 新盒子紧跟现有盒子，保留登记顺序，不依赖任何特定业务盒的名字。
+    for pattern, line in (
+        (r"^from boxes import \w+(?: as \w+)?$", import_line),
+        (r"^register_box\(\w+\)$", call_line),
+    ):
+        matches = list(re.finditer(pattern, trigger, re.MULTILINE))
+        if not matches:
+            raise SystemExit(f"{trigger_path} 找不到盒子登记位置，无法插入 {line}")
+        pos = matches[-1].end()
+        trigger = trigger[:pos] + "\n" + line + trigger[pos:]
+    compile(trigger, str(trigger_path), "exec")
 
-    **为什么打包清单也要改**：`tests/test_box_naming.py` 盯着
-    「每个盒子目录都得在 pyproject 的 packages 里」——
-    漏一个 → 装出来的 wheel 里没有那只盒子。
-
-    ## 为什么这三个路径是**必填**的，不给默认值
-
-    这三个文件都是**真的仓文件**。给默认值 = 调用方忘了传路径时，
-    它会安静地改真的仓——而调用方往往只是想验一下「这段插入对不对」。
-    真发生过：守卫在副本上跑插入，却把 `boxes.<新盒子>` 写进了
-    **真的** `pyproject.toml` → 仓里多一个不存在的包 →
-    `test_the_declared_packages_all_exist` 当场红，而红的不是它自己。
-
-    所以：**要改哪几个文件，调用方必须自己说**。
-    守卫在副本上跑，就传副本。
-    """
-    notes: list[str] = []
-    trigger_text = trigger_path.read_text(encoding="utf-8")
-    if f'"{spec.box_id}"' in trigger_text:
-        raise SystemExit(f"{spec.box_id} 已经注册过了——不重复注册")
-
-    imports = "\n".join([
-        f"from boxes.{spec.module} import get_beeline as get_{spec.module}_beeline",
-        f"from boxes.{spec.module}.measure import COMPUTERS as {spec.const}_COMPUTERS",
-        f"from boxes.{spec.module}.runner import RUNNER as {spec.const}_RUNNER",
-        f"from boxes.{spec.module} import get_definition as get_{spec.module}_definition",
-        "",
-    ])
-    trigger_text = _insert_after_last_import(trigger_text, imports)
-
-    registry_entry = (
-        f'    "{spec.box_id}": (\n'
-        f"        get_{spec.module}_definition,\n"
-        f'        {{"beeline_{spec.module}_v{spec.beeline_version}": get_{spec.module}_beeline}},\n'
-        f"    ),\n"
-    )
-    trigger_text = _insert_before_dict_close(trigger_text, "BOX_REGISTRY", registry_entry)
-    trigger_text = _insert_before_dict_close(
-        trigger_text, "METRIC_COMPUTERS",
-        f'    "{spec.box_id}": {spec.const}_COMPUTERS,\n',
-    )
-    trigger_text = _insert_before_dict_close(
-        trigger_text, "RUNNER_REGISTRY",
-        f'    "{spec.box_id}": {spec.const}_RUNNER,\n',
-    )
-    trigger_path.write_text(trigger_text, encoding="utf-8")
-    notes.append(f"{trigger_path.name}：注册了 {spec.box_id}（3 张表 + import）")
-
-    readme_text = readme_path.read_text(encoding="utf-8")
+    readme = readme_path.read_text(encoding="utf-8")
+    rows = list(re.finditer(r"^  \| \[`[^`]+/`\]\(boxes/[^)]+\).*", readme, re.MULTILINE))
+    if not rows:
+        raise SystemExit(f"{readme_path} 找不到盒子清单表格")
     row = (
         f"  | [`{spec.module}/`](boxes/{spec.module}/README.md) | "
-        f"`{spec.box_id}` | 1 | 1 | skeleton |\n"
+        f"`{spec.box_id}` | 1 | 1 | skeleton |"
     )
-    # **接在表格最后一行后面**（不是第一行后面）：
-    # 插在第一行后面 = 新盒子夹在别的盒子中间，读者会误以为它们是一组。
-    rows = list(re.finditer(
-        r"(?m)^  \| \[`[^`]+/`\]\(boxes/[^)]+\).*\n", readme_text,
-    ))
-    if rows:
-        anchor = rows[-1]
-        readme_text = readme_text[: anchor.end()] + row + readme_text[anchor.end():]
-        readme_path.write_text(readme_text, encoding="utf-8")
-        notes.append(f"{readme_path.name}：盒子清单加了一行")
-    else:
-        notes.append(
-            f"{readme_path.name}：**没找到盒子清单表格**，请手工加一行：\n" + row.rstrip()
-        )
+    pos = rows[-1].end()
+    readme = readme[:pos] + "\n" + row + readme[pos:]
 
-    # **打包清单**：漏一个 → 装出来的 wheel 里没有那只盒子
-    py_text = pyproject_path.read_text(encoding="utf-8")
-    package_line = f'    "boxes.{spec.module}",\n'
-    if package_line not in py_text:
-        anchor = re.search(r'(?m)^(\s*)"boxes",\n', py_text)
-        if anchor:
-            py_text = py_text[: anchor.end()] + package_line + py_text[anchor.end():]
-            pyproject_path.write_text(py_text, encoding="utf-8")
-            notes.append(f"{pyproject_path.name}：packages 加了 boxes.{spec.module}")
-        else:
-            notes.append(
-                f"{pyproject_path.name}：**没找到 packages 清单**，请手工加一行：\n"
-                + package_line.rstrip()
-            )
+    pyproject = pyproject_path.read_text(encoding="utf-8")
+    anchor = re.search(r'^([ \t]*)"boxes",$', pyproject, re.MULTILINE)
+    if not anchor:
+        raise SystemExit(f"{pyproject_path} 找不到 boxes 打包清单")
+    package = f"boxes.{spec.module}"
+    packages = [package, f"{package}.internal"]
+    if spec.integrations:
+        packages.append(f"{package}.integrations")
+    additions = "".join(
+        f'\n{anchor[1]}"{name}",' for name in packages if f'"{name}"' not in pyproject
+    )
+    pyproject = pyproject[:anchor.end()] + additions + pyproject[anchor.end():]
 
-    return notes
+    trigger_path.write_text(trigger, encoding="utf-8")
+    readme_path.write_text(readme, encoding="utf-8")
+    pyproject_path.write_text(pyproject, encoding="utf-8")
+    return [
+        f"{trigger_path.name} 已注册 {spec.box_id}",
+        f"{readme_path.name} 已更新盒子清单",
+        f"{pyproject_path.name} 已登记 {', '.join(packages)}",
+    ]
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="造一只合规的新盒子（骨架：判据已声明，腿还没实现）",
+        description="生成 BeeBox 骨架，包含契约、履约路线和待实现的业务处理函数。",
     )
     parser.add_argument("box_id", help="盒子 id，必须以 _box 结尾，如 picking_box")
     parser.add_argument("--display-name", default="", help="看板上显示的名字")
@@ -914,8 +548,12 @@ def main(argv: list[str] | None = None) -> int:
         help="生成到哪个目录（默认 = 仓里的 boxes/）",
     )
     parser.add_argument(
+        "--integrations", action="store_true",
+        help="生成 integrations/ 子包，用于外部系统集成",
+    )
+    parser.add_argument(
         "--apply", action="store_true",
-        help="顺手把它注册进 kanban/trigger.py 和根 README",
+        help="注册盒子，并同步根 README 和 pyproject.toml",
     )
     args = parser.parse_args(argv)
 
@@ -929,18 +567,15 @@ def main(argv: list[str] | None = None) -> int:
         print(f"✗ {exc}", file=sys.stderr)
         return 2
     out_dir = Path(args.out) if args.out else BOXES_DIR
+    if args.apply and out_dir.resolve() != BOXES_DIR.resolve():
+        print("✗ --apply 仅适用于仓库内的 boxes/ 目录", file=sys.stderr)
+        return 2
     written = write_box(spec, out_dir)
     print(f"✓ 生成了 {len(written)} 个文件 → {out_dir / spec.module}")
     for path in written:
-        print(f"    {path.name}")
+        print(f"    {path.relative_to(out_dir / spec.module)}")
 
     if args.apply:
-        if out_dir.resolve() != BOXES_DIR.resolve():
-            print(
-                "✗ --apply 只能配默认的 boxes/ 目录（注册进仓里的 trigger.py "
-                "时，盒子必须在仓里）", file=sys.stderr,
-            )
-            return 2
         for note in apply_registration(
             spec,
             trigger_path=TRIGGER_PATH,
@@ -949,12 +584,9 @@ def main(argv: list[str] | None = None) -> int:
         ):
             print(f"✓ {note}")
     else:
-        print("\n下一步：把它注册进去（下面这段贴进 kanban/trigger.py 的三张表）：")
+        print("\n请将下面两行分别添加到 kanban/trigger.py 的盒子导入和注册位置。")
         print(registration_snippet(spec))
-        print(
-            "\n（或者重跑一次加 --apply，让脚手架替你贴）\n"
-            "别忘了根 README 的盒子清单也要加一行——有守卫盯着。"
-        )
+        print("请同步根 README 的盒子清单和 pyproject.toml 的子包列表。")
     return 0
 
 

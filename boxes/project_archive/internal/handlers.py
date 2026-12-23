@@ -1,4 +1,4 @@
-"""boxes.project_archive.runner - 项目档案盒 的 operation 实现
+"""boxes.project_archive.internal.handlers - 项目档案盒 的 operation 实现
 
 op 链：
   1. `project_archive_intake`      投料校验与归一化（不碰外部系统）
@@ -16,11 +16,20 @@ from __future__ import annotations
 import os
 import re
 import uuid
-from typing import Any, Mapping
+from collections.abc import Mapping
+from typing import Any
 
-from boxes.project_archive.intranet import IntranetClient, IntranetConfig, IntranetError
-from boxes.project_archive.publish import PublishConfig, PublishError, run_publish
-from runtime.runner import HandlerRunner
+from boxes.project_archive.integrations.intranet import (
+    IntranetClient,
+    IntranetConfig,
+    IntranetError,
+)
+from boxes.project_archive.integrations.publish import (
+    PublishConfig,
+    PublishError,
+    run_publish,
+)
+from core.beeline import Handler
 
 _SLUG_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 _PAGE_RE = re.compile(r"公司画册第\s*(\d+)\s*页")
@@ -308,11 +317,9 @@ def project_archive_packager_handler(publish_result: dict[str, Any]) -> dict[str
     }
 
 
-PROJECT_ARCHIVE_HANDLERS: dict[str, Any] = {
+HANDLERS: dict[str, Handler] = {
     "project_archive_intake": project_archive_intake_handler,
     "project_archive_record": project_archive_record_handler,
     "project_archive_publish": project_archive_publish_handler,
     "project_archive_packager": project_archive_packager_handler,
 }
-
-RUNNER = HandlerRunner(PROJECT_ARCHIVE_HANDLERS, owner="project_archive_box")

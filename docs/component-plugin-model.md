@@ -16,10 +16,10 @@
 
 | 事实 | 出处 |
 | --- | --- |
-| 盒子声明**只有一条真源**：`boxes/*/beeline.py` 声明 `Component` 列表，`boxes/*/definition.py` 声明 `BoxDeclaration` | `core/beebox.py` 的 `assemble()` |
+| `boxes/*/beeline.py` 声明 `Component` 列表，`boxes/*/beebox.py` 读取本盒 `contract.py` 的契约字段并构造 `BoxDeclaration` | `core/beebox.py` 的 `assemble()` |
 | 装配器**编译**出运行时认识的东西（`Operation` 列表 + `Beeline` + `BeeBoxDefinition`），盒子不再手写 `Operation` | `core/internal/assembly.py` 的组装段 |
 | `Operation` **还有一条手写路径**：夹具盒手写 `Operation`（多个测试文件在用），另有多处测试直接构造 `Operation(...)` | `tests/fixtures/sample_box/beeline.py` |
-| **实现不进 `Operation`**：handler 走盒子给的 `HandlerRunner` 表，`Operation` 里只有 `type` | `runtime/runner.py` / `core/beeline.py` |
+| `register_box` 用 `BOX.handlers` 构造 `HandlerRunner`，运行时按 `Operation.type` 分派 | `kanban/trigger.py` / `runtime/runner.py` |
 | **`Operation` 必须可序列化**：接口输出与组件清单要走 `to_jsonable` 转 JSON（履约单落库存的是 `beeline_id` / `beeline_version` 引用） | `core/beeline.py`、`runtime/service.py`（`to_jsonable`） |
 | 「幂等 / 留产物」这件事**活在两层**：声明层 `Component.idempotency` / `Component.leaves_artifact` → 装配器拷贝 → 运行时层 `Operation.idempotency` / `Operation.leaves_artifact` | `core/internal/assembly.py` / `core/beeline.py` |
 | 运行时**读它**：重试判据读 `Operation.idempotency`，「留没留东西」读 `Operation.leaves_artifact` | `runtime/executor.py` |
@@ -30,7 +30,7 @@
 | **`completed` 表示「beeline 走完了」**：代码把它列进 `TERMINAL_STATUSES`，但转移白名单仍允许它在验收阶段被**调整**成 `failed` / `rejected` / `waiting_external`——交付由验收决定 | `runtime/models.py` / `runtime/acceptance.py` |
 | **升级决策发生在 `completed` 之后**：beeline 走完 → 状态 `completed` → 验收 → 命中 `escalate` → queen 决策 → 可能改成 `waiting_external` | `runtime/acceptance.py`（`apply_acceptance_to_run`） |
 | **产出契约的校验是 schema id 相等**：末跳的 `output` 必须等于声明的 `result_schema` | `core/internal/assembly.py`（C10） |
-| **每只盒子在 import 时就装配**（`ASSEMBLED = assemble(...)` 写在 `boxes/*/__init__.py` 里） | `boxes/*/__init__.py` |
+| **每只盒子在 import 时就装配**。`beebox.py` 创建 `BOX = assemble(...)`，包入口导出 `BOX` 和 `COMPUTERS` | `boxes/*/beebox.py` / `boxes/*/__init__.py` |
 | **queen 已经是「盒级横切」的完整形态**：挂在盒子上、盒子声明规则、runtime 通用求值、决策记进 task run（`policy_decision`）、有守卫守「runtime 不许出现业务词」 | `runtime/queen.py` / `runtime/acceptance.py` / `tests/test_queen_decision.py` |
 | **一次 Queen 决策带四个字段**：`decision` / `reason` / `triggered_rule` / `unusable_rules`，四项一起进 `policy_decision` | `runtime/queen.py`（`QueenDecision`） |
 | **`QueenDef` 当前没有 runtime 消费点**：升级规则已从 `rules.exception_handling.escalation_rules` 退休（写入即报错），改住在盒级插件 `queen_escalation` 的 `params.escalation_rules`；`authorization` 三档与 `rules` 的其余项也没有 runtime 消费点 | `runtime/queen.py` / `core/beebox.py` |
@@ -506,8 +506,8 @@ core 校验每一次登记：参数模型给了吗、宿主约束写了吗、
 
 ### 4.4 注册与装配：两段式启动的事实约束
 
-**一个必须先解决的事实**：现在每只盒子在 **import 时就装配**
-（`boxes/*/__init__.py` 里 `ASSEMBLED = assemble(...)` 写死在模块顶层）。
+每只盒子在 **import 时就装配**，`boxes/*/beebox.py` 在模块顶层执行 `BOX = assemble(...)`。
+接入层稍后调用 `register_box` 时，插件上下文已经冻结。
 所以「先把所有插件类型登记齐，再统一装配」这件事**今天做不到**——
 盒子 A 引用盒子 B 登记的类型时，B 可能还没被 import。
 
@@ -1843,9 +1843,8 @@ C1–C12 的递归版不是新写一套，而是把「判一个作用域」抽�
 且它们的 key 相同**时父才是 `required`（key 取那个共同的 key）；**key 不同 → 装配期报错**。
 不采用「父自己声明 key」——那会变成第二份事实。
 
-**注意 `required` 现在还没有运行期消费点**：跨履约的去重台账还没做（§3.3）；
-当前注册表为空（旧业务盒子已随 2026-12-20 清理删除，仅 `tests/fixtures/sample_box` 演示该形态），
-runtime 也尚未按 key 跨履约去重。所以这条规则现在只影响**声明的合法性**，不影响运行行为。
+项目档案盒已用 `required` 声明幂等键 `task_id`。上述父子键规则在装配时校验，
+Runtime 尚未按键跨履约去重（§3.3）。
 
 #### 14.3.4 op_id 全树唯一
 

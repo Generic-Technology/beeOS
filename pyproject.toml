@@ -42,6 +42,8 @@ packages = [
     "core.internal",
     "boxes",
     "boxes.project_archive",
+    "boxes.project_archive.internal",
+    "boxes.project_archive.integrations",
     "runtime",
     # runtime 持久化层（五张表迁移、仓储、只读查询层、CAS）。
     "runtime.persistence",

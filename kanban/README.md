@@ -19,16 +19,18 @@ kanban/
   web.py        # HTTP 服务、JSON API 和静态文件托管
   read_model.py # 看板只读视图：五张表记录聚合成 /api/data 载荷
   dist/         # Vite 构建产物，不入库
-  trigger.py    # task 投料口与盒子注册表（trigger_task_direct / trigger_task_plan）
+  trigger.py    # 投料入口与盒子登记（register_box）
 frontend/       # React + TypeScript 四区控制台与只读体检台，盒子目录（Topology）使用 Three.js
 runtime/
   persistence/
     read_model.py  # 五张表的看板只读查询层（履约记录 / 任务总览 / 盒子产出）
 ```
 
-> **可见性**：看板只展示 `BOX_REGISTRY`（trigger.py）里已注册的盒子；
-> 未注册盒子的历史记录仍留在 PostgreSQL 五张表里，只是不显示、不可触发。
-> 当前已注册的盒子全部都已注册；仓库里不再有「代码保留但未注册」的盒子。
+> **可见性**。控制台只展示已注册的盒子。取消注册后，历史记录仍保存在 PostgreSQL 中。
+
+在 `trigger.py` 中导入业务包后，调用一次 `register_box(project_archive)` 即可登记项目档案盒。
+接入层读取包导出的 `BOX` 和 `COMPUTERS`，构造执行器并登记定义、路线、度量和插件上下文。
+新增盒子的步骤见 [BeeBox 开发规范](../docs/beebox-design.md#362-盒子目录布局)。
 
 ## CLI 入口
 
@@ -36,8 +38,8 @@ runtime/
 # CLI 看板（读取 PostgreSQL 五张表，需要 BEEOS_DATABASE_URL）
 BEEOS_DATABASE_URL=postgresql://... .venv/bin/python -m kanban.cli
 
-# 只看一只盒子（当前注册表为空，等新盒子登记）
-.venv/bin/python -m kanban.cli --box <box_id>
+# 只看项目档案盒
+BEEOS_DATABASE_URL=postgresql://... .venv/bin/python -m kanban.cli --box project_archive_box
 ```
 
 ## 四区控制台

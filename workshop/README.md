@@ -35,7 +35,10 @@
 ## 判定住在哪
 
 ```
-boxes/<id>/definition.py     声明（事实与承诺）
+boxes/<id>/beebox.py         装配履约单元，包含契约和路线
+        │
+        ▼
+kanban/trigger.py            register_box 登记盒子包
         │
         ▼
 kanban/catalog.py            攒出体检材料（知道注册表的那一层）

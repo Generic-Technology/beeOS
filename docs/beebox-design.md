@@ -64,8 +64,9 @@ bounded 的含义是业务责任边界：
 
 ### 1.3 当前实现的形态
 
-- **盒子住在 `boxes/<box>/`**：`definition.py`（`BoxDeclaration`）、`beeline.py`（`Component` 列表）、
-  `schemas.py`、`runner.py`、`measure.py`、`README.md`；`__init__.py` 调用 `assemble(...)` 完成装配。
+- **每个 BeeBox 是一个独立的业务包**。`beebox.py` 装配履约单元，`contract.py` 定义履约契约，
+  `beeline.py` 编排履约路线。`internal/` 提供内部实现，`integrations/` 按需对接外部系统。
+  包入口导出 `BOX` 和 `COMPUTERS`，目录和接入步骤见 [§3.6.2](#362-盒子目录布局)。
 - **beeline 与盒子 1:1，住在盒子里**；definition 通过 `task[].beeline_id` + `beeline_version` 引用它。
 - **盒子之间不声明固定依赖**：盒子在任务编排层面是原子履约单元，由谁承接、先后顺序
   由任务的 `task_item` 图（`task_item.beebox_id` / `pre_item`）决定，不写在盒子声明里。
@@ -127,7 +128,9 @@ flowchart LR
 
 ### 2.2 声明源：`BoxDeclaration`
 
-盒子在 `definition.py` 中填写 `BoxDeclaration`（见 `core/beebox.py`），由装配器生成 `BeeBoxDefinition`。
+业务盒的 `contract.py` 用 `CONTRACT_FIELDS` 声明任务输入、产出、验收和例外规则。
+`beebox.py` 把这些字段与身份、路线引用、政策和度量一起传给 `BoxDeclaration`。
+Core 在装配时生成 `BeeBoxDefinition`，通过 `BOX.contract` 提供任务、数据结构和结果的统一视图。
 
 | 字段组 | 字段 | 含义 |
 |---|---|---|
@@ -278,8 +281,8 @@ beeBox_definition:
 
 `assemble(declaration, components, *, schemas, handlers)` 返回 `BeeBox`，其中包含
 `definition`、`beeline`、`handlers`、`plugin_context` 和 `report`。旧名称 `AssembledBox` 是同一类型的别名。
-执行器（`HandlerRunner`）由盒子的 `runner.py` 接到 runtime 上，不在 core 里。
-声明自相矛盾时一次报齐所有问题并抛 `AssemblyError`。
+声明自相矛盾时装配器会汇总问题并抛出 `AssemblyError`。
+接入层在 `kanban/trigger.py` 注册盒子时，使用 `BOX.handlers` 创建 `HandlerRunner`。
 
 **装配校验（C1–C12，全部在装配期执行，由 `tests/test_scaffold.py` 常驻守卫）**：
 
@@ -314,10 +317,9 @@ C9 的条件语法用**被验者自己的解析器**（`core/internal/conditions
 
 beeline **住在盒子里**（`boxes/<box>/beeline.py`），目前不独立成文、不跨盒共享。
 
-理由不是「整齐」，是事实：beeline 与盒子是 **1:1 且不可分割** 的——
-它引用的 schema id 全部来自本盒的 `schemas.py`，每个 op 的 handler
-都在本盒的 `runner.py` 里。每只盒子一条 beeline，没有一条被两只盒子
-共享，没有一条引用过别的盒子的 schema。
+每只盒子有一条履约路线。路线引用的数据结构来自本盒的 `internal/schemas.py`，
+各步骤的处理函数由 `internal/handlers.py` 提供。装配器将组件声明编译为 `Operation`，
+Runtime 按 `op.type` 从处理函数表中找到具体实现。
 
 放在仓库顶层一个单独的目录，只会让人以为存在一种「可复用的跨盒作业路线」，
 而实际上一条都没有。
@@ -449,53 +451,79 @@ beeline 是一张**有向图**——operation 是节点，`next` 是边：
 
 ### 3.6 举例与布局
 
-#### 3.6.1 举例：`beeline_wms_requirement_v1`（v1）
+#### 3.6.1 项目档案盒的履约路线
 
-需求盒的作业路线——把一段自然语言业务表述变成可机械验证的需求集：
+`beeline_project_archive_v1` 从输入校验开始，经过内网录入和官网发布，最后汇总交付结果。
 
 ```mermaid
 flowchart TB
-    Start[split_source_sentences]
-    Start --> Extract[extract_requirements]
-    Extract --> Build[build_requirement_set]
-    Build --> Verify[verify_graph_fidelity]
-    Verify --> Package[package_requirement_set]
-    Package --> End1[terminal]
+    Intake[project_archive_intake] --> Record[project_archive_record]
+    Record --> Publish[project_archive_publish]
+    Publish --> Packager[project_archive_packager]
 ```
 
-5 个 operation / 1 个入口 / 1 个终态 / 线性链。
-
-> **当前已注册的盒子，beeline 全是线性链。**
-> runtime 支持分支（`next` 带 `when` 条件）与 fan-in，
-> 但产品侧暂时没有用到——「声明了分支能力」和「产品真有分支」是两件事，
-> 这里只说前者。
+路线包含 4 个步骤。输入校验未通过时，录入步骤跳过内网调用。
+当 `recorded` 为假时，发布步骤跳过官网调用。最后一步把错误信息和两项验收指标写入产出。
 
 #### 3.6.2 盒子目录布局
 
-> 2026-12-20 已删除旧 WMS 7 只盒子与小票盒，`boxes/` 下只留 `__init__.py`（等新设计重建）。
-> 下面是测试夹具盒 `tests/fixtures/sample_box` 的布局，可作新盒子的参照：
+以[项目档案盒](../boxes/project_archive/README.md)为例，包内文件按以下职责组织。
 
-```
-tests/fixtures/sample_box/
-  beeline.py                 # 作业路线（sample_classify → sample_resolve → notify / escalate）
-  definition.py
-  measure.py
-  runner.py
-  schemas.py
+```text
+boxes/project_archive/
+  README.md                  # 业务说明、配置和验收口径
+  __init__.py                # 对外导出 BOX 和 COMPUTERS
+  beebox.py                  # 履约单元，构造 DECLARATION 并装配 BOX
+  contract.py                # 履约契约，提供 CONTRACT_FIELDS
+  beeline.py                 # 履约路线，声明 COMPONENTS
+  internal/
+    __init__.py
+    handlers.py              # op.type 到处理函数的映射 HANDLERS
+    schemas.py               # 数据结构 ALL_SCHEMAS
+    measure.py               # 度量计算表 COMPUTERS
+  integrations/              # 可选，按外部系统组织
+    __init__.py
+    intranet.py              # 内网档案 API
+    publish.py               # 官网发布和上线回读
 ```
 
-产品盒子同构：每只一个 `beeline.py`。
+例如，内网回读时由 `integrations/intranet.py` 请求项目详情，
+`internal/handlers.py` 逐字段比较并设置 `recorded`，
+`contract.py` 声明 `recorded` 必须为真。更换内网接口时可以保留原有验收标准。
+
+在仓库根目录执行以下命令即可生成一只带外部集成目录的示例盒子并注册。
+
+```bash
+python scripts/new_box.py picking_box --display-name 拣货盒 --integrations --apply
+```
+
+不需要外部集成时省略 `--integrations`。`--apply` 会更新 `kanban/trigger.py`、
+根 README 的盒子清单及 `pyproject.toml` 的打包清单。生成的盒子处于 `skeleton` 阶段，
+还需要补齐业务处理、验收标准和测试。
+
+以项目档案盒为例，`kanban/trigger.py` 中每个业务包只登记一次。
+
+```python
+from boxes import project_archive
+
+register_box(project_archive)
+```
+
+`register_box` 从 `BOX` 取得定义、路线、处理函数和装配时冻结的插件上下文，从 `COMPUTERS` 取得度量算法。
+注册时会检查盒子 ID 是否重复，以及度量算法是否与声明一一对应。
+接入层统一构造执行器并填充注册表，Runtime 通过 `BoxBinding` 获取履约所需的对象。
 
 ### 3.7 加载与字段约束
 
 #### 3.7.1 加载
 
 ```python
-from tests.fixtures.sample_box import get_beeline
+from boxes.project_archive import BOX
 
-b = get_beeline()                                # beeline_sample_v1 v1（测试夹具盒）
-b.get_operation("sample_resolve")                # 查 operation
-b.get_start_operations()                         # 入口 ops
+BOX.contract.result.acceptance                   # 验收规则
+BOX.beeline.get_operation("project_archive_record")  # 内网录入步骤
+BOX.beeline.get_start_operations()               # 入口步骤
+print(BOX.report.summary())                      # 装配报告
 ```
 
 #### 3.7.2 字段约束与入口校验
@@ -519,17 +547,17 @@ b.get_start_operations()                         # 入口 ops
 | `Operation.validate_resource` | 资源互斥与必需性、`required` 必须有 `key` |
 | `Beeline.validate_graph` | `op_id` 唯一、`next` 与 `input_from` 引用存在、每个作用域无环 |
 | `core/beebox.py::assemble` | 装配期检查（C1–C12，含形状兼容、判据可达、例外可触发、业务对象标识可得，见 §2.6）|
-| `runtime/executor.py::BeelineExecutor` | 从入口 op 开始执行；handler 由盒子 `runner.py` 提供，runtime 只按 `op.type` 分派，不含业务知识 |
+| `runtime/executor.py::BeelineExecutor` | 从入口 op 开始执行，按 `op.type` 分派给盒子 `internal/handlers.py` 提供的处理函数 |
 
 ### 3.8 运行时读取的 op 级声明
 
 | 声明 | runtime 如何使用 |
 |---|---|
-| `idempotency.mode` | 决定这一跳传输类失败后能否重放：`forbidden` 不许重试；`optional` / `required` 可重试（有上限）。有副作用的 op 必须声明 `forbidden` |
+| `idempotency.mode` | 决定传输类失败后能否重放。`forbidden` 禁止重试，`optional` 和 `required` 允许有限次重试。不可重复执行的动作应使用 `forbidden` |
 | `leaves_artifact` | 链没走完时决定落 `partially_completed`（现场有残留）还是 `failed`（什么都没留下）|
 
-当前注册表为空（旧 WMS 7 只盒子与小票盒已于 2026-12-20 删除），仓库里只有测试夹具 `tests/fixtures/sample_box` 演示 `idempotency.mode=required` 形态（带 `key`）；
-但跨履约去重台账尚未实现——当前 `required` 只强制声明必须带 `key`，runtime 尚未按 key 跨履约去重。
+项目档案盒声明 `idempotency.mode=required`，键为 `task_id`。
+装配时会校验声明是否包含键，Runtime 尚未实现跨履约的按键去重。
 
 **`forbidden` 的用法**：不可重复的动作（发通知、扣库存）声明成
 `mode=forbidden`，而不是 `required`——两者语义不同：
@@ -632,10 +660,14 @@ b.get_start_operations()                         # 入口 ops
 
 ### 5.1 definition 与装配
 
-- 盒子在 `boxes/<box>/definition.py` 声明 `BoxDeclaration`，在 `boxes/<box>/beeline.py` 声明
-  `Component` / `CompositeComponent` 列表。
-- `assemble(declaration, components, *, schemas, handlers)` 在 `boxes/<box>/__init__.py` 导入时运行，
-  校验声明自洽并编译出 `BeeBoxDefinition` 与 `Beeline`；发现问题一次报齐并抛 `AssemblyError`。
+导入盒子包时，`beebox.py` 构造 `BoxDeclaration` 并调用 Core 的装配入口。
+输入依次来自盒子声明、路线组件、数据结构和处理函数表。
+
+```python
+BOX = assemble(DECLARATION, COMPONENTS, schemas=ALL_SCHEMAS, handlers=HANDLERS)
+```
+
+- `BOX.definition` 和 `BOX.beeline` 分别为编译生成的 `BeeBoxDefinition` 和 `Beeline`。
 - 装配校验覆盖：每跳有实现、数据来源自洽、入口与末跳形状、无环无孤岛、schema 引用、判据可达、
   例外可触发、业务对象标识可得等（C1–C12，见 §2.6）。
 - 所有模型 `extra="forbid"`：写错字段当场报错，不静默丢弃。
@@ -653,8 +685,7 @@ b.get_start_operations()                         # 入口 ops
 
 - `runtime/executor.py::BeelineExecutor`：按 `next` 推进、按 `when` 条件选分支、递归执行复合组件；
   重试与尝试次数计入 `OperationRecord.attempts`。
-- `runtime/runner.py::HandlerRunner`：按 `op.type` 找 handler；handler 来自各盒子 `runner.py`，
-  runtime 不含业务知识。
+- `runtime/runner.py::HandlerRunner` 按 `op.type` 分派，具体业务逻辑来自各盒子的 `internal/handlers.py`。
 - `idempotency.mode` 决定传输类失败后能否重放；`leaves_artifact` 决定失败时落
   `partially_completed` 还是 `failed`；`timeout_seconds` 是整跳时间预算，到期不再开新尝试。
 - 其他机制模块：`runtime/contract.py`（投料结构契约闸）、`runtime/handoff.py`（盒间接力）、
@@ -699,6 +730,5 @@ b.get_start_operations()                         # 入口 ops
 - 独立的 release / instance / runtime 平台对象与切流、回滚
 - 补偿（反向 op）与 `compensating` / `compensating_acceptance` 分支
 - 外部系统回调式的等待与恢复
-- 跨履约幂等台账（当前注册表为空，仅 `tests/fixtures/sample_box` 演示 `idempotency.mode=required` 且带 `key`，
-  runtime 尚未按 key 跨履约去重）
+- 跨履约幂等台账。项目档案盒已声明幂等键，跨履约去重的实现边界见 §3.8。
 - 对外接入面实现（`access/` 目前是骨架，见 [`agent-integration.md`](./agent-integration.md)）

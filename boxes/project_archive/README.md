@@ -19,8 +19,19 @@
 3. `project_archive_publish` — 官网发布链路：导出快照 → 校验快照含该项目 → 构建 → 上线 → 回读页面 → `publish_verified`
 4. `project_archive_packager` — 装配最终产出 → `schema_project_archive_output`
 
-声明在 `definition.py`（`DECLARATION`），组件链在 `beeline.py`（`COMPONENTS`），
-`__init__.py` 把它们**装配**成运行时认识的那几样。
+## 从哪里开始读代码
+
+| 模块 | 职责 | 以内网录入为例 |
+|---|---|---|
+| [`beebox.py`](beebox.py) | 定义盒子身份、版本、政策和度量，装配出 `BOX` | 绑定 `run_project_archive` 与履约路线 |
+| [`contract.py`](contract.py) | 声明输入、产出、验收标准和例外规则 | 要求 `recorded` 为真，写入后回读不一致时升级处理 |
+| [`beeline.py`](beeline.py) | 编排作业步骤和数据依赖 | 把录入结果交给发布步骤 |
+| [`internal/handlers.py`](internal/handlers.py) | 实现各步骤的业务判断 | 按项目号决定新建或更新，逐字段比较回读结果。录入未通过时，发布步骤直接返回 |
+| [`integrations/`](integrations/) | 封装内网接口和官网发布工具链 | `intranet.py` 负责登录、查询、写入和回读，`publish.py` 负责官网发布与核验 |
+
+[`internal/schemas.py`](internal/schemas.py) 定义输入、中间结果和最终产出的数据结构。
+[`internal/measure.py`](internal/measure.py) 从履约记录计算验收通过率和平均耗时。
+包入口导出完整的 `BOX` 和度量计算表 `COMPUTERS`。控制台调用一次 `register_box(project_archive)` 即可登记。
 
 ## 投料字段（`schema_project_archive_input`）
 
@@ -68,5 +79,8 @@
 - **schema 归消费者所有**：本盒声明自己吃什么、吐什么（5 个 schema）。
 - **不许 import 别的盒子**：`tests/test_layering.py` 管着这条。
 - **业务知识住在盒子里**，不进 `core/`。
-- **声明自相矛盾时装配期就报错**：改完 `definition.py` 或 `beeline.py`
-  之后，import 一下这只盒子——装不上就是声明有问题。
+- **在本地检查装配结果**。改动声明、路线或数据结构后，在仓库根目录运行以下命令。它只导入盒子并打印装配报告，不会写入内网或发布官网。
+
+  ```bash
+  python -c 'from boxes.project_archive import BOX; print(BOX.report.summary())'
+  ```

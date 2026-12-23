@@ -1,4 +1,4 @@
-"""boxes.project_archive.schemas - 项目档案盒 的业务 schemas
+"""boxes.project_archive.internal.schemas - 项目档案盒 的业务 schemas
 
 **schema 归消费者所有**：本盒自己声明自己吃什么、吐什么。
 别的盒子要投料给我，得按**我的** schema 来，

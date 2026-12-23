@@ -1,25 +1,6 @@
-"""boxes.project_archive.definition - 项目档案盒 的声明
+"""项目档案盒的身份、履约政策、度量目标和装配入口。"""
 
-把运营提供的项目档案录入万鑫内网业务系统，并通过官网发布链路把项目上线，回读核验两端结果。
-
-按 Fulfillment 5 维度 + 度量组织：
-- 基础元信息 + 归属（价值流 / 角色）
-- 履约意图 Intent（task）
-- 履约合同 Contract（result + acceptance + exceptions）
-- 履约政策 Policy（queen）
-- 履约度量 Metrics
-
-**成熟度：live**。四跳的腿都实现了：
-`project_archive_intake`（投料校验）→ `project_archive_record`（内网 API 写入 + 回读比对）
-→ `project_archive_publish`（官网导出/构建/上线/回读）→ `project_archive_packager`（装配产出）。
-
-判据只有两条，都是**回读出来的事实**，不是「调用没报错」：
-- `recorded`：重新拉一次内网项目详情，字段与投料逐项一致；
-- `publish_verified`：导出快照含该项目、构建成功、上线后页面 200 且内容对得上。
-"""
-
-from __future__ import annotations
-
+from core import BeeBox, assemble
 from core.beebox import (
     BoxDeclaration,
     MetricDef,
@@ -29,7 +10,11 @@ from core.beebox import (
     QueenDef,
     QueenRules,
 )
-from core.contract import AcceptanceRule, ExceptionRule
+
+from .beeline import COMPONENTS
+from .contract import CONTRACT_FIELDS
+from .internal.handlers import HANDLERS
+from .internal.schemas import ALL_SCHEMAS
 
 DECLARATION = BoxDeclaration(
     id="project_archive_box",
@@ -45,42 +30,9 @@ DECLARATION = BoxDeclaration(
     value_stream="档案运营",
     role="项目档案录入与官网发布",
 
-    # ---- 投料入口（Intent）----
-    task_type="run_project_archive",
-    task_schema="schema_project_archive_input",
-    task_trigger="运营提供项目档案字段（项目号、名称、介绍、实景图、出处、公开 slug），要求录入内网并发布到官网",
-    subject_ref_field="code",
-    subject_kind="wanxin_project",
+    **CONTRACT_FIELDS,
 
-    # ---- 产出契约（Contract）----
-    result_type="project_archive_result",
-    result_schema="schema_project_archive_output",
-    result_description="项目档案录入内网与官网发布的结论（含项目 id、公开链接、失败原因清单）",
-    maturity="live",
-    artifact_view="generic",
-    acceptance=[
-        AcceptanceRule(metric="recorded", op="eq", value=True),
-        AcceptanceRule(metric="publish_verified", op="eq", value=True),
-    ],
-    exceptions=[
-        ExceptionRule(
-            condition="intranet_touched == true AND recorded == false",
-            action="escalate",
-            reason="已经写入过内网但回读不一致——内网有残留，需要人工核对档案后再决定怎么处理",
-        ),
-        ExceptionRule(
-            condition="recorded == false",
-            action="no_deliver",
-            reason="档案没有录入内网（投料不合格、登录/接口失败或权限不足），这次不交付",
-        ),
-        ExceptionRule(
-            condition="publish_verified == false",
-            action="escalate",
-            reason="档案已写入内网，但官网发布或上线回读没通过——内网已有改动，需要人工处理",
-        ),
-    ],
-
-    # ---- 作业路线（Procedure）----
+    # 履约路线
     beeline_id="beeline_project_archive_v1",
     beeline_version=1,
     beeline_description=(
@@ -146,3 +98,5 @@ DECLARATION = BoxDeclaration(
         ],
     ),
 )
+
+BOX: BeeBox = assemble(DECLARATION, COMPONENTS, schemas=ALL_SCHEMAS, handlers=HANDLERS)

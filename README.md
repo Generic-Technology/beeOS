@@ -77,8 +77,7 @@ python -m kanban.web
 盒子调用内网业务系统接口录入档案并回读核验，再走官网发布链路（导出快照 →
 构建 → 上线）把项目发布到官网并回读页面。
 
-后续盒子由新设计逐只接入，
-接入方式见 [BeeBox 设计总稿](docs/beebox-design.md) 与 `scripts/new_box.py`。
+新增业务盒子可参考[项目档案盒](boxes/project_archive/README.md)和 [BeeBox 开发规范](docs/beebox-design.md#362-盒子目录布局)。
 
 各盒子的验收规则与声明成熟度见页尾[仓库参考](#仓库参考)，运行时体检结论可在 Workshop 查看。
 
@@ -199,23 +198,19 @@ Python 测试验证服务与数据契约，Playwright 测试使用构建后的�
   - `internal/plugins.py` — 插件协议及类型、扩展点、实现的注册与校验
   - `internal/metrics.py` — 指标计算契约
 
-- **`boxes/`** — 业务履约盒子（产品层）。当前已注册一只：`project_archive_box`（项目档案盒）。
-  旧 WMS 7 只盒子与小票盒已移除；后续盒子按新设计用 `scripts/new_box.py` 接入并登记。
+- **`boxes/`** — 业务履约盒子。每个包通过 `__init__.py` 导出装配好的 `BOX` 和度量计算表 `COMPUTERS`。
 
-  每只新盒子：`__init__.py` / `schemas.py` / `definition.py` / `runner.py`
-    / `measure.py` / `beeline.py` / `README.md`
-
-  **beeline 住在盒子里**（`boxes/<box>/beeline.py`），因为它跟盒子是 1:1
-  且不可分割：它引用的 schema id 全部来自本盒的 `schemas.py`，每个 op 的
-  handler 都在本盒的 `runner.py` 里。顶层一个独立的 beeline 目录只会让人
-  以为存在一种可复用的跨盒路线，实际上一条都没有。
-  路线细节见 [`docs/beebox-design.md`](docs/beebox-design.md) §3。
+  - `beebox.py` — 定义履约单元，装配契约、路线、数据结构和处理函数
+  - `contract.py` — 声明任务输入、交付结果、验收标准及例外规则
+  - `beeline.py` — 编排作业步骤、顺序和数据依赖
+  - `internal/` — 实现各步业务逻辑，定义数据结构和度量算法
+  - `integrations/` — 按需封装与外部系统的交互
 
   | 目录 | box_id | 判据 | 例外 | 状态 |
   |---|---|---|---|---|
   | [`project_archive/`](boxes/project_archive/README.md) | `project_archive_box` | 2 | 3 | live |
 
-  新盒子接入后再往这张表补一行（`scripts/new_box.py --apply` 会同步更新）。
+  运行 `python scripts/new_box.py picking_box --apply` 可生成新盒子、注册到控制台并更新上表和打包清单。需要外部集成时加 `--integrations`。
 
 - **`runtime/`** — 执行运行时（**不含任何业务知识**）
   - `__init__.py` — 运行时公开面（`create_task_run` / `BeelineExecutor` / `evaluate_acceptance`）
@@ -247,7 +242,7 @@ Python 测试验证服务与数据契约，Playwright 测试使用构建后的�
   - `cli.py` — CLI 看板（`python -m kanban.cli`，读取 PostgreSQL 五张表的只读层，需要 `BEEOS_DATABASE_URL`）
   - `web.py` — HTTP 服务（`python -m kanban.web`），提供 JSON API 并托管前端构建产物
   - `read_model.py` — 看板只读视图：把五张表的履约记录聚合成 `/api/data` 载荷
-  - `trigger.py` — 投料口与盒子注册表（`BOX_REGISTRY`；`trigger_task_direct` / `trigger_task_plan` 走五张表）
+  - `trigger.py` — 投料口与盒子注册入口。每个盒子包调用一次 `register_box`，接入层据此构造执行器并登记定义、路线、度量和插件上下文
   - `catalog.py` — 把注册表里的材料攒成「一只盒子」（体检台的数据源）
 
 - **`access/`** — 对外接入面（与 `kanban/` / `workshop/` 平级）：

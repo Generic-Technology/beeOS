@@ -26,8 +26,8 @@ runtime/
   llm.py                 # LLM 客户端（只管传输与解析）
 ```
 
-**这个包不含任何业务知识。** handler 在各盒子的 `runner.py` 里，
-runtime 只负责「按 `op.type` 找到该跑的 handler 并执行」。
+各业务盒在 `internal/handlers.py` 中实现作业步骤。
+接入层注册时用 `BOX.handlers` 创建执行器，Runtime 按 `op.type` 调用对应的处理函数。
 
 ## 流程
 
@@ -140,9 +140,7 @@ flowchart TB
 
 ## 端到端冒烟
 
-> **现状（2026-12-20）**：旧 WMS 盒子与小票盒已删除，`BOX_REGISTRY` 暂时为空，
-> 等新设计重建盒子后再登记。下面的例子用测试夹具盒 `tests/fixtures/sample_box`
-> （不是产品，只给机制测试提供一只最小可跑的盒子）。
+> 以下示例使用测试夹具 `tests/fixtures/sample_box`，可以在本地验证执行和验收流程，不会调用外部系统。
 
 ```python
 from tests.fixtures.sample_box import get_definition, get_beeline
@@ -154,6 +152,7 @@ from runtime.queen import queen_escalation_plugin
 
 box = get_definition()
 beeline = get_beeline()
+input_data = {"sample_id": "example", "kind": "generic", "amount": 10}
 
 # 1. 创建 task run
 task_run = create_task_run(
@@ -185,8 +184,8 @@ eval_result = evaluate_acceptance(
 
 ## op → handler 的映射在哪
 
-**不在 runtime 里**。runtime 的 `runner.py` 只做「按 `op.type` 找 handler」这一件事，
-handler 由各盒子自己提供（`boxes/<box>/runner.py`）。
+业务盒在 `boxes/<box>/internal/handlers.py` 维护 `HANDLERS`，装配完成后可从 `BOX.handlers` 获取。
+`kanban/trigger.py` 的 `register_box` 将这张表传给 `runtime/runner.py` 的 `HandlerRunner`。
 
 例：测试夹具盒的 4 个 op（`sample_classify` / `sample_resolve` / `sample_notify` / `sample_escalate`）
 全部实现在 `tests/fixtures/sample_box/runner.py`。
