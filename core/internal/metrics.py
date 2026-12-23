@@ -1,5 +1,5 @@
 """
-core.metrics - 把 definition.metrics 的声明和履约历史里的实测合成「指标读数」
+core.internal.metrics - 把 definition.metrics 的声明和履约历史里的实测合成「指标读数」
 
 为什么需要这一层：definition.metrics 里写的是 target（目标），
 而目标不是事实。这一层负责把最近 N 次履约的真实信号聚合成 actual，
@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from typing import Any, Callable, Optional
 
-from core.models import BeeBoxDefinition, MetricDef
+from core.beebox import BeeBoxDefinition, MetricDef
 
 
 # 采集窗口：最近 N 次履约

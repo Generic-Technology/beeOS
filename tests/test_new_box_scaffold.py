@@ -208,7 +208,7 @@ class TestANewBoxGoesThroughTheAssembler:
     例外永远不触发、op 的数据来源指了个不存在的 op，
     而这一切要等履约跑起来才炸（或者更糟——永远不炸）。
 
-    现在盒子只提供**声明 + 组件链**，由 `core/scaffold.py` 的装配器
+    现在盒子只提供**声明 + 组件链**，由 `core/internal/assembly.py` 的装配器
     组装并当场校验。所以「新盒子走新路径」不是纪律，是**脚手架的输出**。
     """
 
@@ -370,20 +370,15 @@ class TestTheScaffoldItself:
         box_dir = tmp_path / "boxes" / spec.module
 
         # 只许导入 core 的**模型与协议**（数据形状 / 装配协议），不许别的
-        allowed_core = {
-            "core.models",
-            "core.beeline_models",
-            "core.metrics",
-            # **装配协议**：新盒子靠它把声明装成运行时认识的那几样。
-            # 它是**协议**，不是业务知识——跟 core.models 同一性质。
-            "core.scaffold",
-        }
+        allowed_core = {"core.beebox", "core.beeline", "core.contract"}
         imported: set[str] = set()
         writes = []
         for path in sorted(box_dir.glob("*.py")):
             tree = ast.parse(path.read_text(encoding="utf-8"))
             for node in ast.walk(tree):
                 if isinstance(node, ast.ImportFrom) and node.module:
+                    if node.module == "core":
+                        assert {n.name for n in node.names} <= {"BeeBox", "Beeline", "Contract", "assemble", "metrics"}
                     if node.module.startswith("core."):
                         imported.add(node.module)
                 if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) \

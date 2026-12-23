@@ -1,15 +1,15 @@
 """
-core.decl_checks - 声明自洽性的**唯一判定处**
+core.internal.validation - 声明自洽性的**唯一判定处**
 
 同一批事实会被两个地方问：
 
-- **装配器**（`core/scaffold.py`）：写声明的时候，当场挑出自相矛盾的地方
+- **装配器**（`core/internal/assembly.py`）：写声明的时候，当场挑出自相矛盾的地方
 - **体检台**（`runtime/box_health.py`）：读一只已经存在的盒子，问「它自洽吗」
 
 两处各写一份 = 两份事实 = 漂。这个漂不是理论上的：
 守卫原来用自己那套正则验例外条件，被验的代码用另一套，
 两边选到**不同的字段**，于是守卫放行了一条实际永远不触发的规则
-（见 `core/conditions.py` 的开头）。
+（见 `core/internal/conditions.py` 的开头）。
 
 所以：**事实判在这里，两个调用方都来这里取。**
 
@@ -37,8 +37,8 @@ from __future__ import annotations
 
 from typing import Iterable, Mapping, Optional, Sequence
 
-from core.conditions import condition_comparisons, condition_fields, condition_parts
-from core.models import (
+from core.internal.conditions import condition_comparisons, condition_fields, condition_parts
+from core.contract import (
     AcceptanceRule,
     ExceptionRule,
     SchemaDef,
@@ -155,7 +155,7 @@ def check_exception_conditions(
     这比判据读不到值更隐蔽：判据读不到会判红（吵），
     例外读不到只是永远不响（**安静地没做**）。
 
-    解析用的是 `core/conditions.py`——**必须和执行侧同一套**。
+    解析用的是 `core/internal/conditions.py`——**必须和执行侧同一套**。
     守卫验的是它自己那套解析，等于放行了一条实际永远不触发的规则。
     """
     fields = set(result_fields)

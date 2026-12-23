@@ -24,7 +24,7 @@
 
 from __future__ import annotations
 
-from core.models import FieldDef, SchemaDef
+from core.contract import FieldDef, SchemaDef
 
 
 def _string_list(name: str, description: str, *, required: bool = False) -> FieldDef:

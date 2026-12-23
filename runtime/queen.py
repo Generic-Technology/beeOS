@@ -43,7 +43,7 @@ from typing import Any, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from core.plugins import (
+from core.internal.plugins import (
     PluginType,
     register_implementation,
     register_plugin_type,

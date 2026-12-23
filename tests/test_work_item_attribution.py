@@ -8,7 +8,7 @@
 
 旧 JSONL 投料路径已删除：
 - 声明侧（`subject_ref_from_result` / `subject_kind`）由 `TaskDef` 与
-  `core/decl_checks.py::check_subject_ref` / 体检台核对；
+  `core/internal/validation.py::check_subject_ref` / 体检台核对；
 - 记录侧（履约记录归到哪件任务）由受理时的 `biz_source` / `biz_type` /
   `biz_id` 决定，看板任务卡按 `(subject_kind, subject_ref)` 分组。
 """

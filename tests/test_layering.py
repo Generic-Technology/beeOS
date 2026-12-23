@@ -172,6 +172,15 @@ class TestKernelHasNoBusinessKnowledge:
 
 
 class TestBoxIsSelfContained:
+    def test_boxes_only_use_public_core_interfaces(self):
+        for path in _py_files(BOXES_DIR):
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ImportFrom) and node.module == "core":
+                    assert all(name.name != "internal" for name in node.names), path
+            for module in _imported_modules(path):
+                assert not (module == "core.internal" or module.startswith("core.internal.")), path
+
     def test_each_runner_carries_its_own_ops(self):
         """每只盒子都带得走自己的 op 实现
 

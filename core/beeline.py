@@ -1,5 +1,5 @@
 """
-core.beeline_models - beeline 顶层数据结构
+core.beeline - beeline 顶层数据结构
 
 按 docs/beebox-design.md 定义：
   beeline = 1 类任务的标准作业路线，本质是 1 张有向图
@@ -11,12 +11,11 @@ definition 通过 task[].beeline_id + beeline_version 引用。
 
 from __future__ import annotations
 
-from typing import Any, Literal, Optional
+from typing import Any, Callable, Literal, Optional
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from core.plugins import PluginBinding
-
+from core.internal.plugins import PluginBinding, PluginSpec
 
 # ============================================================
 # operation 内部资源
@@ -309,3 +308,147 @@ class Beeline(BaseModel):
 
 # 自引用（Operation.children: list[Operation]）需要 rebuild 一次
 Operation.model_rebuild()
+
+
+Handler = Callable[[dict[str, Any]], dict[str, Any]]
+
+
+# ============================================================
+# 装配器装配的东西
+# ============================================================
+
+
+class Component(BaseModel):
+    """盒子提供的一个业务组件（一跳）
+
+    **一个组件 = 一跳**。它说清四件事：
+
+    - 我是谁（`op_id` / `type`）
+    - 我吃什么、吐什么（`input` / `output`，都是 schema id）
+    - 我的数据从哪来（`input_from`）
+    - 谁来实现我（`handler`）
+
+    `next` 是**控制流**（执行顺序），`input_from` 是**数据来源**（声明）。
+    这两件事确实不同：某只盒子的 `check_consistency`
+    声明的数据来源是 `generate_design_elements`，而执行时喂给它的是
+    `verify_coverage` 的产出（两者形状相同，所以看不出差别）。
+    所以装配器**分别**校验这两条边，不合并。
+    """
+
+    # **不许静默吞字段**（2026-11-04 补）：拼错当场报错。
+    # 一跳的形状拼错了（`inpt=` 而不是 `input=`），吞掉的后果是
+    # 「这一跳吃什么」变成空值，装配器还照样装得出来。
+    model_config = ConfigDict(arbitrary_types_allowed=True, extra="forbid")
+
+    op_id: str = Field(description="这一跳的标识（盒内唯一）")
+    type: str = Field(
+        default="",
+        description="执行时的分派键（handler 表按它找实现）。留空 = 用 op_id",
+    )
+    input_from: str = Field(
+        default="external",
+        description="数据来源：external = 投料；否则是某个 op_id",
+    )
+    input: str = Field(description="输入的数据形状（schema id）")
+    output: str = Field(description="输出的数据形状（schema id）")
+    next: list[str] = Field(
+        default_factory=list,
+        description="执行完这一跳接下来跑哪几跳（op_id）",
+    )
+    bee_type: str = Field(
+        default="",
+        description="bee 标签（写进 beeline 给人看）。留空 = 用 op_id",
+    )
+    external_system: Optional[ExternalSystem] = None
+    idempotency: Optional[Idempotency] = None
+    leaves_artifact: bool = Field(
+        default=False,
+        description="这一跳成功后会留下产物或副作用",
+    )
+    #: 这一跳的**总时间预算**（秒，含它的所有尝试）。
+    #:
+    #: **它是「不再开新尝试」的闸，不是「打断」的闸**——
+    #: 同进程杀不掉已经在跑的线程（docs/component-plugin-model.md §4.6.9）。
+    timeout_seconds: Optional[float] = Field(
+        default=None,
+        gt=0,
+        description="这一跳的总时间预算（秒）；留空 = 不限",
+    )
+    #: 这一跳挂的**插件声明**（横切能力：权限、审计、限流…）。
+    #:
+    #: **插件必有宿主**：声明只可能出现在这里或 `BoxDeclaration.plugins` 两处，
+    #: 没有第三种放法 → 插件不可能悬空。
+    #: **插件不改形状**：插件没有 input/output 字段，它改不了宿主的形状。
+    plugins: list[PluginSpec] = Field(default_factory=list)
+    #: 这一跳**必需**的插件类型 id。缺了装配期就报错，不等到运行时才发现。
+    requires_plugins: list[str] = Field(default_factory=list)
+    handler: Optional[Handler] = Field(
+        default=None,
+        description="这一跳的实现。留空则从盒子的 handler 表里按 type 找",
+    )
+
+    def resolved_type(self) -> str:
+        """执行时的分派键"""
+        return self.type or self.op_id
+
+    def resolved_bee_type(self) -> str:
+        """写进 beeline 的 bee 标签"""
+        return self.bee_type or self.op_id
+
+
+class CompositeComponent(BaseModel):
+    """复合组件（盒内的一段，里面还有节点）
+
+    **为什么是第二个类，不给 `Component` 加 `children` 字段**：
+    `Component` 这个标识符**不能烧**——仓里的退休机制判在 AST 类名上，
+    烧掉它，将来通用组件类就再也叫不了 `Component`。
+    （docs/component-plugin-model.md §14.2）
+
+    **复合组件没有 `handler` 字段** → 「既有实现又有子组件」
+    这种自相矛盾的声明**在模型层就写不出来** ✓
+    （而作业组件没有 `children` 字段 → 「作业组件里塞子组件」同样写不出来 ✓）
+
+    **三个「由子节点推导」的属性**（leaves_artifact / idempotency / timeout）
+    这里**可以声明，但声明了就得跟推导结果一致**——不一致装配期报错。
+    留空（None）= 听子节点的 ✓
+    """
+
+    model_config = ConfigDict(arbitrary_types_allowed=True, extra="forbid")
+
+    op_id: str = Field(description="这一段的标识（**全树唯一**）")
+    type: str = Field(default="", description="写进 beeline 给人看的标签")
+    input_from: str = Field(
+        default="external",
+        description="数据来源：external = **本作用域的输入**；否则是同层的某个 op",
+    )
+    input: str = Field(description="输入的数据形状（schema id）")
+    output: str = Field(description="输出的数据形状（schema id）")
+    next: list[str] = Field(
+        default_factory=list,
+        description="执行完这一段接下来跑哪几段（**同层**的 op_id）",
+    )
+    bee_type: str = Field(default="", description="bee 标签。留空 = 用 op_id")
+    external_system: Optional[ExternalSystem] = None
+    idempotency: Optional[Idempotency] = Field(
+        default=None,
+        description="幂等档。留空 = 由子节点推导（key 只能来自孩子的 key）",
+    )
+    leaves_artifact: Optional[bool] = Field(
+        default=None,
+        description="留产物吗。留空 = 由子节点推导（任一子节点声明了就是）",
+    )
+    timeout_seconds: Optional[float] = Field(
+        default=None,
+        gt=0,
+        description="这一段的总时间预算（秒）。留空 = 由子节点的约束推",
+    )
+    plugins: list[PluginSpec] = Field(default_factory=list)
+    requires_plugins: list[str] = Field(default_factory=list)
+    #: **子组件**（至少一个）——这一段里跑什么
+    children: list["Component | CompositeComponent"] = Field(min_length=1)
+
+    def resolved_type(self) -> str:
+        return self.type or self.op_id
+
+    def resolved_bee_type(self) -> str:
+        return self.bee_type or self.op_id

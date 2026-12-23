@@ -1,63 +1,33 @@
-"""
-core.scaffold - beeBox 装配器
-
-**这个模块不含任何业务知识。** 它只认协议：一只盒子由「声明」+「组件链」组成，
-装配器负责把它们组装成运行时认识的那四件套（声明 / 作业路线 / 执行器 / 报告），
-并在组装的时候把自相矛盾的地方**当场挑出来**。
-
-## 为什么要有它
-
-以前新建一只盒子 = 复制一份模板再改。模板有 7 个文件几百行样板，
-业务只占其中一小块；而且**声明与实现对不上的错，要等到履约跑起来才炸**：
-
-- 判据写了一个产出里根本不存在的字段 → 永远读不到值 → 恒过或恒红
-- 例外条件写成裸标识符 → 规则永远不触发，**安静地没做**
-- op 的 `input_from` 指了一个不存在的 op → 声明落空
-
-这些错**装配期就能查出来**。把它们从「事后被 `tests/test_box_standard.py`
-发现」搬到「写声明的时候就被拒」，是这次升级真正的价值——
-不是少写几百行样板。
-
-## 组合式，不是继承式
-
-盒子**不继承任何东西**。它提供数据（`BoxDeclaration` + `Component` 列表），
-装配器负责组装 + 校验。
-
-为什么不用继承式：盒子之间的差异是**形状**（几跳、什么契约），
-不是**行为**（怎么做）。继承式会让「基类一改，全跟着改」——
-一只盒子的重构掀翻所有盒子。
-
-## core 只定协议，不定跳数
-
-core **不内置**「默认三跳」这类形状。票据盒 2 跳、学习盒 4 跳、设计盒 7 跳，
-形状本就不同；core 若内置一种形状，就等于把最多数盒子的形状硬塞给少数盒子。
-
-core 只要求：**每一跳都得说清自己的输入形状、输出形状、以及谁来执行它。**
-
-## 校验清单
-
-见 [docs/beebox-design.md] 的「装配校验（C1–C12）」。每一条都在这里实现，
-每一条都配一条会红的守卫（`tests/test_scaffold.py`）。
-
-**这些校验不是凭空定的规则**：写这个模块之前，先拿现有全部已注册盒子
-逐条验过一遍，全部成立——所以它们是这批盒子的**真实形状**。
-"""
+"""根据业务盒子声明编译定义和作业路线，集中报告装配期的校验错误。"""
 
 from __future__ import annotations
 
-from typing import Any, Callable, Literal, Optional
+from typing import Optional
 
-from pydantic import BaseModel, ConfigDict, Field
-
-from core.beeline_models import (
+from core.beebox import (
+    AssemblyError,
+    AssemblyReport,
+    BeeBox,
+    BeeBoxDefinition,
+    BoxDeclaration,
+)
+from core.beeline import (
     Bee,
     Beeline,
-    ExternalSystem,
+    Component,
+    CompositeComponent,
+    Handler,
     Idempotency,
     NextRef,
     Operation,
 )
-from core.decl_checks import (
+from core.contract import ResultDef, SchemaDef, TaskDef
+from core.internal.plugins import (
+    check_host_plugins,
+    compile_bindings,
+    freeze_plugin_context,
+)
+from core.internal.validation import (
     check_acceptance_metrics,
     check_exception_conditions,
     check_maturity,
@@ -65,353 +35,6 @@ from core.decl_checks import (
     check_schema_refs,
     check_subject_ref,
 )
-from core.models import (
-    AcceptanceRule,
-    BeeBoxDefinition,
-    ExceptionRule,
-    MetricsDef,
-    QueenAuthorization,
-    QueenDef,
-    QueenRules,
-    ResultDef,
-    SchemaDef,
-    TaskDef,
-)
-from core.plugins import (
-    PluginContext,
-    PluginSpec,
-    check_host_plugins,
-    compile_bindings,
-    freeze_plugin_context,
-)
-
-
-#: 一跳的实现。**盒子提供，core 只负责调用。**
-Handler = Callable[[dict[str, Any]], dict[str, Any]]
-
-
-# ============================================================
-# 装配器装配的东西
-# ============================================================
-
-
-class Component(BaseModel):
-    """盒子提供的一个业务组件（一跳）
-
-    **一个组件 = 一跳**。它说清四件事：
-
-    - 我是谁（`op_id` / `type`）
-    - 我吃什么、吐什么（`input` / `output`，都是 schema id）
-    - 我的数据从哪来（`input_from`）
-    - 谁来实现我（`handler`）
-
-    `next` 是**控制流**（执行顺序），`input_from` 是**数据来源**（声明）。
-    这两件事确实不同：某只盒子的 `check_consistency`
-    声明的数据来源是 `generate_design_elements`，而执行时喂给它的是
-    `verify_coverage` 的产出（两者形状相同，所以看不出差别）。
-    所以装配器**分别**校验这两条边，不合并。
-    """
-
-    # **不许静默吞字段**（2026-11-04 补）：拼错当场报错。
-    # 一跳的形状拼错了（`inpt=` 而不是 `input=`），吞掉的后果是
-    # 「这一跳吃什么」变成空值，装配器还照样装得出来。
-    model_config = ConfigDict(arbitrary_types_allowed=True, extra="forbid")
-
-    op_id: str = Field(description="这一跳的标识（盒内唯一）")
-    type: str = Field(
-        default="",
-        description="执行时的分派键（handler 表按它找实现）。留空 = 用 op_id",
-    )
-    input_from: str = Field(
-        default="external",
-        description="数据来源：external = 投料；否则是某个 op_id",
-    )
-    input: str = Field(description="输入的数据形状（schema id）")
-    output: str = Field(description="输出的数据形状（schema id）")
-    next: list[str] = Field(
-        default_factory=list,
-        description="执行完这一跳接下来跑哪几跳（op_id）",
-    )
-    bee_type: str = Field(
-        default="",
-        description="bee 标签（写进 beeline 给人看）。留空 = 用 op_id",
-    )
-    external_system: Optional[ExternalSystem] = None
-    idempotency: Optional[Idempotency] = None
-    leaves_artifact: bool = Field(
-        default=False,
-        description="这一跳成功后会留下产物或副作用",
-    )
-    #: 这一跳的**总时间预算**（秒，含它的所有尝试）。
-    #:
-    #: **它是「不再开新尝试」的闸，不是「打断」的闸**——
-    #: 同进程杀不掉已经在跑的线程（docs/component-plugin-model.md §4.6.9）。
-    timeout_seconds: Optional[float] = Field(
-        default=None,
-        gt=0,
-        description="这一跳的总时间预算（秒）；留空 = 不限",
-    )
-    #: 这一跳挂的**插件声明**（横切能力：权限、审计、限流…）。
-    #:
-    #: **插件必有宿主**：声明只可能出现在这里或 `BoxDeclaration.plugins` 两处，
-    #: 没有第三种放法 → 插件不可能悬空。
-    #: **插件不改形状**：插件没有 input/output 字段，它改不了宿主的形状。
-    plugins: list[PluginSpec] = Field(default_factory=list)
-    #: 这一跳**必需**的插件类型 id。缺了装配期就报错，不等到运行时才发现。
-    requires_plugins: list[str] = Field(default_factory=list)
-    handler: Optional[Handler] = Field(
-        default=None,
-        description="这一跳的实现。留空则从盒子的 handler 表里按 type 找",
-    )
-
-    def resolved_type(self) -> str:
-        """执行时的分派键"""
-        return self.type or self.op_id
-
-    def resolved_bee_type(self) -> str:
-        """写进 beeline 的 bee 标签"""
-        return self.bee_type or self.op_id
-
-
-class CompositeComponent(BaseModel):
-    """复合组件（盒内的一段，里面还有节点）
-
-    **为什么是第二个类，不给 `Component` 加 `children` 字段**：
-    `Component` 这个标识符**不能烧**——仓里的退休机制判在 AST 类名上，
-    烧掉它，将来通用组件类就再也叫不了 `Component`。
-    （docs/component-plugin-model.md §14.2）
-
-    **复合组件没有 `handler` 字段** → 「既有实现又有子组件」
-    这种自相矛盾的声明**在模型层就写不出来** ✓
-    （而作业组件没有 `children` 字段 → 「作业组件里塞子组件」同样写不出来 ✓）
-
-    **三个「由子节点推导」的属性**（leaves_artifact / idempotency / timeout）
-    这里**可以声明，但声明了就得跟推导结果一致**——不一致装配期报错。
-    留空（None）= 听子节点的 ✓
-    """
-
-    model_config = ConfigDict(arbitrary_types_allowed=True, extra="forbid")
-
-    op_id: str = Field(description="这一段的标识（**全树唯一**）")
-    type: str = Field(default="", description="写进 beeline 给人看的标签")
-    input_from: str = Field(
-        default="external",
-        description="数据来源：external = **本作用域的输入**；否则是同层的某个 op",
-    )
-    input: str = Field(description="输入的数据形状（schema id）")
-    output: str = Field(description="输出的数据形状（schema id）")
-    next: list[str] = Field(
-        default_factory=list,
-        description="执行完这一段接下来跑哪几段（**同层**的 op_id）",
-    )
-    bee_type: str = Field(default="", description="bee 标签。留空 = 用 op_id")
-    external_system: Optional[ExternalSystem] = None
-    idempotency: Optional[Idempotency] = Field(
-        default=None,
-        description="幂等档。留空 = 由子节点推导（key 只能来自孩子的 key）",
-    )
-    leaves_artifact: Optional[bool] = Field(
-        default=None,
-        description="留产物吗。留空 = 由子节点推导（任一子节点声明了就是）",
-    )
-    timeout_seconds: Optional[float] = Field(
-        default=None,
-        gt=0,
-        description="这一段的总时间预算（秒）。留空 = 由子节点的约束推",
-    )
-    plugins: list[PluginSpec] = Field(default_factory=list)
-    requires_plugins: list[str] = Field(default_factory=list)
-    #: **子组件**（至少一个）——这一段里跑什么
-    children: list["Component | CompositeComponent"] = Field(min_length=1)
-
-    def resolved_type(self) -> str:
-        return self.type or self.op_id
-
-    def resolved_bee_type(self) -> str:
-        return self.bee_type or self.op_id
-
-
-class BoxDeclaration(BaseModel):
-    """这只盒子是什么
-
-    只装**声明**（事实与承诺），不装实现。实现是 `Component.handler` 和
-    盒子的 handler 表。
-    """
-
-    # **不许静默吞字段**（2026-11-04 补）
-    #
-    # 以前这里是 pydantic 的默认行为：**不认识的参数照单全收，然后丢掉**。
-    # 于是 `trigger=(...)`（写错了，应该是 `task_trigger`）会**安静地**
-    # 变成「没声明触发条件」——新协议最大的卖点是「装配期就报错」，
-    # 结果它自己在第一道门上就把拼错的字段吞了。
-    #
-    # 这不是假设：迁移一只旧盒子的声明时它真的发生过一次——
-    # 旧文件里 `trigger=(` 顶格写歪了，转换时认不出来，
-    # 结果**触发条件整段消失**，差分比对当场抓到（触发条件 null）。
-    # 如果差分没跑，那就是一只「看起来装好了、其实少了半截」的盒子。
-    #
-    # `extra="forbid"` = 拼错当场报错，报错里写清「你写的不是这个字段」。
-    model_config = ConfigDict(extra="forbid")
-
-    id: str = Field(description="盒子唯一标识")
-    version: int = Field(default=1, description="盒子版本（递增序列号）")
-    description: str = Field(default="", description="这只盒子在做什么")
-
-    # ---- 展示位（这只盒子在企业里站在哪）----
-    display_name: str = Field(default="", description="给人看的名字")
-    value_stream: str = Field(default="", description="所属企业价值流")
-    role: str = Field(default="", description="业务责任单元的职责")
-    #
-    # **这里没有盒子间固定依赖字段**。
-    # 盒子在任务编排层面是原子履约单元：一次任务里的流转由 task_item 图决定
-    # （`beebox_id` / `pre_item` / `input`），不由盒子自己声明「接谁、投给谁」。
-
-    # ---- 投料入口（Intent）----
-    task_type: str = Field(description="task 类型标识")
-    task_schema: str = Field(description="投料的 schema id")
-    task_trigger: Optional[str] = Field(default=None, description="触发条件描述")
-    accepts_free_text: bool = Field(
-        default=False,
-        description="是否接收业务自然语言输入。默认否——猜错会让无关业务表述被路由进这只盒子",
-    )
-    subject_ref_field: Optional[str] = Field(
-        default=None,
-        description="投料里哪个字段是本次履约处理的业务对象的稳定标识",
-    )
-    subject_ref_from_result: Optional[str] = Field(
-        default=None,
-        description="产出里哪个键是这只盒子产生的业务对象标识",
-    )
-    subject_ref_subfield: Optional[str] = Field(
-        default=None,
-        description="从 subject_ref_field 指向的对象里取哪个键当业务对象标识",
-    )
-    subject_kind: Optional[str] = Field(
-        default=None,
-        description="业务对象的种类（requirement / ops_event …）",
-    )
-
-    # ---- 产出契约（Contract）----
-    result_type: str = Field(description="业务结果类型标识")
-    result_schema: str = Field(description="产出的 schema id")
-    result_description: str = Field(
-        default="",
-        description="这个产出是什么（人话一句）。给读产出的人看",
-    )
-    acceptance: list[AcceptanceRule] = Field(default_factory=list)
-    exceptions: list[ExceptionRule] = Field(default_factory=list)
-    maturity: Literal["live", "skeleton"] = Field(
-        default="live",
-        description="live = 腿已实现，判据读数有意义；skeleton = 结构已立、腿还没实现",
-    )
-    artifact_view: str = Field(
-        default="generic",
-        description="产出的展示形态（盒子自己声明，看板不猜）",
-    )
-    empty_input_metric: Optional[str] = Field(
-        default=None,
-        description="投料条数指标的名字（空 = 不声明）",
-    )
-
-    # ---- 作业路线（Procedure）----
-    beeline_id: str = Field(description="绑定的 beeline 标识")
-    beeline_version: int = Field(default=1, description="绑定的 beeline 版本")
-    beeline_description: str = Field(default="", description="这条作业路线在做什么")
-
-    # ---- 政策（Policy）与度量（Metrics）----
-    queen: QueenDef = Field(
-        default_factory=lambda: QueenDef(
-            authorization=QueenAuthorization(),
-            rules=QueenRules(),
-        )
-    )
-    metrics: MetricsDef = Field(default_factory=MetricsDef)
-
-    # ---- 插件（盒级）----
-    #
-    #: 挂在**整盒**上的插件声明（横切能力：升级决策、审计、限流…）。
-    #:
-    #: 跟作业组件的 `plugins` 分开，是因为宿主不同：
-    #: 这里的宿主是「整盒」，运行时在**盒级扩展点**上调用它。
-    plugins: list[PluginSpec] = Field(default_factory=list)
-    #: 整盒**必需**的插件类型 id。缺了装配期就报错。
-    requires_plugins: list[str] = Field(default_factory=list)
-
-
-class AssemblyReport(BaseModel):
-    """装配报告——装配过了什么、验过什么"""
-
-    # **不许静默吞字段**（2026-11-04 补）：报告是给人看的，
-    # 报告里少一项 = 有人以为验过了而其实没验。
-    model_config = ConfigDict(extra="forbid")
-
-    box_id: str
-    op_count: int = 0
-    schema_count: int = 0
-    checks: list[str] = Field(default_factory=list)
-
-    def summary(self) -> str:
-        return (
-            f"{self.box_id} 装配通过：{self.op_count} 跳 / "
-            f"{self.schema_count} 个 schema / 验了 {len(self.checks)} 条"
-        )
-
-
-class AssembledBox(BaseModel):
-    """装好的盒子
-
-    **注意这里没有 runner（执行器）。**
-
-    执行器住在 `runtime/`——「runtime 面向 core 的脚手架执行」，
-    反过来 core 就得 import runtime，底层依赖上层。
-
-    所以 core 交出去的是**协议数据**（声明 / 作业路线 / 实现表），
-    由盒子的 `runner.py` 那行接到 runtime 的执行器上：
-
-    ```python
-    from runtime.runner import HandlerRunner
-    RUNNER = HandlerRunner(ASSEMBLED.handlers, owner="<box_id>")
-    ```
-    """
-
-    # **不许静默吞字段**（2026-11-04 补）：拼错当场报错。
-    # 一跳的形状拼错了（`inpt=` 而不是 `input=`），吞掉的后果是
-    # 「这一跳吃什么」变成空值，装配器还照样装得出来。
-    model_config = ConfigDict(arbitrary_types_allowed=True, extra="forbid")
-
-    definition: BeeBoxDefinition
-    beeline: Beeline
-    handlers: dict[str, Handler] = Field(
-        default_factory=dict,
-        description="op.type → 实现。执行器按这个表分派",
-    )
-    #: 装配时**冻结**的插件上下文（类型表 / 扩展点表 / 实现表的快照）。
-    #:
-    #: **运行时唯一认的东西**：它不重新查全局注册表——
-    #: 那样装配期的校验就形同虚设（装配时存在的实现，运行时不保证在），
-    #: 而且那是**第二份事实**。
-    plugin_context: PluginContext = Field(
-        default_factory=freeze_plugin_context,
-        description="插件类型 / 扩展点 / 实现的冻结快照",
-    )
-    report: AssemblyReport
-
-
-class AssemblyError(Exception):
-    """装配没过。
-
-    **每一条问题都带能修它的材料**：是哪个 op、哪个 schema、现在是什么、
-    应该是什么。装配器不负责修，但它负责让人知道该修哪儿。
-    """
-
-    def __init__(self, box_id: str, problems: list[str]) -> None:
-        self.box_id = box_id
-        self.problems = list(problems)
-        body = "\n".join(f"  - {p}" for p in self.problems)
-        super().__init__(
-            f"{box_id} 装配没过（{len(self.problems)} 条）：\n{body}"
-        )
-
 
 # ============================================================
 # 装配
@@ -867,11 +490,11 @@ def _check_scope(
 
 def assemble(
     declaration: BoxDeclaration,
-    components: list[Component],
+    components: list[Component | CompositeComponent],
     *,
     schemas: list[SchemaDef],
     handlers: Optional[dict[str, Handler]] = None,
-) -> AssembledBox:
+) -> BeeBox:
     """把「声明 + 组件链」装成运行时认识的盒子。
 
     Args:
@@ -938,7 +561,7 @@ def assemble(
     )
 
     # ---- schema 存在性 ----
-    # **判定归 `core/decl_checks.py`**（与体检台共用一份）。
+    # **判定归 `core/internal/validation.py`**（与体检台共用一份）。
     # 装配期和体检期问的是同一批事实，两处各写一份 = 两份事实 = 漂。
     schema_ids = {s.id for s in schemas}
     problems.extend(check_schema_refs(
@@ -974,7 +597,7 @@ def assemble(
     checks.append("C8/C11 判据读得到值")
 
     # ---- 例外 ----
-    # 同样归 `core/decl_checks.py`——**条件语法只有一份**（`core/conditions.py`），
+    # 同样归 `core/internal/validation.py`——**条件语法只有一份**（`core/internal/conditions.py`），
     # 判定也只有一份。这里和体检台跑同一段代码。
     problems.extend(check_exception_conditions(
         result_schema=declaration.result_schema,
@@ -984,7 +607,7 @@ def assemble(
     checks.append("C9 例外条件真的能触发")
 
     # ---- 业务对象标识 ----
-    # 判定归 `core/decl_checks.py`（与体检台共用一份）。
+    # 判定归 `core/internal/validation.py`（与体检台共用一份）。
     task_schema = next(
         (s for s in schemas if s.id == declaration.task_schema), None
     )
@@ -1005,7 +628,7 @@ def assemble(
 
     # ---- 插件 ----
     #
-    # **判定归 `core/plugins.py`**（装配器与守卫共用一份）——
+    # **判定归 `core/internal/plugins.py`**（装配器与守卫共用一份）——
     # 抄一份规则到测试里 = 两份判定，迟早给出不同答案。
     #
     # 查的是**一整组**：逐个声明（类型 / 宿主 / 扩展点 / 参数 / 实现）
@@ -1084,7 +707,7 @@ def assemble(
         schema_count=len(schemas),
         checks=checks,
     )
-    return AssembledBox(
+    return BeeBox(
         definition=definition,
         beeline=beeline,
         handlers=effective,

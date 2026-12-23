@@ -220,9 +220,8 @@ ASSEMBLED = assemble(DECLARATION, COMPONENTS, schemas=ALL_SCHEMAS, handlers=__CO
 
 from __future__ import annotations
 
-from core.beeline_models import Beeline
-from core.models import BeeBoxDefinition
-from core.scaffold import assemble
+from core import BeeBox, Beeline, assemble
+from core.beebox import BeeBoxDefinition
 
 from boxes.__MODULE__.beeline import COMPONENTS
 from boxes.__MODULE__.definition import DECLARATION
@@ -232,7 +231,7 @@ from boxes.__MODULE__.schemas import ALL_SCHEMAS
 
 # **装配在这一步发生。** 声明自相矛盾 → 这里抛 AssemblyError，
 # 带着「是哪个 op、哪个 schema、现在是什么、应该是什么」。
-ASSEMBLED = assemble(
+ASSEMBLED: BeeBox = assemble(
     DECLARATION,
     COMPONENTS,
     schemas=ALL_SCHEMAS,
@@ -288,7 +287,7 @@ _SCHEMAS_TEMPLATE = '''"""boxes.__MODULE__.schemas - __DISPLAY__ 的业务 schem
 
 from __future__ import annotations
 
-from core.models import FieldDef, SchemaDef
+from core.contract import FieldDef, SchemaDef
 
 
 __CONST___INPUT_SCHEMA = SchemaDef(
@@ -361,7 +360,7 @@ op 链（v__BEELINE_VERSION__）：
 **为什么是「组件链」而不是一份 `Beeline(...)`**：
 盒子不手写 `Operation` / `NextRef` / `Bee` 那套样板——
 它只声明每一跳的**形状**（吃什么、吐什么、数据从哪来、下一步去哪），
-由 `core/scaffold.py` 的装配器把它组装成作业路线**并当场校验**。
+由 `core/internal/assembly.py` 的装配器把它组装成作业路线**并当场校验**。
 
 装出来的东西跟手写的那份**一模一样**（`tests/test_scaffold.py` 守着这条），
 所以「少写样板」不是「少写真相」。
@@ -374,8 +373,7 @@ beeline 跟盒子是 1:1 且不可分割的：它引用的 schema id 全部来�
 
 from __future__ import annotations
 
-from core.beeline_models import Idempotency
-from core.scaffold import Component
+from core.beeline import Component, Idempotency
 
 
 # 同一任务重复执行必须产出同一份结果
@@ -433,21 +431,20 @@ __DESCRIPTION__
 
 **为什么是 `BoxDeclaration` 而不是 `BeeBoxDefinition`**：
 盒子只声明**它是什么**，不负责把声明拼成运行时认识的那几样。
-拼装（以及当场校验）由 `core/scaffold.py` 的装配器做——
+拼装（以及当场校验）由 `core/internal/assembly.py` 的装配器做——
 声明自相矛盾的话，在装配那一步就报出来，而不是等到履约跑起来。
 """
 
 from __future__ import annotations
 
-from core.models import (
-    AcceptanceRule,
-    ExceptionRule,
+from core.beebox import (
+    BoxDeclaration,
     MetricsDef,
     QueenAuthorization,
     QueenDef,
     QueenRules,
 )
-from core.scaffold import BoxDeclaration
+from core.contract import AcceptanceRule, ExceptionRule
 
 
 DECLARATION = BoxDeclaration(
@@ -604,11 +601,11 @@ _MEASURE_TEMPLATE = '''"""boxes.__MODULE__.measure - __DISPLAY__ 的实测指标
 
 from __future__ import annotations
 
-from core.metrics import Computer
+from core import metrics
 
 
 # 骨架盒没有指标 → 没有采集算法。键是指标名，值是算法。
-COMPUTERS: dict[str, Computer] = {}
+COMPUTERS: dict[str, metrics.Computer] = {}
 '''
 
 _BOX_README_TEMPLATE = '''# __DISPLAY__

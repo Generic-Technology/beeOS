@@ -102,7 +102,7 @@ flowchart LR
 
 | 位置 | 职责 |
 |---|---|
-| `core/` | 数据模型、契约与声明校验、装配 |
+| `core/` | 定义履约盒子（`BeeBox`）、契约（`Contract`）和作业路线（`Beeline`），提供装配入口 `assemble` |
 | `boxes/` | 业务定义、处理实现与指标计算 |
 | `runtime/` | 执行、验收、恢复与持久化 |
 | `frontend/` | 控制台与体检台的 Web 界面，使用 React 和 TypeScript |
@@ -187,18 +187,17 @@ Python 测试验证服务与数据契约，Playwright 测试使用构建后的�
   - `runtime-persistence-model.md` — **Runtime 持久化模型**（第一阶段已实现）：任务、子项、履约单、过程与结果记录五张表的字段、关系与约束
   - `beebox-design.md` — **BeeBox 设计总稿**：架构与领域模型、Definition 数据形状、beeline 与内部组件、装配校验、执行语义与实现边界
 
-- **`core/`** — 基础设施内核（只有数据结构，不含业务语义）
-  - `__init__.py` — 内核包入口（一行 docstring 声明边界）
-  - `models.py` — Definition / Schema / Field / Task / Result / Acceptance /
-    Exception / Queen / Metrics 顶层数据结构（pydantic）
-  - `beeline_models.py` — beeline / Operation / NextRef / Idempotency / Bee /
-    ExternalSystem（含 DAG 校验）
-  - `metrics.py` — 指标计算契约
-  - `conditions.py` — 例外条件语法的**唯一真源**（runtime 从这里取，不另写一份）
-  - `decl_checks.py` — 声明自洽判定的**唯一真源**（装配器与体检台共用一份）
-  - `scaffold.py` — 装配器：按协议组装盒子，声明自相矛盾时**装配期就报错**
-  - `plugins.py` — 插件协议与**开放注册**机制：类型 / 扩展点 / 实现的登记与校验
-  - `contract.py` — 「什么类型算兼容」的**唯一真源**（声明层兼容判定与运行时产物校验共用一份）
+- **`core/`** — 履约盒子、契约和作业路线的公共模型与装配机制
+  - `__init__.py` — 公开 `BeeBox`、`Contract`、`Beeline` 和 `assemble`，兼容旧导入路径
+  - `beebox.py` — 盒子声明 `BoxDeclaration`、定义 `BeeBoxDefinition`、Queen 配置和度量定义，以及装配入口、装配结果 `BeeBox`、报告和错误
+  - `contract.py` — 字段、数据结构、任务、结果、验收和例外规则，提供 `Contract` 视图与类型兼容性检查
+  - `beeline.py` — 作业组件、复合组件、`Bee`、`Operation` 与 `Beeline`，包含作业路线的图校验
+  - `internal/__init__.py` — 内部实现包入口
+  - `internal/assembly.py` — 将盒子声明与组件编译成盒子定义和作业路线
+  - `internal/validation.py` — 装配器与体检台共用的声明校验
+  - `internal/conditions.py` — 装配期与运行时共用的例外条件语法
+  - `internal/plugins.py` — 插件协议及类型、扩展点、实现的注册与校验
+  - `internal/metrics.py` — 指标计算契约
 
 - **`boxes/`** — 业务履约盒子（产品层）。当前已注册一只：`project_archive_box`（项目档案盒）。
   旧 WMS 7 只盒子与小票盒已移除；后续盒子按新设计用 `scripts/new_box.py` 接入并登记。

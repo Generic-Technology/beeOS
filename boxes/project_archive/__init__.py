@@ -27,9 +27,8 @@ ASSEMBLED = assemble(DECLARATION, COMPONENTS, schemas=ALL_SCHEMAS, handlers=PROJ
 
 from __future__ import annotations
 
-from core.beeline_models import Beeline
-from core.models import BeeBoxDefinition
-from core.scaffold import assemble
+from core import BeeBox, Beeline, assemble
+from core.beebox import BeeBoxDefinition
 
 from boxes.project_archive.beeline import COMPONENTS
 from boxes.project_archive.definition import DECLARATION
@@ -39,7 +38,7 @@ from boxes.project_archive.schemas import ALL_SCHEMAS
 
 # **装配在这一步发生。** 声明自相矛盾 → 这里抛 AssemblyError，
 # 带着「是哪个 op、哪个 schema、现在是什么、应该是什么」。
-ASSEMBLED = assemble(
+ASSEMBLED: BeeBox = assemble(
     DECLARATION,
     COMPONENTS,
     schemas=ALL_SCHEMAS,

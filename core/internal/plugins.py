@@ -1,5 +1,5 @@
 """
-core.plugins - 插件协议与注册机制
+core.internal.plugins - 插件协议与注册机制
 
 **这个模块不含任何业务知识。** 它只认协议。
 
@@ -40,7 +40,7 @@ core.plugins - 插件协议与注册机制
 **不重新查这张表**——否则装配期的校验形同虚设
 （装配时存在的实现，运行时不保证在），而且那是**第二份事实**。
 
-看 [docs/component-plugin-model.md](../../docs/component-plugin-model.md)。
+看 [docs/component-plugin-model.md](docs/component-plugin-model.md)。
 """
 
 from __future__ import annotations

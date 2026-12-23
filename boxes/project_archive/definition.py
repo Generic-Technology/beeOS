@@ -20,18 +20,16 @@
 
 from __future__ import annotations
 
-from core.models import (
-    AcceptanceRule,
-    ExceptionRule,
+from core.beebox import (
+    BoxDeclaration,
     MetricDef,
     MetricsDef,
+    PluginSpec,
     QueenAuthorization,
     QueenDef,
     QueenRules,
 )
-from core.plugins import PluginSpec
-from core.scaffold import BoxDeclaration
-
+from core.contract import AcceptanceRule, ExceptionRule
 
 DECLARATION = BoxDeclaration(
     id="project_archive_box",

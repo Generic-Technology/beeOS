@@ -18,14 +18,14 @@ runtime.acceptance - Acceptance 阶段评估器
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Optional
 
-from core.conditions import (
+from core.internal.conditions import (
     COMPARISON_PATTERN,
     condition_fields as _condition_fields,
     condition_parts as _condition_parts,
 )
-from core.models import AcceptanceRule, ExceptionRule, ResultDef, is_not_applicable
+from core.contract import AcceptanceRule, ExceptionRule, ResultDef, is_not_applicable
 from runtime.models import (
     DECISION_HUMAN_REVIEW,
     AcceptanceEvaluation,
@@ -207,7 +207,7 @@ def _find_exception_rule(
 def condition_parts(condition: str) -> list[str]:
     """把一个 condition 按 AND 切成若干段
 
-    **实现搬到 `core/conditions.py` 了**（2026-11-03 架构升级）。
+    **实现搬到 `core/internal/conditions.py` 了**（2026-11-03 架构升级）。
 
     为什么搬：这段解析是**协议**，不是执行。声明里写的例外条件，
     装配期要按同一套解析验「这条规则真的能触发」，运行期也要按同一套
@@ -228,7 +228,7 @@ def condition_parts(condition: str) -> list[str]:
 def condition_fields(condition: str) -> list[str]:
     """这个条件实际会去读哪些字段
 
-    **必须和 `_evaluate_condition` 用同一套解析**——见 `core/conditions.py`。
+    **必须和 `_evaluate_condition` 用同一套解析**——见 `core/internal/conditions.py`。
     """
     return _condition_fields(condition)
 

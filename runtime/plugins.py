@@ -7,7 +7,7 @@ core 定**协议**，runtime 真的把插件**调起来**。
 
 | 层 | 装什么 |
 | --- | --- |
-| `core/plugins.py` | 协议形状、注册表、**校验**（装配期用） |
+| `core/internal/plugins.py` | 协议形状、注册表、**校验**（装配期用） |
 | `runtime/plugins.py` | **扩展点钩子**（runtime 留的口子）、**调用接口**、失败处理 |
 | `boxes/*` | 业务插件类型、参数模型、实现 |
 
@@ -34,7 +34,7 @@ from __future__ import annotations
 import copy
 from typing import Any, Callable, Mapping, Optional, Sequence
 
-from core.plugins import (
+from core.internal.plugins import (
     ExtensionPoint,
     PluginBinding,
     PluginContext,

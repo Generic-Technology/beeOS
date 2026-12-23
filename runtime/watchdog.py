@@ -45,7 +45,7 @@ from typing import Any, Mapping
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from core.plugins import (
+from core.internal.plugins import (
     PluginSpec,
     PluginType,
     register_implementation,

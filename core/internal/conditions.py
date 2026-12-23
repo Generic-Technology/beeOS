@@ -1,5 +1,5 @@
 """
-core.conditions - 例外条件的语法
+core.internal.conditions - 例外条件的语法
 
 **这个模块不含任何业务知识。** 它只认一种形状：
 
@@ -24,7 +24,7 @@ core.conditions - 例外条件的语法
 `"gap_count > 0 and next_requirement_seed"` → 读不到 → 永不触发。
 
 所以：**一处定义，多处引用**。`runtime/acceptance.py` 从这里取，
-`core/scaffold.py`（装配器）也从这里取。
+`core/internal/assembly.py`（装配器）也从这里取。
 
 ## 为什么 core 不该反向依赖 runtime
 

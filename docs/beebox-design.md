@@ -4,10 +4,9 @@
 > 装配校验、执行语义与实现边界放在一份文档里（原 `beebox-definition-schema.md`、
 > `beebox-beeline-schema.md`、`beeline.md` 已并入本文）。
 >
-> 按 2026-12-19 的当前实现重写：保留仍然成立的概念与契约，删除早期设计稿里尚未实现的独立
-> release / instance / runtime 平台对象与面板设想。数据形状的代码真源是
-> [`core/models.py`](../core/models.py)、[`core/beeline_models.py`](../core/beeline_models.py)、
-> [`core/scaffold.py`](../core/scaffold.py)；字段与约束以代码为准，文档与代码不一致时改文档。
+> 从 `core` 可直接导入 `BeeBox`、`Contract`、`Beeline` 和 `assemble`。盒子、契约和作业路线的定义分别见
+> [`core/beebox.py`](../core/beebox.py)、[`core/contract.py`](../core/contract.py) 和
+> [`core/beeline.py`](../core/beeline.py)。旧导入路径继续兼容，Queen 的升级决策行为保持不变。
 > 机制层详述（组件与插件模型、递归组合）见 [`component-plugin-model.md`](./component-plugin-model.md)；
 > 运行时细节见 [`runtime/README.md`](../runtime/README.md)；持久化见 [`runtime-persistence-model.md`](./runtime-persistence-model.md)；
 > 仓库现状（盒子清单、实现边界）见 [README](../README.md)。
@@ -78,7 +77,7 @@ bounded 的含义是业务责任边界：
 
 ```mermaid
 flowchart LR
-    Box["beeBox definition\n(BoxDeclaration + Component)"] -->|assemble| Def["BeeBoxDefinition + Beeline"]
+    Box["盒子声明与组件\n(BoxDeclaration + Component)"] -->|assemble| Def["BeeBox\n(BeeBoxDefinition + Beeline)"]
     Def --> Task["task run\n(runtime executor)"]
     Task --> Result["result\n业务结果"]
     Result --> Acc{"acceptance"}
@@ -116,6 +115,9 @@ flowchart LR
 | **履约度量** | Metrics | 质量 / 时效 / 成本度量方式 + 目标值 | `metrics` |
 | **插件** | — | 挂在整盒上的横切插件绑定 | `plugins` |
 
+`definition.contract` 和装配后的 `box.contract` 都提供 `Contract` 视图。
+视图中的 `task`、`schemas`、`result` 直接引用定义中对应的数据，序列化时仍保留原有字段结构。
+
 **机制层**：`task[].beeline_id` + `beeline_version` 引用本盒的作业路线。
 当前实现里 beeline **住在盒子里**（`boxes/<box>/beeline.py`），与盒子 1:1，不跨盒共享。
 `schema` / `queen` / `metrics` 都是 definition 自身内容，不引用外部对象。
@@ -125,7 +127,7 @@ flowchart LR
 
 ### 2.2 声明源：`BoxDeclaration`
 
-盒子的声明源是 `BoxDeclaration`（`core/scaffold.py`），不是手写 `BeeBoxDefinition`。
+盒子在 `definition.py` 中填写 `BoxDeclaration`（见 `core/beebox.py`），由装配器生成 `BeeBoxDefinition`。
 
 | 字段组 | 字段 | 含义 |
 |---|---|---|
@@ -243,7 +245,7 @@ beeBox_definition:
 - `acceptance[].op` 只能是 `gte` / `lte` / `eq` / `in` / `match`；
   判据的 `metric` 必须是结果 schema 能读到的字段。
 - `exceptions[].action` 只能是 `no_deliver` / `rollback` / `escalate`；
-  `condition` 是能对产出求值的条件表达式（语法真源在 [`core/conditions.py`](../core/conditions.py)）。
+  `condition` 是能对产出求值的条件表达式（语法真源在 [`core/internal/conditions.py`](../core/internal/conditions.py)）。
 - `maturity="skeleton"` 表示结构已立、判据已声明、实现腿未完成；看板不把它的读数计入验收率。
 - `MetricDef`：`name` / `definition` / `target` / `unit`（`pct` / `s` / `count`，默认 `pct`）/
   `direction`（`higher_is_better` / `lower_is_better`，默认 `higher_is_better`）。
@@ -268,14 +270,14 @@ beeBox_definition:
 |---|---|---|
 | **beeline 引用** | `beeline_id` + `beeline_version` | 位于 task 块内；指向本盒的作业路线（1:1）|
 | **schema 引用** | `task_schema` / `result_schema` / `ref:<schema_id>` | 必须指向本 definition `schemas` 块内真实存在的 schema id |
-| **插件类型** | `plugins[].id` | 必须是已在 `core/plugins.py` 登记实现的插件类型；装配期校验宿主与扩展点 |
+| **插件类型** | `plugins[].id` | 必须是已在 `core/internal/plugins.py` 登记实现的插件类型；装配期校验宿主与扩展点 |
 
 `queen` / `schemas` / `metrics` 是 definition 自身内容，不引用外部对象。
 
 ### 2.6 装配与校验
 
-**装配**：`assemble(declaration, components, *, schemas, handlers)` 返回 `AssembledBox`
-（`definition` / `beeline` / `handlers` / `plugin_context` / `report`）。
+`assemble(declaration, components, *, schemas, handlers)` 返回 `BeeBox`，其中包含
+`definition`、`beeline`、`handlers`、`plugin_context` 和 `report`。旧名称 `AssembledBox` 是同一类型的别名。
 执行器（`HandlerRunner`）由盒子的 `runner.py` 接到 runtime 上，不在 core 里。
 声明自相矛盾时一次报齐所有问题并抛 `AssemblyError`。
 
@@ -296,9 +298,9 @@ beeBox_definition:
 | C11 | `maturity="live"` 的盒子至少有一条判据 | 零判据被判成「全过」——「看起来成功，其实什么也没验」的谎 |
 | C12 | `subject_ref_field` 在投料 schema 里；`subject_ref_field` / `subject_ref_from_result` 必配 `subject_kind` | **声明了却拿不到** → 归档时这条履约记录归不到任何工作单元 |
 
-C9 的条件语法用**被验者自己的解析器**（`core/conditions.py`，`runtime/acceptance.py` 从那里取并继续导出，一处定义多处引用），不另写一份。
+C9 的条件语法用**被验者自己的解析器**（`core/internal/conditions.py`，`runtime/acceptance.py` 从那里取并继续导出，一处定义多处引用），不另写一份。
 
-> 盒子装配器的实现见 `core/scaffold.py`，声明自洽判定的共享实现见 `core/decl_checks.py`。
+> 装配算法见 `core/internal/assembly.py`，装配器与体检台共用的声明校验见 `core/internal/validation.py`。
 
 ---
 
@@ -306,7 +308,7 @@ C9 的条件语法用**被验者自己的解析器**（`core/conditions.py`，`r
 
 > beeline 是 1 类任务的标准作业路线，本质是 1 张有向图——节点是 operation，
 > `next` 字段是节点之间的有向边（支持顺序 / 并发 / 分支）。
-> 代码真源是 [`core/beeline_models.py`](../core/beeline_models.py) 与 [`core/scaffold.py`](../core/scaffold.py)。
+> 路线与组件定义见 [`core/beeline.py`](../core/beeline.py)，装配算法见 [`core/internal/assembly.py`](../core/internal/assembly.py)。
 
 ### 3.1 beeline 住在盒子里
 
@@ -342,8 +344,8 @@ flowchart LR
 
 | 层 | 类 | 文件 | 用途 |
 |---|---|---|---|
-| 盒子声明 | `Component` / `CompositeComponent` | `core/scaffold.py` | 盒子只写「这一跳/这一段是什么」|
-| 装配产物 | `Operation` / `Beeline` | `core/beeline_models.py` | 装配器编译出的可序列化作业路线，运行时与落盘使用 |
+| 盒子声明 | `Component` / `CompositeComponent` | `core/beeline.py` | 盒子只写「这一跳/这一段是什么」|
+| 装配产物 | `Operation` / `Beeline` | `core/beeline.py` | 装配器编译出的可序列化作业路线，运行时与落盘使用 |
 
 `assemble()` 把 `Component` 列表编译成 `Operation` 树：
 
@@ -516,7 +518,7 @@ b.get_start_operations()                         # 入口 ops
 |---|---|
 | `Operation.validate_resource` | 资源互斥与必需性、`required` 必须有 `key` |
 | `Beeline.validate_graph` | `op_id` 唯一、`next` 与 `input_from` 引用存在、每个作用域无环 |
-| `core/scaffold.py::assemble` | 装配期检查（C1–C12，含形状兼容、判据可达、例外可触发、业务对象标识可得，见 §2.6）|
+| `core/beebox.py::assemble` | 装配期检查（C1–C12，含形状兼容、判据可达、例外可触发、业务对象标识可得，见 §2.6）|
 | `runtime/executor.py::BeelineExecutor` | 从入口 op 开始执行；handler 由盒子 `runner.py` 提供，runtime 只按 `op.type` 分派，不含业务知识 |
 
 ### 3.8 运行时读取的 op 级声明
@@ -642,7 +644,7 @@ b.get_start_operations()                         # 入口 ops
 
 - **组件**：`Component`（作业组件，一跳，有 handler）与 `CompositeComponent`（复合组件，含 `children`，
   无 handler）；递归组合把盒子变成最外层作用域。详见 [`component-plugin-model.md`](./component-plugin-model.md) §14。
-- **插件**：宿主是作业组件 / 复合组件 / 盒子三种；插件类型须在 `core/plugins.py` 登记，声明包含类型 id、
+- **插件**：宿主是作业组件 / 复合组件 / 盒子三种；插件类型须在 `core/internal/plugins.py` 登记，声明包含类型 id、
   扩展点与参数，装配后编译成可序列化的 `PluginBinding`。详见 [`component-plugin-model.md`](./component-plugin-model.md)。
 - 当前内置插件类型只有 `queen_escalation`（盒级升级决策，runtime 级）与 `op_watchdog`
   （op 级 / 复合组件级超时看门狗，`watchdog_spec`）；旧盒子自带的业务插件已随盒子一起删除。

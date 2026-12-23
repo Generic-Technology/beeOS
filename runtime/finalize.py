@@ -33,17 +33,16 @@ runtime.finalize - 产出定案后的统一收口
 
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Optional
 
-from core.models import BeeBoxDefinition
-from core.plugins import PluginContext
+from core.beebox import BeeBoxDefinition, PluginContext
 from runtime.contract import validate_payload
 from runtime.models import TaskRun, TaskRunStatus
 from runtime.plugins import (
-    record_plugin_execution,
     EXTENSION_VERIFY,
     PluginFailure,
     abort_on_plugin_failure,
+    record_plugin_execution,
     verify_output,
 )
 
@@ -63,26 +62,27 @@ def check_output_contract(
         # 链没走完 → 没有「定案的产出」可判
         return []
 
+    contract = definition.contract
     errors: list[str] = []
-    result_schema = definition.get_schema(definition.result.result_schema)
+    result_schema = contract.get_schema(contract.result.result_schema)
     if task_run.result is None:
         errors.append("产出是空的——链走完了却什么都没产出")
     elif result_schema is not None:
         errors = validate_payload(
-            task_run.result, result_schema, schemas=definition.schemas
+            task_run.result, result_schema, schemas=contract.schemas
         )
 
     if errors:
         # **带上上下文**：光说「形状不对」等于让人自己猜是哪个字段、
         # 期望什么、实际是什么。
         errors = [
-            f"产出不合产出契约 {definition.result.result_schema!r}：{e}"
+            f"产出不合产出契约 {contract.result.result_schema!r}：{e}"
             for e in errors
         ]
         task_run.event_log.append(
             event="output_contract_violation",
             detail={
-                "schema": definition.result.result_schema,
+                "schema": contract.result.result_schema,
                 "errors": errors,
             },
         )

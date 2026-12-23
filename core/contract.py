@@ -1,51 +1,378 @@
-"""core.contract —— 形状契约的**两层判定**，共用同一份类型规则
+"""BeeBox 的履约契约，涵盖任务入口、输入结构、交付结果、验收判据和例外条款。
 
-## 两层不是一回事
-
-| | 判什么 | 谁在用 | 结果 |
-|---|---|---|---|
-| **声明层** | 两份**声明**之间相不兼容（下游接料形状 ⊆ 上游产出形状？）| `check_schema_compatibility` | `compatible` / `incompatible` / **`unknown`** |
-| **产物层** | **真产物**能不能进某份声明 | `validate_payload`（在 `runtime/contract.py`）| 通过 / 报错 |
-
-**为什么必须是两个操作**（2026-11-05 实测，这是本模块存在的理由）：
-
-```
-上游允许：status ∈ {ready, blocked}
-下游允许：status ∈ {ready}
-
-合成样例 ready   ：两边都通过 ✅
-合法产出 blocked ：符合上游，过不了下游 ❌
-```
-
-「**存在**一个合规产出能过」≠「**所有**合规产出都能过」。
-所以**拿一份样例去试，不能当兼容判定用**——它只能证明「存在」。
-
-## 类型规则为什么住在 core
-
-`runtime/contract.py` 的产物层校验和本模块的声明层判定，
-**必须对「什么类型算兼容」有同一个答案**。
-各写一份 = 两份事实 = 漂（`core/conditions.py` 的教训：同一套解析写两遍，
-两边会选出不同的字段，守卫验的是它自己那套解析，于是放行了一条实际永远不触发的规则）。
-
-所以**类型规则住在 core**，两层都从这里取。
-
-## `unknown` 是一等结果
-
-「上游声明是 plain string」**推不出**「上游不会产出下游不接的值」。
-把它当成 `compatible`，就是**用一个猜测换掉一个证明**。
-
-**上游声明越精确，`unknown` 的地盘越小**——
-所以发现 `unknown` 时的正确动作是**去改上游的声明**，不是加更多猜测。
-
-**本模块不含任何业务知识**：它只认 `core.models` 的形状。
+声明间的结构兼容性在这里判定。运行中的实际数据由 runtime.contract 校验。
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
-from core.models import FieldDef, SchemaDef
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+
+@dataclass(frozen=True, slots=True)
+class Contract:
+    """整只盒子的履约承诺。引用已有字段，保留原有定义的序列化格式。"""
+
+    task: list[TaskDef]
+    schemas: list[SchemaDef]
+    result: ResultDef
+
+    def get_schema(self, schema_id: str) -> Optional[SchemaDef]:
+        """按 id 查找 schema"""
+        for s in self.schemas:
+            if s.id == schema_id:
+                return s
+        return None
+
+    def get_task(self, task_type: str) -> Optional[TaskDef]:
+        """按 type 查找 task"""
+        for t in self.task:
+            if t.type == task_type:
+                return t
+        return None
+
+
+_FORBID_EXTRA = ConfigDict(extra="forbid")
+
+# 媒体字段默认接受的 MIME 类型。
+#
+# 取交集：浏览器能解码出预览 ∩ 视觉接口接受 data URL。
+# HEIC / AVIF 不在其中——Chrome 解不了 HEIC（预览直接是破图），
+# 接口也拒（实测 400 invalid param: image data url media type
+# ["image/heic"] not supported）。两头都不认的东西，放进来只会晚失败。
+DEFAULT_MEDIA_ACCEPT: list[str] = [
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+    "image/gif",
+]
+
+# 判据的「不适用」哨兵。
+#
+# 为什么不能拿 None 顶：null 在这套系统里已经有一个明确的含义了——
+# **模型没读到这一格**（某个数没抽出来就是 null，而且这是
+# 个真问题，判据该红）。要是再用 null 表示「这份投料压根没有这一栏」，
+# 两个意思完全相反的状态就挤进同一个值里，谁也分不清。
+#
+# 实测踩坑（连续两轮，都是同一个病根——把某一类投料的形状当成所有投料的形状）：
+#   1. 含税价投料没有税额栏 → 「小计+税=实付」判据恒红
+#   2. 只印「品项/数量/金额」的投料没有单价栏 → 「数量×单价=金额」恒红
+# 两次都是判据适用性问题，不是产出有问题。伪装成「通过」是撒谎（盖住症状），
+# 硬判成「失败」也是撒谎（把用不上说成做错了）。所以给它第三个状态。
+NOT_APPLICABLE = "n/a"
+
+
+def is_not_applicable(value: Any) -> bool:
+    """这个判据值是不是「不适用」"""
+    return value == NOT_APPLICABLE
+
+# ============================================================
+# 数据形状：Schema 定义（definition 自带）
+# ============================================================
+
+
+class FieldDef(BaseModel):
+    """字段定义（递归支持 object / array）"""
+
+    model_config = _FORBID_EXTRA
+    name: str
+    type: str  # string / number / boolean / integer / object / array / enum / ref:<schema_id>
+    required: bool = True
+    description: Optional[str] = None
+    # object 类型用 properties 嵌套
+    properties: Optional[list["FieldDef"]] = None
+    # array 类型用 items 描述元素
+    items: Optional["FieldDef"] = None
+    # enum 类型的合法取值表；不声明表示"暂不约束取值"（只校验类型）
+    values: Optional[list[Any]] = None
+    # 非空 = 这是个媒体字段，取值是 data URL / http URL。
+    # 声明式，不靠字段名猜（photo / image / picture …）——
+    # 按名字猜等于把业务约定写进内核，换个盒子就失效。
+    # 投料口据此把文本框换成图片上传。
+    media: Optional[Literal["image"]] = None
+    # 媒体字段接受哪些 MIME 类型。不声明就用 DEFAULT_MEDIA_ACCEPT。
+    #
+    # 为什么要显式收窄：`image/*` 是个**浏览器**的说法，不是「能解码、
+    # 能发出去」的说法。iPhone 拍的 .HEIC 在浏览器里 MIME 是 image/heic，
+    # 放行 `image/*` 就一路带到 API 才被 400 拒（invalid param: image data
+    # url media type ["image/heic"] not supported），用户等一轮才看到一句
+    # 读不懂的 JSON。收窄在投料口拦，才对得起「投进来之前就说清楚」。
+    media_accept: Optional[list[str]] = None
+
+    def accepted_media_types(self) -> list[str]:
+        """这个媒体字段实际接受的 MIME 类型（没声明就用平台默认集）"""
+        return self.media_accept or DEFAULT_MEDIA_ACCEPT
+
+    @model_validator(mode="after")
+    def validate_type_structure(self) -> "FieldDef":
+        if self.type == "object" and not self.properties:
+            raise ValueError(f"object type field '{self.name}' must have properties")
+        if self.type == "array" and not self.items:
+            raise ValueError(f"array type field '{self.name}' must have items")
+        return self
+
+
+class SchemaDef(BaseModel):
+    """业务 schema 定义（definition 内唯一）"""
+
+    model_config = _FORBID_EXTRA
+    id: str = Field(description="schema 唯一标识（definition 内唯一）")
+    description: Optional[str] = None
+    fields: list[FieldDef]
+
+
+# ============================================================
+# Fulfillment 维度 - Intent / Contract / Policy
+# ============================================================
+
+
+class TaskDef(BaseModel):
+    """履约意图（Intent）：beeBox 接收什么 task"""
+
+    model_config = _FORBID_EXTRA
+    type: str = Field(description="task 类型标识")
+    task_schema: str = Field(description="引用 schemas 块内的 schema id")
+    beeline_id: str = Field(description="1:1 绑定的 beeline（履约程序 Procedure 实现）")
+    beeline_version: int = Field(description="绑定的 beeline 具体 version")
+    trigger: Optional[str] = Field(default=None, description="触发条件描述（业务化）")
+
+    # 这只盒子吃不吃**业务自然语言**——「我要记一笔差旅」那种，
+    # 而不是「target_base_url=http://…」那种。
+    #
+    # **为什么必须声明，不能从 schema 形状推**：
+    # `kanban.trigger._payload_kind` 按「必填字段里有没有 array/object/ref」
+    # 判断投料框该渲染成文本框还是 JSON 编辑器。那答的是**长什么样**，
+    # 不是**接不接自然语言**——两件事。
+    #
+    # 推断错过一次：某只盒子的投料三个字段全是可选标量，
+    # 形状上就是「一个文本框」，于是它被算成了吃自然语言的盒子，
+    # 一句业务表述会被投料口默认路由进那只盒子——
+    # 而那只盒子的活不是解析人话。
+    #
+    # 形状推断还有一个更隐蔽的失败：给一个本来吃文本的盒子加一个
+    # 可选的对象字段，推断结果不变；反过来给不吃文本的盒子去掉
+    # 一个必填字段，它就突然开始吃文本了。**谁接自然语言是业务属性，
+    # 改字段不该改这件事。**
+    accepts_free_text: bool = Field(
+        default=False,
+        description="是否接收业务自然语言输入。默认否——猜错会让无关业务表述被路由进这只盒子",
+    )
+
+    # 投料里哪个字段是「本次履约处理的业务对象」的稳定标识。
+    #
+    # **为什么要有这个**：归档要按「工作单元」（一个需求 / 一次运维）分组变化，
+    # 而履约记录里原本**没有任何字段能把一次履约关联到它处理的业务对象**：
+    # `intent` 是 task type，`originator` 是触发源，业务标识只活在 artifact
+    # payload 里、没被索引。分组只能靠事后从 payload 里刨——那不是索引，是碰运气。
+    #
+    # **为什么由盒子声明、而不是运行时按字段名猜**：
+    # 「这个盒子拿哪个字段当业务对象」是业务约定，不是机制约定。
+    # 靠名字猜（找 set_id / requirement_ref / xxx_id）等于把业务约定写进内核，
+    # 加一只盒子就得改内核，而盒子带不走自己的约定。
+    #
+    # 声明了就必须真的给：投料缺这个字段 → 拒绝这次履约，不静默降级成空。
+    # 否则会出现「履约跑了，但归档时归不到任何单元」——那条记录等于凭空消失。
+    subject_ref_field: Optional[str] = Field(
+        default=None,
+        description=(
+            "task_schema 里承载业务对象标识的字段名。留空表示这只盒子的履约"
+            "不针对某个特定业务对象"
+        ),
+    )
+
+    # 业务对象标识取自**产出**里的哪个键。
+    #
+    # **为什么要有这个**：有些盒子**产生**业务对象（需求盒产出需求集），
+    # 而不是消费它——它的 id 是这次履约的**结果**，投料里根本没有
+    # （自由文本投料连字段名都不存在）。
+    #
+    # 于是这类盒子的履约记录归不到任何工作单元：工作单元是它**造出来**的，
+    # 记录却不属于它。看板上就少了一只盒子——「需求集是需求盒产出的，
+    # 可需求盒不在这个需求集的任务里」。这不是显示问题，是**归属丢了**。
+    #
+    # 之前需求盒的 definition 里就写着「靠产出的 set_id 认领」，
+    # 但机制没实现——**声明了却拿不到**，所以那条记录 subject_ref 是空的。
+    #
+    # 声明了就必须真的产出：产出里没这个键 → 拒绝这次履约，
+    # 不静默降级成空（那等于这条记录凭空消失）。
+    subject_ref_from_result: Optional[str] = Field(
+        default=None,
+        description=(
+            "产出（result）里哪个键是这只盒子**产生**的业务对象标识。"
+            "留空表示业务对象标识不从产出里取"
+        ),
+    )
+
+    # 标识藏在**对象里面**时，从对象的哪个键取。
+    #
+    # **为什么要有这个**：`ref:` 类型的字段装的是**整份对象**（上游盒子的产出），
+    # 不是 id 字符串。于是「dev 盒子的 subject_ref 应该是哪个需求」，
+    # 答案在设计包对象的 `set_id` 里，而不是在设计包本身。
+    #
+    # 之前只有一个 `subject_ref_field`，它只能指向「直接就是 id」的字段——
+    # 于是 dev / testing 这两只「收对象」的盒子要么拿不到 subject_ref（归档里
+    # 归不到任何工作单元），要么被迫把整份对象塞进去（subject_ref 变成
+    # 一份对象的 repr）。两条都是「声明了却拿不到」。
+    #
+    # 声明了就必须是**对象**：字段值不是 dict → 拒绝；对象里没这个键 → 拒绝。
+    # 不静默降级成空——「算了却看不见」。
+    subject_ref_subfield: Optional[str] = Field(
+        default=None,
+        description=(
+            "从 subject_ref_field 指向的对象里取哪个键当业务对象标识。"
+            "留空表示该字段本身就是 id 字符串。声明了它，"
+            "该字段的值就必须是对象，且对象里必须有这个键"
+        ),
+    )
+
+    # 本次履约处理的业务对象是**哪一类**。
+    #
+    # **为什么不能只靠 subject_ref 的字符串判**：ops 盒子的 subject 是
+    # 运维事件号（ops_task_id），其余盒子的是需求号（set_id）。两者可能
+    # 撞字符串（`OPS-1` 和 `OPS-1`），不区分就分不出归档里这条记录
+    # 是「这条需求的一次运维」还是「一个运维事件」。
+    #
+    # **由盒子声明，不从字符串前缀猜**：前缀猜等于把业务约定写进内核。
+    # 声明了 subject_ref_field 就必须声明 subject_kind——否则「它关于谁」
+    # 是靠猜的，而猜错时没人会发现。
+    subject_kind: Optional[str] = Field(
+        default=None,
+        description=(
+            "业务对象的种类（如 requirement / ops_event）。"
+            "声明了 subject_ref_field 就必须声明它——"
+            "不声明就等于让运行时去猜"
+        ),
+    )
+
+    # 上面那条约束也适用于 subject_ref_from_result：
+    # 「它关于哪一类业务对象」不能靠猜——产出里那个键的种类由盒子说了算。
+    @model_validator(mode="after")
+    def _subject_kind_required(self) -> "TaskDef":
+        if (self.subject_ref_field or self.subject_ref_from_result) and not self.subject_kind:
+            raise ValueError(
+                "声明了 subject_ref_field / subject_ref_from_result 就必须声明 "
+                "subject_kind——「它关于哪一类业务对象」不能靠猜"
+            )
+        return self
+
+
+class AcceptanceRule(BaseModel):
+    """履约合同（Contract）：验收标准（单次判据）
+
+    metric 的取值可以是 bool，也可以是 NOT_APPLICABLE（"n/a"）表示
+    **这条判据对本次产出用不上**——比如票上根本没印单价，却要求验
+    「数量×单价=金额」。n/a 不算失败，但也**不算通过**：看板会把两者
+    分开显示，免得「5 条过 + 1 条用不上」被读成「6 条全过」。
+    """
+
+    model_config = _FORBID_EXTRA
+    metric: str
+    op: Literal["gte", "lte", "eq", "in", "match"]
+    value: Any
+
+
+class ExceptionRule(BaseModel):
+    """履约合同（Contract）：例外条款
+
+    **为什么有 `reason`**（2026-11-04 补）：
+    以前有盒子在这里写了 `reason="没读出任何商品行——照片太糊 / 看不清，别硬编"`，
+    而**这个字段当时并不存在**——pydantic 默认
+    **静默丢弃**不认识的参数。于是例外触发时，**没人看得到为什么**。
+
+    例外条款是「这份合同说了什么情况下不交付」，
+    而 `reason` 是「为什么是这个情况、该怎么办」——
+    后者才是**人能拿去行动的东西**。丢了它，
+    例外就只剩一个动作名（escalate / no_deliver / rollback），
+    收到的人还得自己去猜。
+
+    同一个根：`extra="forbid"`（见本文件末尾 `_FORBID_EXTRA`）
+    让「写了却没存」当场变成报错。
+    """
+
+    model_config = _FORBID_EXTRA
+    condition: str
+    action: Literal["no_deliver", "rollback", "escalate"]
+    reason: str = Field(
+        default="",
+        description="这条例外为什么会发生、收到的人该怎么做（人话）",
+    )
+
+
+class ResultDef(BaseModel):
+    """履约合同（Contract）：业务结果定义
+
+    **为什么有 `description`**（2026-11-04 补）：
+    以前有盒子在这里写了 `description=...`（例如「结构化结果 + 验收证据」），
+    而**这个字段当时并不存在**——pydantic 默认**静默丢弃**不认识的参数。
+    于是作者写的那句话去哪了？**没去哪**：它从来没被存下来。
+
+    这是「声明了却拿不到」那族病的典型形态：代码看着像写了，
+    读的人以为产出有这句说明，实际上产出里一个字都没有。
+
+    现在这个字段真的存在了，那两句说明也真的被带上了。
+    而且**不许再静默吞**：`extra="forbid"` 让不认识的参数当场报错，
+    而不是悄悄消失（见本文件末尾 `_FORBID_EXTRA`）。
+    """
+
+    model_config = _FORBID_EXTRA
+    type: str = Field(description="业务结果类型标识")
+    result_schema: str = Field(description="引用 schemas 块内的 schema id")
+    description: str = Field(
+        default="",
+        description="这个产出是什么（人话一句）。给读产出的人看",
+    )
+    acceptance: list[AcceptanceRule]
+    exceptions: list[ExceptionRule]
+
+    # 这只盒子的腿实现到哪一步了。
+    #
+    # **为什么要有这个**：`evaluate_acceptance` 里是 `if not failed: ACCEPTED`。
+    # 所以一只**零条判据**的盒子会被判成「全过」——那就是
+    # 「看起来成功，其实什么也没验」的谎。加骨架盒时最容易踩这个坑。
+    #
+    # 于是骨架盒的做法反过来：**真声明判据**（它将来要验的东西），
+    # 产出**不带**这些 metric → 全部判红 → REJECTED。
+    # 「交不出东西」本身就是诚实的信号。
+    #
+    # 但「未实现」和「实现了但不达标」在看板上必须分得开，而且
+    # 骨架盒**不该拖低整体验收率**——那跟拿开发期调试记录算验收率
+    # 是同一个病。所以成熟度写在盒子上，由看板和聚合读它。
+    maturity: Literal["live", "skeleton"] = Field(
+        default="live",
+        description=(
+            "live = 腿已实现，acceptance 的读数有意义；"
+            "skeleton = 结构已立、判据已声明、腿还没实现，"
+            "读数不代表能力，不计入验收率"
+        ),
+    )
+
+    # 产出的展示形态。盒子自己声明它的产出长什么样，而不是让看板去猜
+    # （以前靠「result 里有没有 nodes 字段」猜，猜错就把一只盒子的产出
+    #  渲染成另一只盒子的形状，看起来像渲染成功，其实是彻底错读）。
+    # generic = 声明成通用 JSON 视图：没注册渲染器的产出落到这里，
+    # 至少如实呈现，而不是掉进某个不相关的专用视图里。
+    view: str = "generic"
+
+    # **我这盒子的「投料条数」叫什么**（可空 = 不声明）
+    #
+    # **为什么要有它**（2026-11-01 实测撞出来的）：
+    # runtime 的失败归因里有一条「投料是空的 → EMPTY_INPUT」，
+    # 以前它是**写死一个业务字段名**的：`result.get("requirement_count") == 0`。
+    # 一个**盒子专属的字段名**躺在 runtime 里 = 业务知识漏进内核：
+    # runtime 不该知道哪只盒子管「需求」还是管「单据」。
+    #
+    # 现在由**盒子自己声明**：合同里写清「我的投料条数是哪个 metric」，
+    # runtime 只按名字去读。**知识在盒子里，runtime 只按合同办事。**
+    #
+    # 不声明 = 不参与这条归因（runtime 会用另一条通用口径：
+    # 所有判据的实测值都是空 → 也是「投料没东西」）。
+    empty_input_metric: Optional[str] = Field(
+        default=None,
+        description="投料条数指标的名字（空 = 不声明）",
+    )
+
 
 # ============================================================
 # 结果类型

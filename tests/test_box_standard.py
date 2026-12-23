@@ -255,7 +255,7 @@ class TestExceptionConditionsAreReachable:
     字段名少个 `ed`、拿布尔去比空串。
 
     现在判定住在 `runtime/box_health.py`，它用的是
-    `core/conditions.py` 那一份解析——跟被验者是同一份。
+    `core/internal/conditions.py` 那一份解析——跟被验者是同一份。
     """
 
     @pytest.mark.parametrize("box_id", ALL_BOXES)

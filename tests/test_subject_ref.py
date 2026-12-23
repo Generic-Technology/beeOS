@@ -7,7 +7,7 @@
 `biz_id`、`subject_kind` 来自 `biz_type`（`runtime/persistence/read_model.py`）。
 `TaskDef` 上的 `subject_ref_field` / `subject_ref_from_result` /
 `subject_ref_subfield` / `subject_kind` 仍是盒子声明，由装配与体检守卫
-（`core/decl_checks.py::check_subject_ref`、`runtime/box_health.py`）核对；
+（`core/internal/validation.py::check_subject_ref`、`runtime/box_health.py`）核对；
 运行时不再从投料或产出里二次抽取。
 
 这组守卫盯三件事：

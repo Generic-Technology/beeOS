@@ -18,12 +18,11 @@ from typing import Any, Callable, Optional
 # 本盒的 runner.py 里。顶层一个 beelines/ 目录会让人以为存在一种可复用的
 # 跨盒路线，实际上一条都没有。
 #
-# 当前没有已注册的盒子（旧盒已全部移除），
-# 下面四张注册表因此都是空的；新盒子按 new_box 脚手架把自己登记进来。
+# 具体业务盒子在接入层登记，Core 和 Runtime 只依赖通用协议。
 from core import metrics as core_metrics
-from core.beeline_models import Beeline
-from core.models import BeeBoxDefinition, FieldDef, SchemaDef
-from core.plugins import PluginContext
+from core.beeline import Beeline
+from core.beebox import BeeBoxDefinition, PluginContext
+from core.contract import FieldDef, SchemaDef
 from runtime.runner import HandlerRunner
 from boxes.project_archive import get_beeline as get_project_archive_beeline
 from boxes.project_archive.measure import COMPUTERS as PROJECT_ARCHIVE_COMPUTERS

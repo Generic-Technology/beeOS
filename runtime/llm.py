@@ -34,7 +34,7 @@ from typing import Any
 
 import httpx
 
-from core.models import DEFAULT_MEDIA_ACCEPT
+from core.contract import DEFAULT_MEDIA_ACCEPT
 
 # 凭证优先从项目根的 .env 读（.gitignore 收走，不进版本库）。
 # 为什么不只靠 ~/.minimax/config.yaml：那个文件是 MCode runtime 拥有的，
@@ -281,7 +281,7 @@ def image_data_url(
     Args:
         data: 图片字节，或已经 base64 编码好的字符串（会自动剥掉 data: 前缀）
         mime: MIME 类型
-        accept: 接受的 MIME 类型白名单，默认用平台集（core.models.DEFAULT_MEDIA_ACCEPT）
+        accept: 接受的 MIME 类型白名单，默认用平台集（core.contract.DEFAULT_MEDIA_ACCEPT）
 
     这是**基础设施**：内核只负责把字节拼成合法 URL，
     不关心这些像素是什么业务对象（那是盒子自己的事）。

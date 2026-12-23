@@ -1,7 +1,8 @@
 # runtime - 进程内 executor + TaskRun + Acceptance
 
 > 业务履约运行时（概念与契约见 [beebox-design.md](../docs/beebox-design.md)）。
-> **业务语义是真的，基础设施可以是假的**——PoC 2 在进程内跑通完整 task run 闭环。
+> `core.assemble` 将声明与组件装配成 `BeeBox`。运行时按盒子的 `Beeline` 执行作业，依据契约检查投料与产出并进行验收。
+> [`core/contract.py`](../core/contract.py) 定义 `Contract` 视图和类型兼容规则，[`runtime/contract.py`](./contract.py) 负责检查实际投料。
 
 ## 模块
 

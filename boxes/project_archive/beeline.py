@@ -13,7 +13,7 @@ op 链（v1）：
 **为什么是「组件链」而不是一份 `Beeline(...)`**：
 盒子不手写 `Operation` / `NextRef` / `Bee` 那套样板——
 它只声明每一跳的**形状**（吃什么、吐什么、数据从哪来、下一步去哪），
-由 `core/scaffold.py` 的装配器把它组装成作业路线**并当场校验**。
+由 `core/internal/assembly.py` 的装配器把它组装成作业路线**并当场校验**。
 
 beeline 跟盒子是 1:1 且不可分割的：它引用的 schema id 全部来自本盒的
 `schemas.py`，每个 op 的 handler 都在本盒的 `runner.py` 里。
@@ -21,8 +21,7 @@ beeline 跟盒子是 1:1 且不可分割的：它引用的 schema id 全部来�
 
 from __future__ import annotations
 
-from core.beeline_models import Idempotency
-from core.scaffold import Component
+from core.beeline import Component, Idempotency
 
 
 # 同一任务重复执行必须产出同一份结果（按项目号 upsert + 重跑导出/构建/上线是幂等的）

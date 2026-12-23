@@ -32,10 +32,10 @@ import time
 from datetime import datetime, timezone
 from typing import Any, Callable, Optional
 
-from core.beeline_models import Beeline, NextRef, Operation
+from core.beeline import Beeline, NextRef, Operation
 from runtime.contract import validate_payload
 from runtime.llm import LLMError, LLMParseError
-from core.plugins import PluginContext
+from core.beebox import PluginContext
 from runtime.models import OperationRecord, TaskRun, TaskRunStatus
 from runtime.plugins import (
     record_plugin_execution,

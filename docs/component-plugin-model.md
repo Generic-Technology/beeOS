@@ -5,6 +5,7 @@
 > **日期**：2026-11-11（2026-11-12 两轮评审后修订）
 > **定位**：core 提供**协议、注册、装配与校验**，runtime 负责**执行**，
 > `boxes/` 提供**业务组件与业务插件**。
+> `core.assemble` 返回 `BeeBox`（兼容旧名称 `AssembledBox`）。通过 `box.contract` 查看履约契约，通过 `box.beeline` 查看作业路线。
 > **前置**：[beebox-design.md](./beebox-design.md)（BeeBox 设计总稿：盒子声明、beeline 与装配校验）
 
 ---
@@ -15,12 +16,12 @@
 
 | 事实 | 出处 |
 | --- | --- |
-| 盒子声明**只有一条真源**：`boxes/*/beeline.py` 声明 `Component` 列表，`boxes/*/definition.py` 声明 `BoxDeclaration` | `core/scaffold.py` 的 `assemble()` |
-| 装配器**编译**出运行时认识的东西（`Operation` 列表 + `Beeline` + `BeeBoxDefinition`），盒子不再手写 `Operation` | `core/scaffold.py` 的组装段 |
+| 盒子声明**只有一条真源**：`boxes/*/beeline.py` 声明 `Component` 列表，`boxes/*/definition.py` 声明 `BoxDeclaration` | `core/beebox.py` 的 `assemble()` |
+| 装配器**编译**出运行时认识的东西（`Operation` 列表 + `Beeline` + `BeeBoxDefinition`），盒子不再手写 `Operation` | `core/internal/assembly.py` 的组装段 |
 | `Operation` **还有一条手写路径**：夹具盒手写 `Operation`（多个测试文件在用），另有多处测试直接构造 `Operation(...)` | `tests/fixtures/sample_box/beeline.py` |
-| **实现不进 `Operation`**：handler 走盒子给的 `HandlerRunner` 表，`Operation` 里只有 `type` | `runtime/runner.py` / `core/beeline_models.py` |
-| **`Operation` 必须可序列化**：接口输出与组件清单要走 `to_jsonable` 转 JSON（履约单落库存的是 `beeline_id` / `beeline_version` 引用） | `core/beeline_models.py`、`runtime/service.py`（`to_jsonable`） |
-| 「幂等 / 留产物」这件事**活在两层**：声明层 `Component.idempotency` / `Component.leaves_artifact` → 装配器拷贝 → 运行时层 `Operation.idempotency` / `Operation.leaves_artifact` | `core/scaffold.py` / `core/beeline_models.py` |
+| **实现不进 `Operation`**：handler 走盒子给的 `HandlerRunner` 表，`Operation` 里只有 `type` | `runtime/runner.py` / `core/beeline.py` |
+| **`Operation` 必须可序列化**：接口输出与组件清单要走 `to_jsonable` 转 JSON（履约单落库存的是 `beeline_id` / `beeline_version` 引用） | `core/beeline.py`、`runtime/service.py`（`to_jsonable`） |
+| 「幂等 / 留产物」这件事**活在两层**：声明层 `Component.idempotency` / `Component.leaves_artifact` → 装配器拷贝 → 运行时层 `Operation.idempotency` / `Operation.leaves_artifact` | `core/internal/assembly.py` / `core/beeline.py` |
 | 运行时**读它**：重试判据读 `Operation.idempotency`，「留没留东西」读 `Operation.leaves_artifact` | `runtime/executor.py` |
 | 体检台在「任务与路线」中逐步展示作业路线的 `leaves_artifact` | `workshop/views.py`、`frontend/src/Workshop.tsx` |
 | **数据是直通传递的**：下一跳吃的是上一跳的**整个产出**（`op_input = dict(op_output)`），**没有统一上下文对象** | `runtime/executor.py` |
@@ -28,11 +29,11 @@
 | **状态机是白名单**：`running → partially_completed` 允许；**`completed → partially_completed` 不允许**（`completed` 只允许去 `failed` / `rejected` / `waiting_external`） | `runtime/models.py`（`ALLOWED_TRANSITIONS`） |
 | **`completed` 表示「beeline 走完了」**：代码把它列进 `TERMINAL_STATUSES`，但转移白名单仍允许它在验收阶段被**调整**成 `failed` / `rejected` / `waiting_external`——交付由验收决定 | `runtime/models.py` / `runtime/acceptance.py` |
 | **升级决策发生在 `completed` 之后**：beeline 走完 → 状态 `completed` → 验收 → 命中 `escalate` → queen 决策 → 可能改成 `waiting_external` | `runtime/acceptance.py`（`apply_acceptance_to_run`） |
-| **产出契约的校验是 schema id 相等**：末跳的 `output` 必须等于声明的 `result_schema` | `core/scaffold.py`（C10） |
+| **产出契约的校验是 schema id 相等**：末跳的 `output` 必须等于声明的 `result_schema` | `core/internal/assembly.py`（C10） |
 | **每只盒子在 import 时就装配**（`ASSEMBLED = assemble(...)` 写在 `boxes/*/__init__.py` 里） | `boxes/*/__init__.py` |
 | **queen 已经是「盒级横切」的完整形态**：挂在盒子上、盒子声明规则、runtime 通用求值、决策记进 task run（`policy_decision`）、有守卫守「runtime 不许出现业务词」 | `runtime/queen.py` / `runtime/acceptance.py` / `tests/test_queen_decision.py` |
 | **一次 Queen 决策带四个字段**：`decision` / `reason` / `triggered_rule` / `unusable_rules`，四项一起进 `policy_decision` | `runtime/queen.py`（`QueenDecision`） |
-| **`QueenDef` 当前没有 runtime 消费点**：升级规则已从 `rules.exception_handling.escalation_rules` 退休（写入即报错），改住在盒级插件 `queen_escalation` 的 `params.escalation_rules`；`authorization` 三档与 `rules` 的其余项也没有 runtime 消费点 | `runtime/queen.py` / `core/models.py` |
+| **`QueenDef` 当前没有 runtime 消费点**：升级规则已从 `rules.exception_handling.escalation_rules` 退休（写入即报错），改住在盒级插件 `queen_escalation` 的 `params.escalation_rules`；`authorization` 三档与 `rules` 的其余项也没有 runtime 消费点 | `runtime/queen.py` / `core/beebox.py` |
 | 决策词表唯一（`human_review` / `auto_resolve` / `observe_only`），且**没有决策函数时默认交给人** | `runtime/models.py` / `runtime/acceptance.py` |
 | 「插件」这个词在早期文档里**只出现一次**，指的是**盒子** | 已随「盒子脚手架化」文档删除（§1.4 保留说明） |
 | 文档层的退休守卫**现成**：标识符判「不许再定义」，中文词判「不许再出现」 | `tests/test_docs_match_code.py` |
@@ -65,8 +66,8 @@
 
 | 概念层叫什么 | 是什么 | 代码层 |
 | --- | --- | --- |
-| **作业组件**（最小组件） | 一跳。吃什么、吐什么、数据从哪来、下一步去哪、谁来实现 | `Component`（`core/scaffold.py`） |
-| **复合组件** | 内部含子组件，且**自己声明** input / output | `BoxDeclaration` + `components`（今天盒子内部是一条线性链） |
+| **作业组件**（最小组件） | 一跳。吃什么、吐什么、数据从哪来、下一步去哪、谁来实现 | `Component`（`core/beeline.py`） |
+| **复合组件** | 内部含子组件，且**自己声明** input / output | `CompositeComponent`（`core/beeline.py`） |
 
 **组件的契约只有一层**：**接口契约**——有 `input`、有 `output`（都是 schema id）。
 组件**不承诺判据**：判据是**履约契约**，在履约单元级（§3.2 说清为什么）。
@@ -296,9 +297,9 @@ runtime 拿它改状态机。所以它需要**自己的钩子**，
 | I19 | **插件失败 → 履约中止，不降级**；落哪个状态**按失败发生在哪一段**（§4.6.7） | 机制保证（runtime 的调用点） |
 | I20 | **around 包住执行**：至多调一次 `call()`、返回值必须等于 `call()` 的返回值、必须调过（§4.6.8） | 机制保证（runtime 的调用点） |
 | I21 | **预算耗尽后不再开新尝试**（超时不打断已开始的尝试——**已知边界**，§4.6.9） | 机制保证（runtime 的调用点） |
-| I22 | **复合组件的「留下东西 / 幂等档 / 预算」由子节点推导**（父不能比子宽松） | ✅ 已实现（`core/scaffold.py` `_derive_composite`，§14.3.1） |
-| I23 | **op_id 全树唯一**（子链里的 op_id 不许与外层撞） | ✅ 已实现（`core/scaffold.py`，同上 §4.6） |
-| I24 | **每个作用域各自唯一入口、唯一末跳、无孤岛、无环** | ✅ 已实现（`core/scaffold.py` 递归 `_check_scope`，同上 §4.2） |
+| I22 | **复合组件的「留下东西 / 幂等档 / 预算」由子节点推导**（父不能比子宽松） | ✅ 已实现（`core/internal/assembly.py` `_derive_composite`，§14.3.1） |
+| I23 | **op_id 全树唯一**（子链里的 op_id 不许与外层撞） | ✅ 已实现（`core/internal/assembly.py`，同上 §4.6） |
+| I24 | **每个作用域各自唯一入口、唯一末跳、无孤岛、无环** | ✅ 已实现（`core/internal/assembly.py` 递归 `_check_scope`，同上 §4.2） |
 
 **I14 为什么单独一条**：「能挂上去」不等于「会被调用」——
 扩展点只在它声明的宿主上触发。挂到不触发它的宿主上，
@@ -405,7 +406,7 @@ runtime 拿它改状态机。所以它需要**自己的钩子**，
 ### 4.2 新增模型（core，纯协议，不含业务）
 
 ```python
-# core 的插件协议模块（M1 新建，模块路径 `core.plugins`）
+# 插件协议见 core.internal.plugins
 
 #: 宿主种类
 HostKind = Literal["op", "composite", "box"]
@@ -495,7 +496,7 @@ core 校验每一次登记：参数模型给了吗、宿主约束写了吗、
 **不靠 import 顺序碰运气**（公共提供方必然先于使用方 import，
 因为盒子依赖 core / runtime）。
 
-**装配时冻结**：装配器把**类型表**与**实现表**复制一份快照，放进 `AssembledBox`。
+**装配时冻结**：装配器把**类型表**与**实现表**复制一份快照，放进 `BeeBox`。
 运行时用的是这份**快照**，不是那张还在别处被改动的活表。
 理由跟「runtime 不查全局注册表」同源：**装配期是唯一的解析点**，
 运行时要看到的必须跟装配时看到的一致。
@@ -538,7 +539,7 @@ core 校验每一次登记：参数模型给了吗、宿主约束写了吗、
   → 装配器校验（I5–I14：类型 / 宿主 / 扩展点 / 参数 / 重复 / 实现键 / 扩展点触发范围）
   → 编译成插件绑定 PluginBinding（类型 + **规范化后的参数** + 扩展点 + 实现键）
   → 进 Operation.plugins（跳级）/ BeeBoxDefinition.plugins（盒级）
-  → 类型表与实现表的**快照**进 AssembledBox（装配时冻结）
+  → 类型表与实现表的**快照**进 BeeBox（装配时冻结）
   → Runtime 按宿主 + 扩展点，从**快照**里取实现来调
 ```
 
@@ -948,7 +949,7 @@ runtime 是**执行**（真的把它做出来）。通用重试、审计这类�
 | **M7.1** | **around 的第一个业务用户**：通用插件 `op_watchdog`（看门狗，整跳超时就算没成，**只对没有副作用的跳**）+ 视图加 `op`（宿主声明，插件自己看得见有没有副作用）+ 票据盒读图腿挂上（预算 300s / 看门狗 180s） | 新能力（票据盒在正常路径上零影响） | 票据盒逐字相同 + 全量回归 + 13 条新守卫 |
 | **M7.2** | **CR 十洞 + 同族一处**：around 的返回值比**快照**（就地改产出原来漏过去了）+ **逐层比类型**（`True`→`1` 漏过去了）+ **空白名单 = 一个都不许追加** + **缺插件上下文 fail closed**（声明的闸不许被悄悄跳过）+ 插件崩了/契约违反记 `plugin_failure` + **补丁合并后先过形状闸**（赶在下游副作用之前）+ 预算判在整次调用之后 + 看门狗拒绝后 op 记录写失败 + 有副作用的看门狗超限**留观测** + 视图加 `observe` + **决策钩子没声明词表 = 契约错误** | 行为变化（**闸开始真的执行**：没有上下文的运行一律中止） | 10 个反例在旧树上**全红**、新树上**全绿** + 16 只盒子归一后逐字相同 + 设计盒与票据盒逐字相同 + 11 条新守卫
 | **M7.3** | **第二轮 CR 四项**：`handler_succeeded`（**结论与事实分开**：handler 跑成了没有，单独记）+ 逐次准入的 `PluginFailure` 透传 + **只有真合并了补丁才校验形状** + `observe` 详情**深拷贝** | 行为变化（**残留判据改按 handler 事实判**） | 5 个新反例在旧树**全红**、新树**全绿** + 16 只盒子归一后逐字相同 + 5 条新守卫 |
-| **M8** | **递归组合**：一般复合组件（复合里装复合）+ 插件挂在任意节点 | 新能力 | ✅ M8-A（`core/scaffold.py`）/ M8-B（`runtime/executor.py`）已落地；M8-C（把某只真盒子拆成两层）待业务拍板（§14） |
+| **M8** | **递归组合**：一般复合组件（复合里装复合）+ 插件挂在任意节点 | 新能力 | ✅ M8-A（`core/internal/assembly.py`）/ M8-B（`runtime/executor.py`）已落地；M8-C（把某只真盒子拆成两层）待业务拍板（§14） |
 
 **取消的两批**（原方案里的）：把每一跳的 `idempotency` / `leaves_artifact`
 双写成插件、再把它们退休——**不迁**（§3.3）。
@@ -993,7 +994,7 @@ M3 落地后：该规则已搬到盒级插件 `queen_escalation` 的 `params.esc
 
 | queen 现状 | 在哪 |
 | --- | --- |
-| 挂在盒子上 | `BoxDeclaration.queen`（`core/scaffold.py`） |
+| 挂在盒子上 | `BoxDeclaration.queen`（`core/beebox.py`） |
 | 盒子声明规则，runtime 做**通用求值** | `runtime/queen.py`（runtime 里不许出现业务词，有守卫盯着） |
 | 触发条件明确 | 验收失败 **且** 例外写 `escalate`（`runtime/acceptance.py`） |
 | 返回值明确 | **完整决策对象**（四项）；**没有决策函数时默认交给人**（`runtime/models.py` 是词表唯一真源） |
@@ -1158,9 +1159,9 @@ M3 落地后：该规则已搬到盒级插件 `queen_escalation` 的 `params.esc
 
 | 件 | 落在哪 | 它是什么 |
 | --- | --- | --- |
-| 插件协议 + **开放注册** | `core/plugins.py` | 三张表（类型 / 扩展点 / 实现）+ 校验函数 + 冻结快照 |
-| 插件声明字段 | `core/scaffold.py` / `core/models.py` / `core/beeline_models.py` | `Component.plugins` / `requires_plugins`、`BoxDeclaration.plugins` / `requires_plugins`、`Operation.plugins`、`BeeBoxDefinition.plugins` |
-| 装配期校验 | `core/scaffold.py` | I5–I13（类型 / 宿主 / 扩展点 / 参数 / 重复 / 决策钩子唯一 / 实现存在 / 必需插件 / 重复登记） |
+| 插件协议 + **开放注册** | `core/internal/plugins.py` | 三张表（类型 / 扩展点 / 实现）+ 校验函数 + 冻结快照 |
+| 插件声明字段 | `core/beeline.py` / `core/beebox.py` | `Component.plugins` / `requires_plugins`、`BoxDeclaration.plugins` / `requires_plugins`、`Operation.plugins`、`BeeBoxDefinition.plugins` |
+| 装配期校验 | `core/internal/assembly.py` | I5–I13（类型 / 宿主 / 扩展点 / 参数 / 重复 / 决策钩子唯一 / 实现存在 / 必需插件 / 重复登记） |
 | 执行机制 | `runtime/plugins.py` | 钩子注册表 + 受限深拷贝视图 + 返回契约 + 失败按阶段落 + 失败落盘 |
 | 升级决策插件 | `runtime/queen.py` | `queen_escalation` 类型 + `queen.escalation` 实现（**通用型**，由 runtime 登记一次） |
 | 触发器接线 | `kanban/trigger.py` | `PLUGIN_CONTEXT_REGISTRY`（每盒一份冻结快照）+ 决策走插件 + 插件失败即中止 |
@@ -1171,7 +1172,7 @@ M3 落地后：该规则已搬到盒级插件 `queen_escalation` 的 `params.esc
 | --- | --- | --- |
 | 迁 `queen.rules.exception_handling.escalation_rules` | **只迁了那一格**；`exception_handling` 里的其它内容（`wms_design` 的三档无条件策略）**留在原位** | 那三档 **runtime 从来不消费**——它们是这只盒子自己的行为声明。搬进插件参数会让「插件参数 = runtime 读的事实」这条边界糊掉 |
 | `QueenRules.exception_handling` 整格退休 | **只退休了它里面的 `escalation_rules` 那个键**（再写进去当场报错） | 同上：整格退休会把那三档策略一起端掉，而它们还有读者 |
-| 运行时用「冻结的快照」 | 快照进 `AssembledBox.plugin_context`，触发器按 box_id 取 | 快照要**拿得到**才叫快照。触发器本来就有「按 box_id 取实现表」的位置（`RUNNER_REGISTRY`），插件上下文是同一类东西 |
+| 运行时用「冻结的快照」 | 快照进 `BeeBox.plugin_context`，触发器按 box_id 取 | 快照要**拿得到**才叫快照。触发器本来就有「按 box_id 取实现表」的位置（`RUNNER_REGISTRY`），插件上下文是同一类东西 |
 
 ### 12.3 验证形态
 
@@ -1327,7 +1328,7 @@ M7 把第三种形状补上，并给「这一跳最多花多久」一个答案�
 | `op.around` | `runtime/plugins.py` | **包住**这一跳的执行；插件拿得到 `call()` |
 | 三条锁 | `runtime/plugins.py::_check_around_layer` | 至多调一次 `call()`、返回值必须等于 `call()` 的返回值、必须调过 |
 | 嵌套顺序 | `call_around_plugins` | 声明顺序，**先声明的在外层**（中间件语义） |
-| 超时 | `core/beeline_models.py` + `runtime/executor.py` | `timeout_seconds` = 这一跳的**总预算**；「不再开新尝试」的闸 |
+| 超时 | `core/beeline.py` + `runtime/executor.py` | `timeout_seconds` = 这一跳的**总预算**；「不再开新尝试」的闸 |
 | 宿主声明 | `runtime/executor.py::_host_view` | around 的视图里有 `op`——插件自己看得见「这一跳有没有副作用」 |
 | **第一个业务用户** | `runtime/watchdog.py` | **看门狗**：整跳超时就算这一跳没成（只对没有副作用的跳） |
 
@@ -1445,11 +1446,11 @@ M7 把第三种形状补上，并给「这一跳最多花多久」一个答案�
 
 | 事实 | 出处 |
 | --- | --- |
-| **组件 = 一跳**：盒子内部是一条线性链，`Component` 编译成 `Operation`，一一对应 → **op_id 就是组件 id** | `core/scaffold.py:98` / `core/beeline_models.py:72` |
+| **组件 = 一跳**：盒子内部是一条线性链，`Component` 编译成 `Operation`，一一对应 → **op_id 就是组件 id** | `core/beeline.py` |
 | 组件 id 是**业务步名**（`split_source_sentences`），`Operation.type` 是**实现键**（`source_sentence_splitter_impl`） | `boxes/wms_requirement/beeline.py:70-120` |
-| 组件**没有**中文标签字段（`Component` 只有 op_id / type / input / output / next / bee_type / idempotency / leaves_artifact / timeout / plugins） | `core/scaffold.py:98-160` |
-| 声明面：跳级插件绑定已编译进 `Operation.plugins`（可序列化，随作业路线落盘） | `core/beeline_models.py:104` |
-| 声明面：盒级插件绑定在 `BeeBoxDefinition.plugins` | `core/models.py:508` |
+| 组件**没有**中文标签字段（`Component` 只有 op_id / type / input / output / next / bee_type / idempotency / leaves_artifact / timeout / plugins） | `core/beeline.py` |
+| 声明面：跳级插件绑定已编译进 `Operation.plugins`（可序列化，随作业路线落盘） | `core/beeline.py` |
+| 声明面：盒级插件绑定在 `BeeBoxDefinition.plugins` | `core/beebox.py` |
 | 扩展点共五个：`op.before` / `op.after` / `op.around`（跳级）+ `box.escalate` / `box.verify`（盒级） | `runtime/plugins.py:50-85` |
 | 跳级钩子有**两种粒度**（`per_call` / `per_attempt`，插件自己声明），粒度对不上就**不调** | `runtime/executor.py:390-425` |
 | `op.before` 有**两个调用点**：`per_call` 在重试循环**外**（准入），`per_attempt` 在**每次尝试内** | `runtime/executor.py:640-643, 684-687` |
@@ -1776,7 +1777,7 @@ M8 让**盒子里也能有复合组件**，于是盒子不再是唯一的复合�
 **`external` 的含义是「本作用域的输入」**：在盒里是投料，在复合组件里是父节点给它的东西。
 
 C1–C12 的递归版不是新写一套，而是把「判一个作用域」抽成函数后递归调用
-（`core/scaffold.py` 的 `_check_scope()`）：
+（`core/internal/assembly.py` 的 `_check_scope()`）：
 
 | 检查 | 一层链 | 递归版 |
 | --- | --- | --- |
@@ -1836,7 +1837,7 @@ C1–C12 的递归版不是新写一套，而是把「判一个作用域」抽�
 
 #### 14.3.3 幂等键：父的 `idempotency.key` 从哪来
 
-`required` 这一档**必须带 key**（`core/beeline_models.py` 的 `Idempotency` 校验）。
+`required` 这一档**必须带 key**（`core/beeline.py` 的 `Idempotency` 校验）。
 所以「所有孩子都是 `required` → 父也是 `required`」推不出一个合法的父。
 **决定**：**父的幂等档取子节点里最严的那一档**，且**只有当所有子节点都 `required`
 且它们的 key 相同**时父才是 `required`（key 取那个共同的 key）；**key 不同 → 装配期报错**。

@@ -26,21 +26,10 @@ import pathlib
 import pytest
 from pydantic import BaseModel, ValidationError
 
-from core.beeline_models import Beeline
-from core.models import (
-    AcceptanceRule,
-    BeeBoxDefinition,
-    ExceptionRule,
-    FieldDef,
-    ResultDef,
-    SchemaDef,
-)
-from core.scaffold import (
-    AssemblyError,
-    BoxDeclaration,
-    Component,
-    assemble,
-)
+from core import BeeBox, Beeline, Contract, assemble
+from core.beebox import AssemblyError, BeeBoxDefinition, BoxDeclaration, PluginSpec
+from core.beeline import Component, CompositeComponent
+from core.contract import AcceptanceRule, ExceptionRule, FieldDef, ResultDef, SchemaDef
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 
@@ -797,76 +786,73 @@ class TestTheModelsDoNotSilentlyDropDeclarations:
         )
         assert "别硬编" in rule.reason
 
-    def test_every_core_model_forbids_extra_fields(self):
-        """不只是这两个——core 里的每个模型都不许静默吞"""
-        import core.models as m
+    @pytest.mark.parametrize("module_name", ["core.beebox", "core.contract"])
+    def test_every_core_model_forbids_extra_fields(self, module_name):
+        """拆分后的定义、契约、装配模型继续拒绝拼错的字段。"""
+        import importlib
 
-        for name in dir(m):
-            obj = getattr(m, name)
-            if not (isinstance(obj, type) and issubclass(obj, BaseModel)):
-                continue
-            # **只看 core.models 自己定义的模型**——
-            # `BaseModel` 是从 pydantic 导入进来的，它不属于这一层。
-            if obj.__module__ != m.__name__:
-                continue
-            config = obj.model_config or {}
-            assert config.get("extra") == "forbid", (
-                f"core.models.{name} 还会静默吞掉不认识的参数"
-            )
+        module = importlib.import_module(module_name)
+        models = [
+            obj for obj in vars(module).values()
+            if isinstance(obj, type) and issubclass(obj, BaseModel)
+            and obj.__module__ == module_name
+        ]
+        assert models
+        for model in models:
+            assert model.model_config.get("extra") == "forbid", model.__name__
 
-    def test_every_scaffold_model_forbids_extra_fields(self):
-        """**新协议自己**也不许吞字段
-
-        实测过：迁 `wms_requirement` 时，旧文件里 `trigger=(` 顶格写歪了，
-        转换时没认出来 → 字段名写成 `trigger`（该是 `task_trigger`）→
-        而 `BoxDeclaration` 当时是 pydantic 默认的 `extra="ignore"` →
-        **安静地丢掉**，触发条件整段消失，盒子照样装得出来。
-
-        新协议最大的卖点是「装配期就报错」，
-        结果它自己在第一道门上就把拼错的字段吞了。
-        是**差分比对**抓到的（触发条件成了 null）——不是装配器抓到的。
-
-        所以装配器这三个模型（Component / BoxDeclaration / AssembledBox）
-        跟 core.models 一样，一律 `extra="forbid"`。
-        """
-        import core.scaffold as s
-
-        for name in dir(s):
-            obj = getattr(s, name)
-            if not (isinstance(obj, type) and issubclass(obj, BaseModel)):
-                continue
-            if obj.__module__ != s.__name__:
-                continue
-            config = obj.model_config or {}
-            assert config.get("extra") == "forbid", (
-                f"core.scaffold.{name} 还会静默吞掉不认识的参数"
-            )
+    @pytest.mark.parametrize("model", [Component, CompositeComponent])
+    def test_component_declarations_forbid_extra_fields(self, model):
+        assert model.model_config.get("extra") == "forbid"
 
 
-# ============================================================
-# 分层：装配器住在 core，不许反向依赖执行层
-# ============================================================
+class TestPublicCore:
+    def test_contract_shares_definition_fields_without_changing_json(self):
+        box = _assemble()
+        assert isinstance(box, BeeBox)
+        assert isinstance(box.beeline, Beeline)
+        definition = box.definition
+        contract = box.contract
+        assert isinstance(contract, Contract)
+        assert contract.schemas is definition.schemas
+        assert contract.task is definition.task
+        assert contract.result is definition.result
+        task = contract.get_task("run_demo")
+        assert task is definition.get_task("run_demo")
+        assert task.beeline_id == box.beeline.id
+        assert contract.get_schema(task.task_schema) is definition.get_schema(task.task_schema)
+        assert contract.get_schema(contract.result.result_schema) is not None
+        payload = definition.model_dump()
+        assert "contract" not in payload
+        assert BeeBoxDefinition.model_validate(payload).contract == contract
 
+    def test_legacy_imports_reuse_public_types_and_plugin_registry(self):
+        from core import plugins
+        from core.beeline_models import Beeline as OldBeeline
+        from core.internal import plugins as implementation
+        from core.models import BeeBoxDefinition as OldDefinition, FieldDef as OldField
+        from core.scaffold import AssembledBox, Component as OldComponent, assemble as old_assemble
 
-class TestScaffoldStaysInTheLowerLayer:
-    def test_core_scaffold_does_not_import_runtime(self):
-        """「runtime 面向 core 的脚手架执行」——反过来 core 就依赖上层了
+        assert OldDefinition is BeeBoxDefinition
+        assert AssembledBox is BeeBox
+        assert OldBeeline is Beeline
+        assert OldComponent is Component
+        assert OldField is FieldDef
+        assert old_assemble is assemble
+        assert plugins is implementation
 
-        这条不是洁癖：写装配器的时候真的差点 import 了
-        `runtime.runner.HandlerRunner`。所以钉住。
-        """
-        path = REPO / "core" / "scaffold.py"
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        offenders = []
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                offenders.extend(m.name for m in node.names)
-            elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
-                offenders.append(node.module)
-        runtime_imports = [m for m in offenders if m.startswith("runtime")]
-        assert runtime_imports == [], (
-            f"core/scaffold.py 反向依赖了执行层：{runtime_imports}"
-        )
+    def test_core_has_no_dependency_on_runtime_or_business_packages(self):
+        forbidden = {"runtime", "boxes", "kanban", "workshop", "access"}
+        for path in (REPO / "core").rglob("*.py"):
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    names = [alias.name for alias in node.names]
+                elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                    names = [node.module]
+                else:
+                    continue
+                assert not {name.split(".")[0] for name in names} & forbidden, path
 
     def test_core_conditions_is_the_single_source_for_the_condition_grammar(self):
         """条件语法只有一处定义——两处各写一份 = 两份事实 = 漂"""
@@ -932,7 +918,6 @@ def _register_ok(
 class TestPluginHappyPath:
     def test_a_valid_plugin_assembles_and_becomes_a_binding(self, plugin_registry):
         """声明 → 编译成绑定 → 进 Operation（跳级）/ BeeBoxDefinition（盒级）"""
-        from core.plugins import PluginSpec
 
         _register_ok(plugin_registry)
         box = _assemble(
@@ -957,8 +942,6 @@ class TestPluginHappyPath:
         """
         import json
 
-        from core.plugins import PluginSpec
-
         _register_ok(plugin_registry)
         box = _assemble(
             components=_components(
@@ -973,7 +956,6 @@ class TestPluginHappyPath:
 
         否则「装配期验过的那份」就不是「运行时跑的那份」了。
         """
-        from core.plugins import PluginSpec
 
         _register_ok(plugin_registry)
         box = _assemble(
@@ -996,7 +978,6 @@ class TestPluginHappyPath:
 class TestPluginChecksReject:
     def test_unregistered_type_is_rejected(self, plugin_registry):
         """类型没登记 → 拒（并说清谁该登记）"""
-        from core.plugins import PluginSpec
 
         err = _broken(
             components=_components(
@@ -1007,7 +988,6 @@ class TestPluginChecksReject:
 
     def test_a_type_cannot_be_mounted_on_the_wrong_host_kind(self, plugin_registry):
         """宿主约束：只许挂 op 的类型，不许挂到盒上"""
-        from core.plugins import PluginSpec
 
         _register_ok(plugin_registry, hosts=("op",))
         err = _broken(
@@ -1019,7 +999,6 @@ class TestPluginChecksReject:
 
     def test_unregistered_extension_point_is_rejected(self, plugin_registry):
         """扩展点没注册 → 拒（runtime 还没留这个钩子）"""
-        from core.plugins import PluginSpec
 
         _register_ok(plugin_registry, points=("demo.point",))
         err = _broken(
@@ -1031,7 +1010,6 @@ class TestPluginChecksReject:
 
     def test_a_type_cannot_act_on_an_extension_point_it_does_not_allow(self, plugin_registry):
         """类型允许的位置 ⊇ 声明的位置"""
-        from core.plugins import PluginSpec
 
         _register_ok(plugin_registry, points=("demo.point",))
         plugin_registry.register_extension_point(
@@ -1047,8 +1025,6 @@ class TestPluginChecksReject:
     def test_bad_params_are_rejected(self, plugin_registry):
         """参数不合法 → 拒（用参数模型自己判，不抄规则）"""
         from pydantic import BaseModel, Field
-
-        from core.plugins import PluginSpec
 
         class DemoParams(BaseModel):
             mode: str = Field()
@@ -1069,7 +1045,6 @@ class TestPluginChecksReject:
 
     def test_the_same_type_cannot_be_mounted_twice_on_one_host(self, plugin_registry):
         """同一宿主同一类型只许挂一次"""
-        from core.plugins import PluginSpec
 
         _register_ok(plugin_registry)
         spec = PluginSpec(id="demo_plugin", extension_point="demo.point")
@@ -1082,7 +1057,6 @@ class TestPluginChecksReject:
         两个实现同时决定这次履约的终态 → 那就没有「决策」了，
         只是两套事实打架。
         """
-        from core.plugins import PluginSpec
 
         _register_ok(plugin_registry, plugin_id="demo_decision", kind="decision")
         spec = PluginSpec(id="demo_decision", extension_point="demo.point")
@@ -1091,7 +1065,6 @@ class TestPluginChecksReject:
 
     def test_a_missing_implementation_is_rejected(self, plugin_registry):
         """实现没登记 → 拒（挂上去也不会被调用）"""
-        from core.plugins import PluginSpec
 
         _register_ok(plugin_registry)
         plugin_registry.IMPLEMENTATIONS.pop("demo_impl")
@@ -1104,7 +1077,6 @@ class TestPluginChecksReject:
 
     def test_a_missing_required_plugin_is_rejected(self, plugin_registry):
         """宿主声明必需插件却没挂 → 拒（不等到运行时才发现）"""
-        from core.plugins import PluginSpec
 
         _register_ok(plugin_registry)
         err = _broken(
@@ -1131,7 +1103,6 @@ class TestPluginChecksReject:
 
     def test_the_plugin_spec_swallows_no_unknown_fields(self):
         """插件声明也不许静默吞字段——拼错当场报错"""
-        from core.plugins import PluginSpec
 
         with pytest.raises(ValidationError):
             PluginSpec(id="x", extension_point="y", not_a_field=1)
@@ -1154,7 +1125,6 @@ class TestPluginBindingsThatWouldNeverRun:
         挂到不触发它的宿主上 = 永远不会被调用，
         而读者以为它在守着——「声明了却没人执行」。
         """
-        from core.plugins import PluginSpec
 
         _register_ok(plugin_registry, hosts=("op", "box"))
         # `demo.point` 这个扩展点只在 box 级宿主上触发
@@ -1178,7 +1148,6 @@ class TestPluginImplementationMustExist:
         空串是假值，会被「实现存在」那条检查跳过——
         装配通过、运行时才炸。
         """
-        from core.plugins import PluginSpec
 
         _register_ok(plugin_registry, impl_key="")
         plugin_registry.PLUGIN_TYPES["demo_plugin"] = plugin_registry.PluginType(
@@ -1209,8 +1178,6 @@ class TestPluginParamsAreNormalised:
         """
         from pydantic import BaseModel, Field
 
-        from core.plugins import PluginSpec
-
         class DemoParams(BaseModel):
             limit: int = Field(default=3)
 
@@ -1226,8 +1193,6 @@ class TestPluginParamsAreNormalised:
     def test_the_binding_carries_the_converted_value(self, plugin_registry):
         """`"4"` 传进来 → 绑定里存的是 **4**（转换过的），不是字符串"""
         from pydantic import BaseModel, Field
-
-        from core.plugins import PluginSpec
 
         class DemoParams(BaseModel):
             limit: int = Field(default=3)

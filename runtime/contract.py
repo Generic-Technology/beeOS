@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
-from core.models import FieldDef, SchemaDef, is_not_applicable
+from core.contract import FieldDef, SchemaDef, is_not_applicable
 
 
 # 媒体字段（media=image）的值能有多大。

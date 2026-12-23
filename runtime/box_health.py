@@ -28,7 +28,7 @@ runtime.box_health - 一只盒子的体检台
 「没验到」不许混成「通过」——那是在给一件没验过的事发合格证。
 看板和目录页必须让这三态**长得不一样**。
 
-## 口径归 `core/decl_checks.py`
+## 口径归 `core/internal/validation.py`
 
 「引用存不存在」「判据读不读得到值」「例外条件能不能触发」
 这几条判定住在 core，装配器（写声明时）和体检台（读声明时）共用一份。
@@ -40,9 +40,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Optional, Sequence
 
-from core.beeline_models import Beeline
-from core.conditions import COMPARISON_PATTERN, condition_comparisons, condition_parts
-from core.decl_checks import (
+from core.beeline import Beeline
+from core.internal.conditions import COMPARISON_PATTERN, condition_comparisons, condition_parts
+from core.internal.validation import (
     check_acceptance_metrics,
     check_exception_conditions,
     check_maturity,
@@ -53,8 +53,8 @@ from core.decl_checks import (
     result_field_types,
     schema_ids_of,
 )
-from core.metrics import orphan_computers, unwired
-from core.models import BeeBoxDefinition
+from core.internal.metrics import orphan_computers, unwired
+from core.beebox import BeeBoxDefinition
 from runtime.acceptance import evaluate_condition
 from runtime.contract import validate_payload
 
@@ -588,7 +588,7 @@ def _metrics_problems(inspection: BoxInspection) -> list[str]:
 def _split_comparison(part: str) -> tuple[str, str, str]:
     """把 `field op value` 拆成三元组
 
-    用的是 `core/conditions.py` 的那个正则——**必须和执行侧同一套**。
+    用的是 `core/internal/conditions.py` 的那个正则——**必须和执行侧同一套**。
     """
     m = COMPARISON_PATTERN.search(part)
     if m is None:

@@ -23,7 +23,7 @@ from __future__ import annotations
 
 from typing import Any, Callable, Optional
 
-from core.models import SchemaDef
+from core.contract import SchemaDef
 from runtime.contract import validate_payload
 
 

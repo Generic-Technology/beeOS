@@ -27,9 +27,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Callable, Optional
 
-from core.beeline_models import Beeline
-from core.models import BeeBoxDefinition
-from core.plugins import PluginContext
+from core.beeline import Beeline
+from core.beebox import BeeBoxDefinition, PluginContext
 from runtime.acceptance import apply_acceptance_to_run, evaluate_acceptance
 from runtime.contract import validate_payload
 from runtime.executor import BeelineExecutor
@@ -438,12 +437,13 @@ class RuntimeService:
                 beebox_version=item.get("beebox_version"),
                 beeline_version=item.get("beeline_version"),
             )
-            task_def = binding.definition.get_task(item["box_task"])
+            contract = binding.definition.contract
+            task_def = contract.get_task(item["box_task"])
             if task_def is None:
                 raise IntakeError(
                     f"box {item['box_id']!r} 不接受 box_task={item['box_task']!r}"
                 )
-            schema = binding.definition.get_schema(task_def.task_schema)
+            schema = contract.get_schema(task_def.task_schema)
             if schema is None:
                 raise IntakeError(
                     f"box {item['box_id']!r} 的 box_task={item['box_task']!r} "
@@ -463,7 +463,7 @@ class RuntimeService:
             errors = validate_payload(
                 payload,
                 schema,
-                schemas=binding.definition.schemas,
+                schemas=contract.schemas,
                 deferred_fields=list(handoff.keys()),
             )
             if errors:
@@ -830,13 +830,15 @@ class RuntimeService:
                 error_msg=f"子项 input 不是对象：{type(payload).__name__}",
             )
 
+        contract = binding.definition.contract
+
         # 盒间接力：按目标盒子自己声明的 schema 把上游子项产出接到 ref 字段
         item_ext = item.get("item_ext_json") or {}
         handoff = item_ext.get("handoff") if isinstance(item_ext, dict) else None
         if handoff:
-            task_def = binding.definition.get_task(box_task)
+            task_def = contract.get_task(box_task)
             schema = (
-                binding.definition.get_schema(task_def.task_schema)
+                contract.get_schema(task_def.task_schema)
                 if task_def is not None
                 else None
             )
@@ -855,7 +857,7 @@ class RuntimeService:
                     oid, error_code="handoff_failed", error_msg=str(exc)
                 )
             errors = validate_payload(
-                payload, schema, schemas=binding.definition.schemas
+                payload, schema, schemas=contract.schemas
             )
             if errors:
                 return self._fail_order(
@@ -873,7 +875,7 @@ class RuntimeService:
         task_run = create_task_run(
             originator=str(task["biz_source"]),
             intent=box_task,
-            contract_ref=binding.definition.result.result_schema,
+            contract_ref=contract.result.result_schema,
             release_id=f"{binding.beebox_id}@v{binding.beebox_version}",
             beeline_id=binding.beeline_id,
             beeline_version=binding.beeline_version,
@@ -884,7 +886,7 @@ class RuntimeService:
         executor = BeelineExecutor(
             binding.runner,
             plugin_context=binding.plugin_context,
-            schemas=binding.definition.schemas,
+            schemas=contract.schemas,
             attempt_observer=observer,
         )
         try:
@@ -919,7 +921,7 @@ class RuntimeService:
                 record = self.repository.start_process_record(
                     oid,
                     BUILTIN_OP_FINALIZE,
-                    input={"result_schema": binding.definition.result.result_schema},
+                    input={"result_schema": contract.result.result_schema},
                     now=at,
                     conn=conn,
                 )
@@ -942,7 +944,7 @@ class RuntimeService:
             record = self.repository.start_process_record(
                 oid,
                 BUILTIN_OP_FINALIZE,
-                input={"result_schema": binding.definition.result.result_schema},
+                input={"result_schema": contract.result.result_schema},
                 now=at,
                 conn=conn,
             )
@@ -958,11 +960,11 @@ class RuntimeService:
                 oid,
                 record["process_record_id"],
                 result_type="artifact",
-                result_key=binding.definition.result.type,
+                result_key=contract.result.type,
                 result_content=packed_result,
                 ext_json={
-                    "schema": binding.definition.result.result_schema,
-                    "view": binding.definition.result.view,
+                    "schema": contract.result.result_schema,
+                    "view": contract.result.view,
                 },
                 created_at=at,
                 conn=conn,
@@ -1123,7 +1125,7 @@ class RuntimeService:
         binding: BoxBinding,
         task_run: TaskRun,
     ) -> dict[str, Any]:
-        definition = binding.definition
+        contract = binding.definition.contract
         queen_decisions: list[dict[str, Any]] = []
         plugin_failure: Optional[PluginFailure] = None
 
@@ -1139,7 +1141,7 @@ class RuntimeService:
 
         evaluation = evaluate_acceptance(
             task_run,
-            definition.result,
+            contract.result,
             queen_decision_fn=_queen_decision,
         )
 
@@ -1190,11 +1192,11 @@ class RuntimeService:
                 ),
                 "not_applicable": rule.metric in not_applicable,
             }
-            for rule in definition.result.acceptance
+            for rule in contract.result.acceptance
         ]
         observed = {
             rule.metric: (task_run.result or {})[rule.metric]
-            for rule in definition.result.acceptance
+            for rule in contract.result.acceptance
             if (task_run.result or {}).get(rule.metric) is not None
         }
         rejection_class = (

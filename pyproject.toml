@@ -39,6 +39,7 @@ build-backend = "setuptools.build_meta"
 # 后者那三个目录早就不存在了（beeline 搬进盒子了）。
 packages = [
     "core",
+    "core.internal",
     "boxes",
     "boxes.project_archive",
     "runtime",
