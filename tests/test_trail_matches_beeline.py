@@ -19,8 +19,8 @@ from kanban.trigger import (
     declared_beeline_components,
     declared_beeline_ops,
 )
-from runtime import BeelineExecutor, create_task_run
-from runtime.runner import HandlerRunner
+from runtime import BeelineExecutor, create_execution_context
+from runtime.execution.runner import HandlerRunner
 from tests.fixtures.sample_box import get_beeline as get_sample_beeline
 from tests.fixtures.sample_box import get_definition as get_sample_definition
 from tests.fixtures.sample_box.runner import RUNNER as SAMPLE_RUNNER
@@ -114,7 +114,7 @@ def test_a_finished_run_covers_exactly_the_declared_chain(sample_box_registered)
     """跑完的履约：轨迹必须**恰好**是声明的那条链（不多不少、同序）"""
     box = get_sample_definition()
     beeline = get_sample_beeline()
-    tr = create_task_run(
+    tr = create_execution_context(
         "o", "handle_sample_request", box.result.result_schema,
         f"{box.id}@v{box.version}", beeline.id, beeline.version, "rt", "in",
     )
@@ -152,7 +152,7 @@ def test_a_failed_run_is_a_prefix_of_the_declared_chain():
         owner="test",
     )
     box = get_sample_definition()
-    tr = create_task_run(
+    tr = create_execution_context(
         "o", "handle_sample_request", box.result.result_schema,
         f"{box.id}@v{box.version}", beeline.id, beeline.version, "rt", "in",
     )

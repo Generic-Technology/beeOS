@@ -48,7 +48,7 @@ for (const [width, height] of [[1440, 900], [390, 844]]) {
     await expect(page).toHaveURL(/box=demo_design_box/)
     await expect(page.locator('.topo-viewport')).toBeVisible()
     if (width < 980) await page.getByRole('button', { name: '履约评测', exact: true }).click()
-    await expect(page.locator('.run-header')).toContainText('设计盒')
+    await expect(page.locator('.order-header')).toContainText('设计盒')
     await page.getByRole('tab', { name: '操作记录' }).click()
     await expect(page.getByRole('tab', { name: '操作记录' })).toHaveAttribute('aria-selected', 'true')
   })

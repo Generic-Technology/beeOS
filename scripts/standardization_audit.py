@@ -53,7 +53,7 @@ for bid, (loader, beelines) in sorted(BOX_REGISTRY.items()):
     bad_metrics = [r.metric for r in res.acceptance if r.metric not in fields]
 
     # 例外可判定——用**被验者自己的解析器**，别自己写一套
-    from runtime.acceptance import condition_fields, condition_parts
+    from runtime.acceptance.exceptions import condition_fields, condition_parts
     bad_exc = []
     for r in res.exceptions:
         cond = r.condition.strip()

@@ -196,7 +196,7 @@ class Beeline(BaseModel):
     @model_validator(mode="after")
     def validate_graph(self) -> "Beeline":
         # op_id **全树唯一**（M8）：递归之后子链里的 op_id 可能与外层撞，
-        # 而 task_run.operations 是个平铺的 dict（按 op_id 索引）——
+        # 而 execution.operations 是个平铺的 dict（按 op_id 索引）——
         # 撞了就有一份记录被覆盖。
         ids = [op.op_id for op in self.all_operations()]
         if len(ids) != len(set(ids)):

@@ -5,11 +5,11 @@ description = "beeOS - Business Fulfillment Operating System"
 requires-python = ">=3.11"
 dependencies = [
     "pydantic>=2.0",
-    # runtime/llm.py 在模块顶层 import httpx，是硬依赖。
+    # runtime/support/llm.py 在模块顶层 import httpx，是硬依赖。
     # 之前漏声明，本地 .venv 里碰巧装了所以一直没暴露；部署到干净
     # 环境时直接 ModuleNotFoundError 起不来。
     "httpx>=0.27",
-    # runtime/images.py 收 HEIC（iPhone 拍的）时转 JPEG。
+    # runtime/support/images.py 收 HEIC（iPhone 拍的）时转 JPEG。
     # 硬依赖不是图省事：macOS 开发机有 sips 兜底，Linux 服务端没有，
     # 只靠 sips 的版本在开发机全绿、到服务端第一次投 HEIC 就履约中止。
     # 声明它，那条路才是所有环境都真跑过的那条。libheif 打包在 wheel 里。
@@ -45,6 +45,12 @@ packages = [
     "boxes.project_archive.internal",
     "boxes.project_archive.integrations",
     "runtime",
+    "runtime.task",
+    "runtime.fulfillment",
+    "runtime.execution",
+    "runtime.acceptance",
+    "runtime.plugins",
+    "runtime.support",
     # runtime 持久化层（五张表迁移、仓储、只读查询层、CAS）。
     "runtime.persistence",
     # **access 也要装**：接入面（对外调用门面）已经是独立的一层，

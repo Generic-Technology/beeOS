@@ -58,7 +58,8 @@ bounded 的含义是业务责任边界：
 | **机制层** | operation | 履约中的一步：声明 input / output / type |
 | **机制层** | component / 插件 | 声明与装配层面：组件是节点，插件是挂在宿主上的横切扩展（`op.before` / `op.after` / `op.around` / `box.escalate` 等）|
 | **机制层** | runtime | 执行器、状态机、验收、插件执行与持久化记录 |
-| **机制层** | task run | 1 次履约的持久化执行实例（durable object）|
+| **机制层** | 履约单 | 子项的一次履约，通过 `order_id` 关联持久化的过程和结果记录 |
+| **机制层** | ExecutionContext | 执行 Beeline 时的进程内状态，供执行器和验收器使用 |
 | **机制层** | queen | 盒子的自治决策配置（升级规则挂在盒级插件 `queen_escalation` 上）|
 | **机制层** | schema | 盒子自带的数据形状定义 |
 
@@ -70,16 +71,15 @@ bounded 的含义是业务责任边界：
 - **beeline 与盒子 1:1，住在盒子里**；definition 通过 `task[].beeline_id` + `beeline_version` 引用它。
 - **盒子之间不声明固定依赖**：盒子在任务编排层面是原子履约单元，由谁承接、先后顺序
   由任务的 `task_item` 图（`task_item.beebox_id` / `pre_item`）决定，不写在盒子声明里。
-- **没有独立的 release / instance / runtime 平台实体**：`version` 是 definition / beeline 的递增整数；
-  `TaskRunIdentity` 里的 `release_id` / `runtime_id` / `instance_id` 是记录用的字符串标签
-  （当前分别为 `box_id@vN`、`runtime_kanban`、`instance_kanban`）。
-- **执行在进程内完成**：`kanban/trigger.py` 校验投料 → `runtime/executor.py` 按 beeline 执行 →
-  `runtime/acceptance.py` 验收 → `runtime/service.py` 写入 PostgreSQL 五张表。
+- **版本随履约单记录**。Runtime 保存盒子与路线版本，恢复时检查版本是否一致。
+- **执行在进程内完成**。`RuntimeService` 受理任务，为就绪子项开单，并在执行和验收过程中写入 PostgreSQL。
+  `BeelineExecutor` 在内存中推进履约路线，业务处理函数由盒子提供。
 
 ```mermaid
 flowchart LR
     Box["盒子声明与组件\n(BoxDeclaration + Component)"] -->|assemble| Def["BeeBox\n(BeeBoxDefinition + Beeline)"]
-    Def --> Task["task run\n(runtime executor)"]
+    Order["履约单"] --> Task["执行履约路线\nExecutionContext"]
+    Def --> Task
     Task --> Result["result\n业务结果"]
     Result --> Acc{"acceptance"}
     Acc -->|通过| Done["completed\n交付"]
@@ -301,7 +301,7 @@ beeBox_definition:
 | C11 | `maturity="live"` 的盒子至少有一条判据 | 零判据被判成「全过」——「看起来成功，其实什么也没验」的谎 |
 | C12 | `subject_ref_field` 在投料 schema 里；`subject_ref_field` / `subject_ref_from_result` 必配 `subject_kind` | **声明了却拿不到** → 归档时这条履约记录归不到任何工作单元 |
 
-C9 的条件语法用**被验者自己的解析器**（`core/internal/conditions.py`，`runtime/acceptance.py` 从那里取并继续导出，一处定义多处引用），不另写一份。
+C9 的条件语法用**被验者自己的解析器**（`core/internal/conditions.py`，`runtime/acceptance/evaluator.py` 从那里取并继续导出，一处定义多处引用），不另写一份。
 
 > 装配算法见 `core/internal/assembly.py`，装配器与体检台共用的声明校验见 `core/internal/validation.py`。
 
@@ -547,7 +547,7 @@ print(BOX.report.summary())                      # 装配报告
 | `Operation.validate_resource` | 资源互斥与必需性、`required` 必须有 `key` |
 | `Beeline.validate_graph` | `op_id` 唯一、`next` 与 `input_from` 引用存在、每个作用域无环 |
 | `core/beebox.py::assemble` | 装配期检查（C1–C12，含形状兼容、判据可达、例外可触发、业务对象标识可得，见 §2.6）|
-| `runtime/executor.py::BeelineExecutor` | 从入口 op 开始执行，按 `op.type` 分派给盒子 `internal/handlers.py` 提供的处理函数 |
+| `runtime/execution/executor.py::BeelineExecutor` | 从入口 op 开始执行，按 `op.type` 分派给盒子 `internal/handlers.py` 提供的处理函数 |
 
 ### 3.8 运行时读取的 op 级声明
 
@@ -593,56 +593,53 @@ print(BOX.report.summary())                      # 装配报告
 
 验收结论有三态：通过、不通过、不适用（`n/a` 哨兵，表示该判据对本次产出用不上，不算通过也不算失败）。
 
-### 4.2 task run 履约
+### 4.2 履约单与执行上下文
 
-**核心关系**：beeBox 定义 1 类业务履约；task run 是 1 次履约事实的运行记录（durable object）。
+任务包含一个或多个子项。每个子项指定一只 BeeBox，满足前置条件后由 Runtime 开立履约单。
+`order_id` 在执行、人工判定、故障接管和查询报告时保持不变。对同一子项重新履约会开新单，原单保留历史记录。
 
-`TaskRun` 顶层字段：
+`create_execution_context` 创建 `ExecutionContext`，在执行器、插件、产出核验和验收之间传递。
+接管时可按原单的持久化事实重建上下文。完整上下文只在内存中使用，数据库结构见
+[Runtime 持久化模型](./runtime-persistence-model.md)。
 
-| 字段 | 含义 |
+| 上下文字段 | 用途 |
 |---|---|
-| `identity` | 创建瞬间固化的身份：`task_run_id` / `originator` / `intent` / `contract_ref` / `release_id` / `beeline_id` / `beeline_version` / `runtime_id` / `instance_id` / `subject_ref` / `subject_kind` / 时间戳 |
-| `status` | 履约状态（9 状态机，见 §4.4）|
-| `current_op` | 当前执行的 op |
-| `operations` | 按 `op_id` 索引的 `OperationRecord`：`status` / `input` / `output` / `error` / `error_kind` / `attempts` / `handler_succeeded` / 时间戳 |
-| `event_log` | 持久化事件流（`task_triggered` / `op_start` / `op_finish` / `status_change` / `acceptance_*` 等）|
-| `result` | 业务结果数据（引用 `result_schema`）|
-| `acceptance` | 验收判定：`status` / `passed_rules` / `failed_rules` / `not_applicable_rules` / `rejection_class` / `exception_action` / `queen_decision` |
-| `pending_external` | 等待外部时的内容：`kind` / `question` / `failed_rules` / `decidable_by` |
-| `policy_decision` | Queen 决策记录：`decision` / `reason` / `triggered_rule` / `unusable_rules` |
-| `evidence` | 证据包：`event_log` + `operations` + 成本与耗时 |
-| `plugin_trace` | 插件执行事实（三态 `completed` / `rejected` / `failed`，按 `op_id` 或盒级）|
+| `order_id` | 关联已有履约单。独立调用执行器时可以省略 |
+| `intent` / `contract_ref` / `release_id` / `beeline_id` / `beeline_version` | 记录履约意图、契约和版本信息 |
+| `status` / `current_op` | 执行阶段和当前操作 |
+| `operations` | 按 `op_id` 索引操作记录，包括输入、产出、错误和尝试次数 |
+| `event_log` / `plugin_trace` | 进程内事件和插件轨迹，完整轨迹不写入五张表 |
+| `result` / `acceptance` | 业务产出和按契约评估的验收结果 |
+| `pending_external` / `policy_decision` | 外部等待信息和升级决策 |
 
-**触发流程**：`kanban/trigger.py` 校验 box / task_type / 投料形状 → `create_task_run`（`triggered`）→
-执行器按 beeline 执行 → 验收 → `runtime/service.py` 写入 PostgreSQL 五张表。当前同步执行。
+持久化查询以履约单为单位。`GET /api/orders/{order_id}` 返回原始状态、过程记录与结果记录。
+`GET /api/orders/{order_id}/report` 汇总该单的履约结果和验收详情，供控制台展示。
 
 ### 4.3 版本引用
 
-- `definition.version` 与 `beeline.version` 是整数版本；task 块通过 `beeline_id` + `beeline_version` 引用。
-- task run 创建时把 `contract_ref`（result schema id）、`release_id`（`box_id@vN`）、
-  `beeline_id` + `beeline_version` 固化在 `identity` 里，后续记录以此为准。
-- 当前没有独立的 release / instance 实体与切流机制；升级即代码与声明版本更新，
-  已落盘的 task run 记录保持自身事实不变。
+- `definition.version` 与 `beeline.version` 是整数版本，task 块通过 `beeline_id` + `beeline_version` 引用路线。
+- 履约单锁定盒子与路线版本。接管时若发现版本不一致，Runtime 暂停执行并等待版本确认。
+- 当前没有独立的 release / instance 实体与切流机制。更新声明不会改写历史履约记录。
 
 ### 4.4 状态机与交付口径
 
-**TaskRun 9 状态**（转移白名单在 `runtime/models.py::ALLOWED_TRANSITIONS`）：
+**进程内执行状态**由 `ExecutionStatus` 定义，允许的转移见 `runtime/execution/context.py::ALLOWED_TRANSITIONS`。
 
 | 状态 | 含义 |
 |---|---|
-| `triggered` | task run 已创建，等待执行 |
+| `triggered` | 执行上下文已创建，等待执行 |
 | `running` | 正在按 beeline 执行 operation |
 | `retrying` | 这一跳传输类失败，正在重试（仅传输类失败；受 `idempotency.mode` 约束；有上限）|
 | `partially_completed` | 链没走完，但已有 op 声明留下了产物/副作用（终态）|
 | `waiting_external` | 等外部给说法（当前落地为等人给判定）|
 | `compensating` | 触发补偿（未实现，反向 op 设计未定）|
 | `rejected` | 合同例外触发，明确不交付（终态）|
-| `completed` | beeline 走完且验收通过 = 交付了 |
+| `completed` | 路线已执行完毕，交付结论还要看验收 |
 | `failed` | 没成且没人接：判据没过且无匹配例外 / 重试耗尽 / op 失败且无残留 |
 
-**验收结论改写履约层状态**：
+**验收结果对进程内执行状态的影响**如下。
 
-| 验收结果 | 履约层落到 |
+| 验收结果 | 执行上下文状态 |
 |---|---|
 | 通过 | `completed` |
 | 不通过 + 例外 `no_deliver` | `rejected` |
@@ -651,7 +648,9 @@ print(BOX.report.summary())                      # 装配报告
 | 不通过 + 例外 `rollback` | 状态不变（补偿未实现）|
 | 不通过 + 没匹配到例外 | `failed` |
 
-**Acceptance 4 状态**（独立阶段）：`awaiting_acceptance` → `accepted` / `rejected`；
+**持久化履约单**在验收通过时为 `completed`，等待人工判定时为 `waiting_external`，其余验收未通过的情况记为 `rejected`。执行失败另记为 `failed`。控制台读取履约单及其记录判断交付结果。
+
+**验收阶段**从 `awaiting_acceptance` 进入 `accepted` 或 `rejected`。
 `compensating_acceptance` 为补偿分支（尚未实现）。
 
 ---
@@ -683,22 +682,22 @@ BOX = assemble(DECLARATION, COMPONENTS, schemas=ALL_SCHEMAS, handlers=HANDLERS)
 
 ### 5.3 执行器与作业路线
 
-- `runtime/executor.py::BeelineExecutor`：按 `next` 推进、按 `when` 条件选分支、递归执行复合组件；
+- `runtime/execution/executor.py::BeelineExecutor`：按 `next` 推进、按 `when` 条件选分支、递归执行复合组件；
   重试与尝试次数计入 `OperationRecord.attempts`。
-- `runtime/runner.py::HandlerRunner` 按 `op.type` 分派，具体业务逻辑来自各盒子的 `internal/handlers.py`。
+- `runtime/execution/runner.py::HandlerRunner` 按 `op.type` 分派，具体业务逻辑来自各盒子的 `internal/handlers.py`。
 - `idempotency.mode` 决定传输类失败后能否重放；`leaves_artifact` 决定失败时落
   `partially_completed` 还是 `failed`；`timeout_seconds` 是整跳时间预算，到期不再开新尝试。
-- 其他机制模块：`runtime/contract.py`（投料结构契约闸）、`runtime/handoff.py`（盒间接力）、
-  `runtime/finalize.py`（产出定案：形状闸 + 盒级核验）、`runtime/plugins.py`（插件执行机制）、
+- 其他机制模块：`runtime/support/validation.py`（投料结构契约闸）、`runtime/task/handoff.py`（盒间接力）、
+  `runtime/acceptance/finalize.py`（产出定案：形状闸 + 盒级核验）、`runtime/plugins/engine.py`（插件执行机制）、
   `runtime/service.py`（持久化受理 / 执行 / 判定 / 接管）。
 
 ### 5.4 验收与人工等待
 
-- `runtime/acceptance.py` 评估 `result.acceptance`，不适用项记入 `not_applicable_rules`，不当作失败。
+- `runtime/acceptance/evaluator.py` 评估 `result.acceptance`，不适用项记入 `not_applicable_rules`，不当作失败。
 - 失败且命中 `escalate` 时由 queen 决策；`human_review` 使履约停在 `waiting_external`，
   `pending_external` 记录等待内容。
-- 人工判定通过 `POST /api/orders/{order_id}/decision` 进入 `runtime/service.py::decide_order`，
-  记录决定并继续/结束履约（旧 `/api/runs/{id}/decision` 与 `runtime/resume.py` 已删除）。外部系统回调分支尚未实现。
+- 人工判定通过 `POST /api/orders/{order_id}/decision` 进入 `RuntimeService.decide_order`，
+  由 `runtime/fulfillment/decision.py` 记录决定并更新履约单。外部系统回调分支尚未实现。
 - `rollback` 与补偿动作尚未实现。
 
 ### 5.5 Queen 的自治边界
@@ -709,7 +708,7 @@ BOX = assemble(DECLARATION, COMPONENTS, schemas=ALL_SCHEMAS, handlers=HANDLERS)
   写入会在模型校验时报错）。
 - **决策词由 runtime 定义**：`human_review` / `auto_resolve` / `observe_only`；
   没命中规则时默认 `human_review`（交给人，不擅自拒掉）。
-- 决策记入 `task_run.policy_decision`，可追溯；runtime 不出现业务词。
+- 决策记入 `ExecutionContext.policy_decision`，可追溯；runtime 不出现业务词。
 
 ### 5.6 看板与体检台
 
@@ -719,7 +718,7 @@ BOX = assemble(DECLARATION, COMPONENTS, schemas=ALL_SCHEMAS, handlers=HANDLERS)
 | **体检台** | Workshop（`/workshop`）| 盒子声明检查 | 只读展示声明体检结论（三态：通过 / 有问题 / 没验到）|
 
 两者由同一个 Python 服务（`kanban/web.py`）托管，前端源码在 `frontend/`（React + TypeScript + Vite）。
-体检结论的判定住在 `runtime/box_health.py`，守卫与页面共用同一份判定。
+体检结论的判定住在 `runtime/support/box_health.py`，守卫与页面共用同一份判定。
 
 ---
 

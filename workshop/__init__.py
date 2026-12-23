@@ -18,7 +18,7 @@ workshop - BeeOS Workshop：做 BeeBox 的工作台
 权限不同、发布节奏不同、负载特征不同。现在一条都不成立。
 
 第一版只做**体检台**：把一只盒子声明得对不对摊开给人看。
-判定在 `runtime/box_health.py`——守卫和工作台读同一份，
+判定在 `runtime/support/box_health.py`——守卫和工作台读同一份，
 所以页面说的和守卫说的必然一致。
 """
 

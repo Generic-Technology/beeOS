@@ -1,25 +1,25 @@
 import { expect, test, type Page } from '@playwright/test'
-import type { Run } from '../src/types'
+import type { OrderReport } from '../src/types'
 import { box, dashboard } from './fixtures'
 
 const data = dashboard([box('demo_box', '设计盒')])
 
-const run: Run = {
-  box_id: 'demo_box', task_run_id: 'historical', created_at: '2026-10-10T08:00:00Z',
+const order: OrderReport = {
+  box_id: 'demo_box', order_id: 'historical', created_at: '2026-10-10T08:00:00Z',
   status: 'completed', acceptance_status: 'rejected', originator: 'test-agent',
   subject_ref: 'sales-order-10', rejection_class: '未满足验收条件',
   artifact_view: 'ddd_design', artifact: { model_elements: { entities: [{ name: '订单明细' }] } },
   op_trace: [{ op_id: 'generate_model_elements', status: 'completed' }],
 }
-const link = '/?box=' + run.box_id + '&run=' + run.task_run_id
+const link = '/?box=' + order.box_id + '&order=' + order.order_id
 
 async function mockData(page: Page) {
   await page.route('**/api/data', route => route.fulfill({ json: data }))
 }
 
-test('a rejected historical run keeps its original asset, trace and business context', async ({ page }) => {
+test('a rejected historical order keeps its original asset, trace and business context', async ({ page }) => {
   await mockData(page)
-  await page.route('**/api/runs/historical', route => route.fulfill({ json: run }))
+  await page.route('**/api/orders/historical/report', route => route.fulfill({ json: order }))
   await page.goto(link)
   const report = page.getByRole('region', { name: '任务履约评测' })
   await expect(report.locator('.badge')).toHaveText('未通过')
@@ -38,14 +38,14 @@ test('a rejected historical run keeps its original asset, trace and business con
   await expect(report).toContainText('未满足验收条件')
 })
 
-test('execution errors and plugin calls appear on the same run without implying rejection', async ({ page }) => {
+test('execution errors and plugin calls appear on the same order without implying rejection', async ({ page }) => {
   await mockData(page)
-  const failed: Run = {
-    ...run, status: 'failed', acceptance_status: null, rejection_class: null, artifact: null,
+  const failed: OrderReport = {
+    ...order, status: 'failed', acceptance_status: null, rejection_class: null, artifact: null,
     error_reason: '取数超时', op_trace: [{ op_id: 'parse', status: 'failed', error: 'ReadTimeout' }],
     plugin_trace: [{ plugin_id: 'audit', op_id: 'parse', status: 'completed', calls: 1 }],
   }
-  await page.route('**/api/runs/historical', route => route.fulfill({ json: failed }))
+  await page.route('**/api/orders/historical/report', route => route.fulfill({ json: failed }))
   await page.goto(link)
   const report = page.getByRole('region', { name: '任务履约评测' })
   await expect(report.locator('.badge')).toHaveText('已失败')
@@ -60,17 +60,17 @@ test('execution errors and plugin calls appear on the same run without implying 
 
 test('manual decisions post to the fulfillment order decision endpoint', async ({ page }) => {
   await mockData(page)
-  const waiting: Run = {
-    ...run,
-    task_run_id: 'order-9',
+  const waiting: OrderReport = {
+    ...order,
+    order_id: 'order-9',
     status: 'waiting_external',
     acceptance_status: 'rejected',
     pending_external: { kind: 'acceptance_decision', question: '这次交付要不要放行？' },
   }
-  await page.route('**/api/runs/order-9', route => route.fulfill({ json: waiting }))
+  await page.route('**/api/orders/order-9/report', route => route.fulfill({ json: waiting }))
   await page.route('**/api/orders/order-9/decision', route =>
     route.fulfill({ json: { order: { order_status: 'completed' } } }))
-  await page.goto('/?box=demo_box&run=order-9')
+  await page.goto('/?box=demo_box&order=order-9')
   const report = page.getByRole('region', { name: '任务履约评测' })
   await expect(report.getByRole('heading', { name: '待人工判定' })).toBeVisible()
   await report.getByLabel('判定意见').fill('人看过，同意')
@@ -86,8 +86,8 @@ test('four regions keep separate scroll positions and selections across polling'
   await mockData(page)
   const trace = Array.from({ length: 50 }, (_, i) => ({ op_id: 'step-' + i, status: 'completed' }))
   let reads = 0
-  await page.route('**/api/runs/historical', route => route.fulfill({ json: {
-    ...run, op_trace: trace, plugin_trace: [], originator: 'actor-' + ++reads,
+  await page.route('**/api/orders/historical/report', route => route.fulfill({ json: {
+    ...order, op_trace: trace, plugin_trace: [], originator: 'actor-' + ++reads,
   } }))
   await page.goto(link)
   await expect(page.getByRole('heading', { name: '履约控制台' })).toBeVisible()

@@ -23,8 +23,8 @@ import pytest
 
 from core.models import FieldDef, SchemaDef
 from kanban.trigger import BOX_REGISTRY
-from runtime.contract import validate_payload
-from runtime.handoff import HandoffError, assemble_handoff
+from runtime.support.validation import validate_payload
+from runtime.task.handoff import HandoffError, assemble_handoff
 
 
 # ============================================================
@@ -215,7 +215,7 @@ class TestHandoff:
             {"package_ref": "run-1"},
             task_schema=entry,
             schemas=schemas,
-            get_run=lambda rid: {"status": "completed", "artifact": artifact}
+            get_output=lambda rid: {"status": "completed", "artifact": artifact}
             if rid == "run-1" else None,
         )
         assert payload["package_ref"] == artifact
@@ -228,7 +228,7 @@ class TestHandoff:
                 {"package_ref": "run-nope"},
                 task_schema=entry,
                 schemas=schemas,
-                get_run=lambda rid: None,
+                get_output=lambda rid: None,
             )
 
     def test_a_non_ref_field_cannot_be_handed_off(self):
@@ -240,7 +240,7 @@ class TestHandoff:
                 {"plain": "run-1"},
                 task_schema=entry,
                 schemas=schemas,
-                get_run=lambda rid: {"status": "completed", "artifact": {"a": 1}},
+                get_output=lambda rid: {"status": "completed", "artifact": {"a": 1}},
             )
         assert "ref:" in str(exc.value)
 
@@ -252,7 +252,7 @@ class TestHandoff:
                 {"no_such_field": "run-1"},
                 task_schema=entry,
                 schemas=schemas,
-                get_run=lambda rid: {"status": "completed", "artifact": {"a": 1}},
+                get_output=lambda rid: {"status": "completed", "artifact": {"a": 1}},
             )
         assert "no_such_field" in str(exc.value)
 
@@ -265,7 +265,7 @@ class TestHandoff:
                 {"package_ref": "run-1"},
                 task_schema=entry,
                 schemas=schemas,
-                get_run=lambda rid: {
+                get_output=lambda rid: {
                     "status": "completed",
                     "artifact": {"totally": "something else"},
                 },
@@ -280,7 +280,7 @@ class TestHandoff:
                 {"package_ref": "run-1"},
                 task_schema=entry,
                 schemas=schemas,
-                get_run=lambda rid: {"status": "failed", "artifact": {"package_id": "p"}},
+                get_output=lambda rid: {"status": "failed", "artifact": {"package_id": "p"}},
             )
         assert "失败" in str(exc.value)
 
@@ -296,7 +296,7 @@ class TestHandoff:
                 {"package_ref": "run-1"},
                 task_schema=entry,
                 schemas=schemas,
-                get_run=lambda rid: {
+                get_output=lambda rid: {
                     "status": "completed",
                     "artifact": {"package_id": "p2", "set_id": "t"},
                 },

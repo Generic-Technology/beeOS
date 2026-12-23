@@ -121,7 +121,7 @@ def stub_llm(monkeypatch):
     编排测试要桩，客户端重试测试要**真的** complete_json。
     靠顺序决定谁生效，迟早会静默错掉一边。
     """
-    from runtime import llm
+    from runtime.support import llm
 
     monkeypatch.setattr(llm, "complete_json", stub_compliant_llm)
     return stub_compliant_llm
@@ -141,7 +141,7 @@ def sample_box_registered(monkeypatch):
     from tests.fixtures.sample_box import get_beeline, get_definition
     from tests.fixtures.sample_box.measure import COMPUTERS
     from tests.fixtures.sample_box.runner import RUNNER
-    import runtime.queen  # noqa: F401  # 登记插件实现，供插件上下文冻结使用
+    import runtime.plugins.queen  # noqa: F401  # 登记插件实现，供插件上下文冻结使用
 
     monkeypatch.setitem(
         trigger_mod.BOX_REGISTRY,

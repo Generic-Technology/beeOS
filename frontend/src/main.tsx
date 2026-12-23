@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Box as BoxIcon, Boxes, ChevronDown, Database, Maximize, Minimize, X } from 'lucide-react'
-import { inTask, project, useResource, useSelection } from './data'
-import { boxName, type Dashboard, type Run, type Task } from './types'
+import { inTask, normalizeOrderUrl, orderReportUrl, project, useResource, useSelection } from './data'
+import { boxName, type Dashboard, type OrderReport, type Task } from './types'
 import { Access, AssetPicker, Empty, Tasks } from './Panels'
 import Evaluation from './Evaluation'
 import Topology from './Topology'
@@ -14,11 +14,11 @@ import './style.css'
 type ComposeState = {
   initialBox?: string
 }
-type SelectionRun = Pick<Run,'task_run_id'|'box_id'>
+type OrderSelection = Pick<OrderReport,'order_id'|'box_id'>
 
 function Workspace({ data, refresh, reload }: {data: Dashboard; refresh:number; reload:()=>void}) {
   const [route,navigate] = useSelection()
-  const {task, tasks, box, boxes, runId} = project(data, route)
+  const {task, tasks, box: defaultBox, boxes, orderId} = project(data, route)
   const [collapsed, setCollapsed] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const [drawer, setDrawer] = useState<'boxes'|'assets'>()
@@ -26,37 +26,39 @@ function Workspace({ data, refresh, reload }: {data: Dashboard; refresh:number; 
   const [artifact, setArtifact] = useState<string>()
   const [section,setSection] = useState(1)
   const [accessHeight, setAccessHeight] = useState<number>()
-  const selected = useResource<Run>(runId && '/api/runs/' + encodeURIComponent(runId), refresh, true)
-  const run = selected.data?.box_id === box?.box_id && selected.data && (!task || inTask(selected.data,task)) ? selected.data : undefined
+  const selected = useResource<OrderReport>(orderId && orderReportUrl(orderId), refresh, true)
+  const box = route.order && !route.box ? boxes.find(b => b.box_id === selected.data?.box_id) : defaultBox
+  const order = selected.data && selected.data.order_id === orderId &&
+    selected.data.box_id === box?.box_id && (!task || inTask(selected.data,task)) ? selected.data : undefined
   const items = data.recent.filter(r=>boxes.some(b=>b.box_id===r.box_id) && (!task || inTask(r,task)))
-  const records = [...new Map([...items, ...(run ? [run] : [])].map(r=>[r.task_run_id,r])).values()]
+  const records = [...new Map([...items, ...(order ? [order] : [])].map(r=>[r.order_id,r])).values()]
     .sort((a,b)=>b.created_at.localeCompare(a.created_at))
   const taskRoute = {task:task?.ref,kind:task?.kind}
-  const openAsset = () => { if (runId) setArtifact(runId) }
-  const viewAsset = artifact && artifact === runId && run?.artifact
+  const openAsset = () => { if (orderId) setArtifact(orderId) }
+  const viewAsset = artifact && artifact === orderId && order?.artifact
   const mappedBoxes = boxes.map(b => {
-    if (!run || b.box_id !== run.box_id) return b
-    return {...b, task_run: { task_run_id:run.task_run_id, at:run.created_at,
-      status:run.status, acceptance_status:run.acceptance_status, runs:b.task_run?.runs ?? b.total }}
+    if (!order || b.box_id !== order.box_id) return b
+    return {...b, order: { order_id:order.order_id, at:order.created_at,
+      status:order.status, acceptance_status:order.acceptance_status, order_count:b.order?.order_count ?? b.total }}
   })
 
   function selectBox(id:string) {
     setDrawer(undefined)
     navigate({...taskRoute,box:id})
   }
-  function selectRun(row:SelectionRun) {
-    const t = tasks.find(t => t.boxes.some(b=>b.task_run_id===row.task_run_id))
-      || tasks.find(t => records.some(r=>r.task_run_id===row.task_run_id && inTask(r,t)))
-    navigate({task:t?.ref,kind:t?.kind,box:row.box_id,run:row.task_run_id})
+  function selectOrder(row:OrderSelection) {
+    const t = tasks.find(t => t.boxes.some(b=>b.order_id===row.order_id))
+      || tasks.find(t => records.some(r=>r.order_id===row.order_id && inTask(r,t)))
+    navigate({task:t?.ref,kind:t?.kind,box:row.box_id,order:row.order_id})
   }
   function choose(t?:Task) {
     navigate({task:t?.ref, kind:t?.kind})
     setSection(1)
   }
-  function submitted(r:Run) {
+  function submitted(r:OrderReport) {
     setCompose(undefined)
     setExpanded(false)
-    navigate({box:r.box_id,run:r.task_run_id,
+    navigate({box:r.box_id,order:r.order_id,
       task:r.subject_ref || undefined, kind:r.subject_kind || undefined})
     setSection(2)
     reload()
@@ -72,8 +74,8 @@ function Workspace({ data, refresh, reload }: {data: Dashboard; refresh:number; 
     return ()=>window.removeEventListener('keydown',escape)
   },[drawer])
   useEffect(()=>{
-    if (artifact && artifact !== runId) setArtifact(undefined)
-  },[artifact,runId])
+    if (artifact && artifact !== orderId) setArtifact(undefined)
+  },[artifact,orderId])
 
   return <>
     <nav className="mobile-nav" aria-label="控制台区域">
@@ -81,8 +83,8 @@ function Workspace({ data, refresh, reload }: {data: Dashboard; refresh:number; 
         onClick={()=>setSection(i)}>{label}</button>)}
     </nav>
     <main className={'workspace section-' + section}>
-      <Tasks tasks={tasks} active={task} boxes={data.box_stats} recent={records} runId={runId}
-        choose={choose} selectRun={r=>{selectRun(r);setSection(2)}} compose={()=>setCompose({})}/>
+      <Tasks tasks={tasks} active={task} boxes={data.box_stats} recent={records} orderId={orderId}
+        choose={choose} selectOrder={r=>{selectOrder(r);setSection(2)}} compose={()=>setCompose({})}/>
       <div className="middle" style={{gridTemplateRows:'minmax(0,1fr) ' + (collapsed?'46px':accessHeight?accessHeight+'px':'clamp(156px, 25%, 255px)')}}>
         <section className={'panel fulfillment' + (expanded?' maximized':'')} aria-label="任务履约">
           <div className="panel-head">
@@ -114,7 +116,7 @@ function Workspace({ data, refresh, reload }: {data: Dashboard; refresh:number; 
                 </button>) : <AssetPicker key={task?.ref} boxes={boxes} selected={box}
                   select={(boxId,id)=>{
                     setDrawer(undefined)
-                    navigate({...taskRoute,box:boxId,run:id})
+                    navigate({...taskRoute,box:boxId,order:id})
                     setArtifact(id)
                   }}/>}
               </div>
@@ -135,18 +137,18 @@ function Workspace({ data, refresh, reload }: {data: Dashboard; refresh:number; 
             const rect=e.currentTarget.parentElement!.getBoundingClientRect()
             setAccessHeight(Math.max(118,Math.min(rect.height-400,rect.bottom-e.clientY-6)))
           }}/>}
-        <Access records={records} boxes={data.box_stats} runId={runId} collapsed={collapsed} toggle={()=>setCollapsed(!collapsed)}
-          select={r=>{selectRun(r);setSection(2)}}/>
+        <Access records={records} boxes={data.box_stats} orderId={orderId} collapsed={collapsed} toggle={()=>setCollapsed(!collapsed)}
+          select={r=>{selectOrder(r);setSection(2)}}/>
       </div>
-      <Evaluation box={box} run={run} error={selected.error || (selected.data && !run ? '履约记录与所选任务不匹配' : undefined)}
-        loading={!!runId && !selected.data} refresh={reload} openAsset={openAsset}
+      <Evaluation box={box} order={order} error={selected.error || (selected.data && !order ? '履约记录与所选任务不匹配' : undefined)}
+        loading={!!orderId && !selected.data} refresh={reload} openAsset={openAsset}
         submit={()=>setCompose({initialBox:box?.box_id})}/>
     </main>
     {artifact && !viewAsset && <div role="status" className="toast">
       {selected.error || (selected.data ? '本次履约未记录资产' : '正在加载资产')}
       <button className="tool" title="关闭" onClick={()=>setArtifact(undefined)}><X/></button>
     </div>}
-    {viewAsset && run && box && <Artifact run={run} box={box}
+    {viewAsset && order && box && <Artifact order={order} box={box}
       onClose={()=>setArtifact(undefined)}/>}
     {compose && <Composer boxes={boxes} {...compose}
       onClose={()=>setCompose(undefined)} onSubmitted={submitted}/>}
@@ -163,4 +165,5 @@ function App() {
   </>
 }
 
+normalizeOrderUrl()
 createRoot(document.getElementById('root')!).render(<App/>)

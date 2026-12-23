@@ -4,7 +4,7 @@ core.internal.validation - 声明自洽性的**唯一判定处**
 同一批事实会被两个地方问：
 
 - **装配器**（`core/internal/assembly.py`）：写声明的时候，当场挑出自相矛盾的地方
-- **体检台**（`runtime/box_health.py`）：读一只已经存在的盒子，问「它自洽吗」
+- **体检台**（`runtime/support/box_health.py`）：读一只已经存在的盒子，问「它自洽吗」
 
 两处各写一份 = 两份事实 = 漂。这个漂不是理论上的：
 守卫原来用自己那套正则验例外条件，被验的代码用另一套，

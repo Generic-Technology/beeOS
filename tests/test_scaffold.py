@@ -253,8 +253,8 @@ class TestShapeCompatibilityIsStructural:
 
     装配器原来判「上一跳的 output == 下一跳的 input」——字符串相等。
     那比运行时严：运行时下一跳收到的是上一跳的**整个产出**
-    （`runtime/executor.py` 的 `op_input = dict(op_output)`），
-    契约校验只查 schema **声明过的**字段（`runtime/contract.py`
+    （`runtime/execution/executor.py` 的 `op_input = dict(op_output)`），
+    契约校验只查 schema **声明过的**字段（`runtime/support/validation.py`
     遍历 `schema.fields`）→ 上一跳多吐几个字段，运行时**完全合法**。
 
     装配期却为它报红——**假红**：盒子装不上，而它跑起来好好的。
@@ -845,8 +845,8 @@ class TestPublicCore:
     def test_core_conditions_is_the_single_source_for_the_condition_grammar(self):
         """条件语法只有一处定义——两处各写一份 = 两份事实 = 漂"""
         from core.conditions import condition_fields, condition_parts
-        from runtime.acceptance import condition_fields as runtime_fields
-        from runtime.acceptance import condition_parts as runtime_parts
+        from runtime.acceptance.exceptions import condition_fields as runtime_fields
+        from runtime.acceptance.exceptions import condition_parts as runtime_parts
 
         cond = "count > 0 and other == 'x'"
         assert runtime_parts(cond) == condition_parts(cond)

@@ -31,16 +31,16 @@ from core.plugins import (
     register_implementation,
     register_plugin_type,
 )
-from runtime.executor import BeelineExecutor
-from runtime.llm import LLMError
-from runtime.models import TaskRunStatus, create_task_run
-from runtime.plugins import (
+from runtime.execution.executor import BeelineExecutor
+from runtime.support.llm import LLMError
+from runtime.execution.context import ExecutionStatus, create_execution_context
+from runtime.plugins.engine import (
     EXTENSION_OP_AFTER,
     EXTENSION_OP_BEFORE,
     PluginRejected,
     merge_patch,
 )
-from runtime.runner import HandlerRunner
+from runtime.execution.runner import HandlerRunner
 
 
 # ============================================================
@@ -81,8 +81,8 @@ def _binding(point_id: str) -> PluginBinding:
     )
 
 
-def _task_run() -> "object":
-    return create_task_run("t", "i", "c", "r", "b_op", 1, "rt", "in")
+def _execution() -> "object":
+    return create_execution_context("t", "i", "c", "r", "b_op", 1, "rt", "in")
 
 
 def _runner(handler) -> HandlerRunner:
@@ -169,9 +169,9 @@ class TestTheHookIsReallyCalled:
             },
             owner="t",
         )
-        task_run = _task_run()
+        execution = _execution()
         BeelineExecutor(runner, plugin_context=ctx).execute(
-            task_run,
+            execution,
             _beeline(plugins=[_binding(EXTENSION_OP_BEFORE)]),
             {"x": 1},
         )
@@ -191,14 +191,14 @@ class TestTheHookIsReallyCalled:
             {"w": lambda payload: (calls.append(99), {"ok": True})[1]},
             owner="t",
         )
-        task_run = _task_run()
+        execution = _execution()
         BeelineExecutor(runner, plugin_context=ctx).execute(
-            task_run,
+            execution,
             _beeline(plugins=[_binding(EXTENSION_OP_BEFORE)]),
             {"x": 1},
         )
         assert 99 not in calls, "准入拒绝了，handler 却还是跑了"
-        assert task_run.status == TaskRunStatus.FAILED
+        assert execution.status == ExecutionStatus.FAILED
 
 
 # ============================================================
@@ -239,9 +239,9 @@ class TestGranularity:
             },
         )
         runner = HandlerRunner({"w": flaky}, owner="t")
-        task_run = _task_run()
+        execution = _execution()
         BeelineExecutor(runner, plugin_context=ctx).execute(
-            task_run,
+            execution,
             _beeline(plugins=[_binding(EXTENSION_OP_BEFORE)]),
             {"x": 1},
         )
@@ -279,9 +279,9 @@ class TestGranularity:
             },
         )
         runner = HandlerRunner({"w": flaky}, owner="t")
-        task_run = _task_run()
+        execution = _execution()
         BeelineExecutor(runner, plugin_context=ctx).execute(
-            task_run,
+            execution,
             _beeline(plugins=[_binding(EXTENSION_OP_BEFORE)]),
             {"x": 1},
         )
@@ -310,7 +310,7 @@ class TestPatches:
 
     def test_a_patch_may_not_touch_a_field_outside_the_declaration(self):
         """**越界要报错**——补丁是唯一能改产出内容的东西"""
-        from runtime.plugins import PluginContractError
+        from runtime.plugins.engine import PluginContractError
 
         with pytest.raises(PluginContractError, match="越界"):
             merge_patch(
@@ -321,7 +321,7 @@ class TestPatches:
 
     def test_a_patch_may_not_change_an_existing_value(self):
         """**只许追加，不许改**——改会让「声明的契约」与「实际交付的」对不上"""
-        from runtime.plugins import PluginContractError
+        from runtime.plugins.engine import PluginContractError
 
         with pytest.raises(PluginContractError, match="不是列表"):
             merge_patch(
@@ -336,7 +336,7 @@ class TestPatches:
         「没声明范围」和「范围是全部」差着一整个世界：
         前者是「这类插件不许改产出」，后者是「这类插件能改任何字段」。
         """
-        from runtime.plugins import PluginContractError
+        from runtime.plugins.engine import PluginContractError
 
         with pytest.raises(PluginContractError, match="越界"):
             merge_patch(
@@ -367,9 +367,9 @@ class TestPatches:
             return {"ok": True}
 
         runner = HandlerRunner({"w": handler}, owner="t")
-        task_run = _task_run()
+        execution = _execution()
         BeelineExecutor(runner, plugin_context=ctx, schemas=_SCHEMAS).execute(
-            task_run,
+            execution,
             _beeline(plugins=[_binding(EXTENSION_OP_AFTER)]),
             {"x": 1},
         )
@@ -389,12 +389,12 @@ class TestTheGateIsNeverSilentlySkipped:
         链看起来是通的，而**守着它的那道闸一次都没执行过**。
         """
         calls: list[int] = []
-        run = _task_run()
+        run = _execution()
         BeelineExecutor(_runner(lambda p: (calls.append(1), {"ok": True})[1])).execute(
             run, _beeline(plugins=[_binding(EXTENSION_OP_BEFORE)]), {"x": 1}
         )
         assert calls == [], (run.status, calls)
-        assert run.status == TaskRunStatus.FAILED
+        assert run.status == ExecutionStatus.FAILED
 
     def test_a_crashing_admission_plugin_is_recorded_as_a_plugin_failure(self):
         """**插件崩了 → 记 plugin_failure**（不是混成「准入没过」）"""
@@ -402,7 +402,7 @@ class TestTheGateIsNeverSilentlySkipped:
             raise RuntimeError("admission plugin crashed")
 
         ctx = _context(impls={"op.impl": impl})
-        run = _task_run()
+        run = _execution()
         BeelineExecutor(
             _runner(lambda p: {"ok": True}), plugin_context=ctx
         ).execute(run, _beeline(plugins=[_binding(EXTENSION_OP_BEFORE)]), {"x": 1})
@@ -415,7 +415,7 @@ class TestTheGateIsNeverSilentlySkipped:
         ctx = _context(
             impls={"op.impl": lambda view, params: {"append": {"other": ["x"]}}}
         )
-        run = _task_run()
+        run = _execution()
         BeelineExecutor(
             _runner(lambda p: {"ok": True}), plugin_context=ctx, schemas=_SCHEMAS
         ).execute(run, _beeline(plugins=[_binding(EXTENSION_OP_AFTER)]), {"x": 1})
@@ -480,7 +480,7 @@ class TestTheGateIsNeverSilentlySkipped:
             ],
             schemas=schemas,
         )
-        run = _task_run()
+        run = _execution()
         BeelineExecutor(
             HandlerRunner(box.handlers, owner="cr"),
             plugin_context=box.plugin_context,
@@ -520,7 +520,7 @@ class TestTheConclusionAndTheFactAreSeparate:
         from tests.test_op_around_and_timeout import _around_context
 
         ctx, bindings = _around_context(("cr_after_write", broken_around))
-        run = _task_run()
+        run = _execution()
         route = _beeline(plugins=bindings)
         route.operations = route.operations[:1]
         route.operations[0].next = []
@@ -528,7 +528,7 @@ class TestTheConclusionAndTheFactAreSeparate:
         BeelineExecutor(_runner(handler), plugin_context=ctx).execute(run, route, {})
 
         assert writes == ["committed"]
-        assert run.status == TaskRunStatus.PARTIALLY_COMPLETED, (
+        assert run.status == ExecutionStatus.PARTIALLY_COMPLETED, (
             run.status, run.operations["op1"].status
         )
 
@@ -543,7 +543,7 @@ class TestTheConclusionAndTheFactAreSeparate:
         ctx = _context(
             impls={"op.impl": lambda view, params: {"append": {"other": ["x"]}}}
         )
-        run = _task_run()
+        run = _execution()
         route = _beeline(plugins=[_binding(EXTENSION_OP_AFTER)])
         route.operations = route.operations[:1]
         route.operations[0].next = []
@@ -553,7 +553,7 @@ class TestTheConclusionAndTheFactAreSeparate:
         ).execute(run, route, {})
 
         assert writes == ["committed"]
-        assert run.status == TaskRunStatus.PARTIALLY_COMPLETED, (
+        assert run.status == ExecutionStatus.PARTIALLY_COMPLETED, (
             run.status, run.operations["op1"].status
         )
 
@@ -572,12 +572,12 @@ class TestTheConclusionAndTheFactAreSeparate:
                 }
             },
         )
-        run = _task_run()
+        run = _execution()
         BeelineExecutor(
             _runner(lambda p: {"ok": True}), plugin_context=ctx
         ).execute(run, _beeline(plugins=[_binding(EXTENSION_OP_BEFORE)]), {"x": 1})
 
-        assert run.status == TaskRunStatus.FAILED
+        assert run.status == ExecutionStatus.FAILED
         failures = [e for e in run.event_log.entries if e.event == "plugin_failure"]
         assert failures, [(e.event, e.detail) for e in run.event_log.entries]
 
@@ -588,13 +588,11 @@ class TestTheConclusionAndTheFactAreSeparate:
         无条件校验会让「什么都没改」也要求 schema。
         """
         ctx = _context(impls={"op.impl": lambda view, params: None})
-        run = _task_run()
+        run = _execution()
         BeelineExecutor(
             _runner(lambda p: {"ok": True}), plugin_context=ctx
         ).execute(run, _beeline(plugins=[_binding(EXTENSION_OP_AFTER)]), {"x": 1})
 
-        assert run.status == TaskRunStatus.COMPLETED, [
+        assert run.status == ExecutionStatus.COMPLETED, [
             (e.event, e.detail) for e in run.event_log.entries
         ]
-
-

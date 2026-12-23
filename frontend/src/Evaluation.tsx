@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { ArrowUpRight, Check, CircleCheck, CircleMinus, CircleX, ClipboardCheck, FileBox, Plus, X } from 'lucide-react'
 import { Badge, Empty, Tabs } from './Panels'
-import { boxName, dateTime, tone, type Run, type Box } from './types'
+import { boxName, dateTime, tone, type OrderReport, type Box } from './types'
 import { json } from './data'
 
 const terms:Record<string,string> = {
@@ -18,14 +18,14 @@ function fmt(value:unknown) {
   return typeof value === 'string' ? value : JSON.stringify(value)
 }
 
-function Decision({run, refresh}:{run:Run; refresh:()=>void}) {
+function Decision({order, refresh}:{order:OrderReport; refresh:()=>void}) {
   const [note,setNote] = useState('')
   const [pending,setPending] = useState(false)
   const [error,setError] = useState('')
   async function submit(decision:string) {
     setPending(true)
     try {
-      await json('/api/orders/' + encodeURIComponent(run.task_run_id) + '/decision', {
+      await json('/api/orders/' + encodeURIComponent(order.order_id) + '/decision', {
         method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({decision,note}),
       })
       refresh()
@@ -36,7 +36,7 @@ function Decision({run, refresh}:{run:Run; refresh:()=>void}) {
   }
   return <div className="decision">
     <h3>待人工判定</h3>
-    <pre>{JSON.stringify(run.pending_external,null,2)}</pre>
+    <pre>{JSON.stringify(order.pending_external,null,2)}</pre>
     <textarea aria-label="判定意见" value={note} placeholder="判定意见" onChange={e=>setNote(e.target.value)}/>
     <div>
       <button disabled={pending} className="action" onClick={()=>submit('approve')}><Check size={16}/>放行</button>
@@ -46,10 +46,10 @@ function Decision({run, refresh}:{run:Run; refresh:()=>void}) {
   </div>
 }
 
-function Results({run}:{run:Run}) {
-  const rules = run.acceptance_detail || []
-  if (!rules.length && !run.acceptance_status && ['failed','partially_completed'].includes(run.status)) {
-    return <><h3>履约中止 · 未进入验收</h3><p className="explain">{run.error_reason || run.error_kind || '未记录错误详情'}</p></>
+function Results({order}:{order:OrderReport}) {
+  const rules = order.acceptance_detail || []
+  if (!rules.length && !order.acceptance_status && ['failed','partially_completed'].includes(order.status)) {
+    return <><h3>履约中止 · 未进入验收</h3><p className="explain">{order.error_reason || order.error_kind || '未记录错误详情'}</p></>
   }
   const applicable = rules.filter(rule=>!rule.not_applicable && rule.outcome !== 'not_applicable')
   const passed = applicable.filter(rule=>rule.passed).length
@@ -60,11 +60,11 @@ function Results({run}:{run:Run}) {
         <b>{rate == null ? '—' : rate + '%'}</b>
       </div>
       <div><span>判据通过率</span><strong>{passed} / {applicable.length} 项通过</strong></div>
-      <div><span>执行耗时</span><strong>{run.duration_ms == null ? '—' : run.duration_ms < 1000 ? run.duration_ms + ' ms' : (run.duration_ms / 1000).toFixed(2)+' s'}</strong></div>
+      <div><span>执行耗时</span><strong>{order.duration_ms == null ? '—' : order.duration_ms < 1000 ? order.duration_ms + ' ms' : (order.duration_ms / 1000).toFixed(2)+' s'}</strong></div>
     </div>}
-    {run.human_decision && <p className="explain">人工{run.human_decision.decision === 'approve' ? '放行':'拒绝'} · {run.human_decision.decided_by} {run.human_decision.note}</p>}
-    {run.rejection_class && <p className="explain">{run.rejection_class}</p>}
-    {run.status === 'failed' && <p className="explain">{run.error_reason || run.error_kind}</p>}
+    {order.human_decision && <p className="explain">人工{order.human_decision.decision === 'approve' ? '放行':'拒绝'} · {order.human_decision.decided_by} {order.human_decision.note}</p>}
+    {order.rejection_class && <p className="explain">{order.rejection_class}</p>}
+    {order.status === 'failed' && <p className="explain">{order.error_reason || order.error_kind}</p>}
     <h3>验收判据 <small>{rules.length}</small></h3>
     {rules.map((rule,i)=>{
       const skipped = rule.not_applicable || rule.outcome === 'not_applicable'
@@ -80,8 +80,8 @@ function Results({run}:{run:Run}) {
   </>
 }
 
-function Trace({run}:{run:Run}) {
-  const ops = run.op_trace ?? []
+function Trace({order}:{order:OrderReport}) {
+  const ops = order.op_trace ?? []
   return <>
     <h3>执行步骤 <small>{ops.length}</small></h3>
     {ops.map((op,i)=><div className="step" key={i}>
@@ -91,52 +91,52 @@ function Trace({run}:{run:Run}) {
     </div>)}
     {!ops.length && <Empty text="本次履约没有操作轨迹"/>}
     <h3>插件记录</h3>
-    {run.plugin_trace?.map((p,i)=><div className="step" key={i}>
+    {order.plugin_trace?.map((p,i)=><div className="step" key={i}>
       <div><strong>{p.plugin_id || p.extension_point}</strong><small>{p.op_id} {p.status} {p.calls != null && p.calls+' 次'}</small></div>
     </div>)}
-    {!run.plugin_trace?.length && <p className="muted">{run.plugin_trace ? '无插件执行' : '未记录插件轨迹'}</p>}
+    {!order.plugin_trace?.length && <p className="muted">{order.plugin_trace ? '无插件执行' : '未记录插件轨迹'}</p>}
   </>
 }
 
-function Exceptions({run}:{run:Run}) {
-  const errors = run.op_trace?.filter(op=>op.error) ?? []
-  if (!errors.length && !run.rejection_class && !run.error_kind && tone(run.status,run.acceptance_status)==='good' && !run.human_decision)
+function Exceptions({order}:{order:OrderReport}) {
+  const errors = order.op_trace?.filter(op=>op.error) ?? []
+  if (!errors.length && !order.rejection_class && !order.error_kind && tone(order.status,order.acceptance_status)==='good' && !order.human_decision)
     return <Empty text="本次履约无异常记录"/>
   return <>
     <h3>履约异常</h3>
-    <p className="explain">{run.rejection_class || run.error_kind || run.status}</p>
-    {run.error_reason && <p>{run.error_reason}</p>}
+    <p className="explain">{order.rejection_class || order.error_kind || order.status}</p>
+    {order.error_reason && <p>{order.error_reason}</p>}
     {errors.map((op,i)=><div key={i}><strong>{op.op_id}</strong><p>{op.error}</p></div>)}
-    {run.policy_decision != null && <pre>{JSON.stringify(run.policy_decision,null,2)}</pre>}
-    {run.human_decision && <pre>{JSON.stringify(run.human_decision,null,2)}</pre>}
+    {order.policy_decision != null && <pre>{JSON.stringify(order.policy_decision,null,2)}</pre>}
+    {order.human_decision && <pre>{JSON.stringify(order.human_decision,null,2)}</pre>}
   </>
 }
 
-export default function Evaluation({box,run,loading,error,refresh,openAsset,submit}:{
-  box?:Box; run?:Run; loading:boolean; error?:string; refresh:()=>void; openAsset:()=>void; submit:()=>void
+export default function Evaluation({box,order,loading,error,refresh,openAsset,submit}:{
+  box?:Box; order?:OrderReport; loading:boolean; error?:string; refresh:()=>void; openAsset:()=>void; submit:()=>void
 }) {
   const [tab,setTab] = useState(0)
   return <section className="panel evaluation" aria-label="任务履约评测">
     <div className="panel-head"><h2><ClipboardCheck/>任务履约评测</h2></div>
     <Tabs options={['评测结果','操作记录','异常记录']} current={tab} onChange={setTab}/>
-    <div className="list-scroll report" key={run?.task_run_id + '-' + tab}>
-      {box && <div className="run-header"><div><strong>{boxName(box)}</strong>{run && <Badge {...run}/>}</div>
-        <small title={run?.task_run_id}>{box.meta.display_name} {run && '· ' + dateTime(run.created_at)}</small>
+    <div className="list-scroll report" key={order?.order_id + '-' + tab}>
+      {box && <div className="order-header"><div><strong>{boxName(box)}</strong>{order && <Badge {...order}/>}</div>
+        <small title={order?.order_id}>{box.meta.display_name} {order && '· ' + dateTime(order.created_at)}</small>
       </div>}
       {error && <Empty error text={error}/>}
-      {run ? <>
-        {run.status === 'waiting_external' && <Decision run={run} refresh={refresh}/>}
-        {tab===0 ? <Results run={run}/> : tab===1 ? <Trace run={run}/> : <Exceptions run={run}/>}
+      {order ? <>
+        {order.status === 'waiting_external' && <Decision order={order} refresh={refresh}/>}
+        {tab===0 ? <Results order={order}/> : tab===1 ? <Trace order={order}/> : <Exceptions order={order}/>}
         <details className="facts"><summary>履约详情</summary>
-          <dl>{[['履约编号',run.task_run_id],['业务对象',run.subject_ref],['任务类型',run.intent],['发起来源',run.originator],
-            ['执行状态',run.status],['验收结论',run.acceptance_status]].map(([key,val])=>
+          <dl>{[['履约编号',order.order_id],['业务对象',order.subject_ref],['任务类型',order.intent],['发起来源',order.originator],
+            ['执行状态',order.status],['验收结论',order.acceptance_status]].map(([key,val])=>
               <div key={key}><dt>{key}</dt><dd>{val || '—'}</dd></div>)}</dl></details>
       </> : !error && <Empty text={loading ? '正在读取履约记录' : '暂无履约记录'}/>}
     </div>
     {box && <div className="report-actions">
-      {run?.artifact && <button className="secondary" onClick={openAsset}><FileBox size={16}/>查看履约资产<ArrowUpRight size={15}/></button>}
-      <button className={run?.artifact ? 'tool' : 'secondary'} disabled={!box.task_entries.length}
-        title={'提交至' + boxName(box)} onClick={submit}><Plus/>{!run?.artifact && '提交至' + boxName(box)}</button>
+      {order?.artifact && <button className="secondary" onClick={openAsset}><FileBox size={16}/>查看履约资产<ArrowUpRight size={15}/></button>}
+      <button className={order?.artifact ? 'tool' : 'secondary'} disabled={!box.task_entries.length}
+        title={'提交至' + boxName(box)} onClick={submit}><Plus/>{!order?.artifact && '提交至' + boxName(box)}</button>
     </div>}
   </section>
 }

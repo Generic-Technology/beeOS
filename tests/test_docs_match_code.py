@@ -329,7 +329,7 @@ PATH_TOKEN = re.compile(
 # 代码注释里它可能长在句子中间（`数学 score/total、语文 reading_score`），
 # 不加边界会把 `core/total` 切出来当成路径。
 CODE_PATH_TOKEN = re.compile(
-    r"(?<![\w.\-])(?:\.\./|\./)?(?:"
+    r"(?<![\w.\-])(?:\.\./|\./)*(?:"
     + "|".join(PATH_PREFIXES)
     + r")/[A-Za-z0-9_.\-/]+"
 )
@@ -993,7 +993,7 @@ def test_box_readme_counts_match_definition(box_dir: str) -> None:
 _LISTED_DIRS = ("core/", "runtime/", "scripts/", "docs/")
 
 # 清单行：`- \`xxx.py\` — 说明`（要求后面是破折号或行尾）
-# 不写成「段内所有反引号」：段里可能有「见 `runtime/models.py`」这种行内引用，
+# 不写成「段内所有反引号」：段里可能有「见 `runtime/execution/context.py`」这种行内引用，
 # 那是**引用**不是清单，混进来会误报。
 _LIST_ITEM = re.compile(r"^\s*-\s+`([^`\n]+\.(?:py|md|sh))`\s*(?:—|--|-|$)", re.M)
 

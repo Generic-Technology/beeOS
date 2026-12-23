@@ -40,7 +40,7 @@
 |---|---|
 | 对外契约的**版本化定义**（动作清单、请求 / 响应形状、错误语义） | 业务判据、盒子内部形状 |
 | **任务服务**：投料 / 过闸 / 查履约 / 回答升级 / 链计划（唯一真源） | 执行机制（那是 `runtime/` 的事） |
-| **调用方身份与授权**（`decided_by` 的真源） | 模型 provider（那是 `runtime/llm.py` 的事） |
+| **调用方身份与授权**（`decided_by` 的真源） | 模型 provider（那是 `runtime/support/llm.py` 的事） |
 | **幂等键语义** | 幂等台账的持久化实现（`runtime/service.py` 写 PostgreSQL 五张表） |
 | **适配器**：CLI / HTTP / MCP | 目标对象的写权限闸（那是盒内 op 的事） |
 
@@ -53,8 +53,8 @@
 | `list_boxes` | 有哪些盒、每只盒能接什么任务 |
 | `box_manifest` | 一只盒的完整自描述（输入 / 产出 / 判据 / 例外） |
 | `check_intake` | **只过契约闸，不执行**——投料前先验形状 |
-| `submit_task` | 提交一次履约，返回 `task_run_id` + `status=queued` |
-| `get_run` | 查一次履约的状态、产出、验收结论、执行轨迹 |
+| `submit_task` | 提交任务，返回 `task_id` 和已开立的履约单号 `order_id` |
+| `get_order_report` | 按 `order_id` 查履约状态、产出、验收结论和执行轨迹 |
 | `submit_decision` | 回答一次升级（**身份由认证确定**，不由请求体来） |
 | `get_chain` | 看链历史（只读） |
 | `advance_chain` | 驱动链前进（编排层职责） |

@@ -7,7 +7,7 @@
 `biz_id`、`subject_kind` 来自 `biz_type`（`runtime/persistence/read_model.py`）。
 `TaskDef` 上的 `subject_ref_field` / `subject_ref_from_result` /
 `subject_ref_subfield` / `subject_kind` 仍是盒子声明，由装配与体检守卫
-（`core/internal/validation.py::check_subject_ref`、`runtime/box_health.py`）核对；
+（`core/internal/validation.py::check_subject_ref`、`runtime/support/box_health.py`）核对；
 运行时不再从投料或产出里二次抽取。
 
 这组守卫盯三件事：
@@ -67,7 +67,7 @@ def _read_model(service):
 
 def _unnotified_runner():
     """夹具盒的「没通知」变体：验收不通过 → rejected"""
-    from runtime.runner import HandlerRunner
+    from runtime.execution.runner import HandlerRunner
     from tests.fixtures.sample_box.runner import SAMPLE_HANDLERS
 
     def _notify(input_data):
@@ -169,18 +169,18 @@ class TestTheRefIsRecordedAndFindable:
         """`subject_ref` 在模型层就声明成 `Optional[str]`——那是真正的防线"""
         import typing
 
-        from runtime.models import TaskRunIdentity
+        from runtime.execution.context import ExecutionContext
 
-        ann = TaskRunIdentity.model_fields["subject_ref"].annotation
+        ann = ExecutionContext.model_fields["subject_ref"].annotation
         assert ann == typing.Optional[str], (
-            f"TaskRunIdentity.subject_ref 的注解是 {ann}，"
+            f"ExecutionContext.subject_ref 的注解是 {ann}，"
             f"应该是 Optional[str]——放宽它，整份对象就能进记录了"
         )
 
     @requires_pg
     def test_the_ref_lands_in_the_record(self, pg_service):
         result = _intake(pg_service, "REQ-2026-003")
-        run = _read_model(pg_service).get_run_record(result["order"]["order_id"])
+        run = _read_model(pg_service).get_order_record(result["order"]["order_id"])
         assert run["subject_ref"] == "REQ-2026-003", (
             f"记录里的 subject_ref 是 {run['subject_ref']!r}"
         )
@@ -217,7 +217,7 @@ class TestTheRefIsRecordedAndFindable:
         )
         _intake(pg_service, "REQ-2026-999", sample_id="S-other")
 
-        records = _read_model(pg_service).list_run_records()
+        records = _read_model(pg_service).list_order_records()
         mine = [r for r in records if r["subject_ref"] == "REQ-2026-003"]
         assert len(mine) == 2, f"同单元的履约只查到 {len(mine)} 条"
         assert all(r["subject_ref"] == "REQ-2026-003" for r in mine)
@@ -246,11 +246,11 @@ class TestTheRefIsRecordedAndFindable:
             monkeypatch.setitem(trigger_mod.RUNNER_REGISTRY, BOX_ID, RUNNER)
 
         read_model = _read_model(pg_service)
-        everything = read_model.list_run_records(box_id=BOX_ID)
-        gated = read_model.list_run_records(box_id=BOX_ID, accepted_only=True)
+        everything = read_model.list_order_records(box_id=BOX_ID)
+        gated = read_model.list_order_records(box_id=BOX_ID, accepted_only=True)
         assert everything, "连不带过滤的都查不到——subject_ref 索引本身坏了"
-        assert {r["task_run_id"] for r in gated} <= {
-            r["task_run_id"] for r in everything
+        assert {r["order_id"] for r in gated} <= {
+            r["order_id"] for r in everything
         }, "加了过滤反而多出了记录"
         assert all(r["acceptance_status"] == "accepted" for r in gated), (
             f"过滤后混进了没验过的：{[r['acceptance_status'] for r in gated]}"
@@ -276,7 +276,7 @@ class TestTheKindIsDeclared:
     @requires_pg
     def test_the_kind_lands_in_the_record(self, pg_service):
         result = _intake(pg_service, "REQ-1", biz_type="requirement")
-        run = _read_model(pg_service).get_run_record(result["order"]["order_id"])
+        run = _read_model(pg_service).get_order_record(result["order"]["order_id"])
         assert run["subject_kind"] == "requirement", (
             f"记录里的 subject_kind 是 {run['subject_kind']!r}"
         )
@@ -290,7 +290,7 @@ class TestTheKindIsDeclared:
         _intake(pg_service, "OPS-1", biz_type="ops_event", sample_id="S-ops")
 
         read_model = _read_model(pg_service)
-        records = read_model.list_run_records(box_id=BOX_ID)
+        records = read_model.list_order_records(box_id=BOX_ID)
         assert len(records) == 2
         assert sorted(r["subject_kind"] for r in records) == [
             "ops_event",

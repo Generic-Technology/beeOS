@@ -50,9 +50,9 @@ from core.internal.validation import (
 # 装配器原来判「上一跳的 output == 下一跳的 input」——**字符串相等**。
 # 那比运行时严：
 #
-# - 运行时下一跳收到的是上一跳的**整个产出**（`runtime/executor.py`
+# - 运行时下一跳收到的是上一跳的**整个产出**（`runtime/execution/executor.py`
 #   的 `op_input = dict(op_output)`），
-# - 而契约校验只查 schema **声明过的**字段（`runtime/contract.py`
+# - 而契约校验只查 schema **声明过的**字段（`runtime/support/validation.py`
 #   的 `validate_payload` 遍历 `schema.fields`），
 # - 所以「上一跳多吐几个字段」在运行时**完全合法**。
 #

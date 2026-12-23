@@ -202,14 +202,14 @@ class TestEndToEnd:
         _run_sample(pg_service, "MET-1")
         read_model = _read_model(pg_service)
 
-        rec = read_model.list_run_records(box_id=SAMPLE, limit=1)[0]
+        rec = read_model.list_order_records(box_id=SAMPLE, limit=1)[0]
         assert rec["observed"], "observed 没落盘"
         assert rec["observed"]["sample_state"] == "resolved"
         assert rec["observed"]["notified"] is True
         assert rec["error_kind"] is None
         assert rec["duration_ms"] >= 0
 
-        records = read_model.list_run_records(box_id=SAMPLE)
+        records = read_model.list_order_records(box_id=SAMPLE)
         r = next(x for x in box_metrics_readings(SAMPLE, records)
                  if x["name"] == "sample_pass_rate")
         assert r["actual"] == pytest.approx(100.0)
@@ -220,7 +220,7 @@ class TestEndToEnd:
         for i in range(2):
             _run_sample(pg_service, f"MET-{i}")
         read_model = _read_model(pg_service)
-        records = read_model.list_run_records(box_id=SAMPLE)
+        records = read_model.list_order_records(box_id=SAMPLE)
         r = next(x for x in box_metrics_readings(SAMPLE, records)
                  if x["name"] == "sample_pass_rate")
         assert r["sample_size"] == 2

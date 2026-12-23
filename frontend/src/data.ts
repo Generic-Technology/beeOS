@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
-import type { Box, Dashboard, Run, Task } from './types'
+import type { Box, Dashboard, OrderReport, Task } from './types'
+
+export function orderReportUrl(orderId: string) {
+  return '/api/orders/' + encodeURIComponent(orderId) + '/report'
+}
 
 export async function json<T>(url: string, options?: RequestInit): Promise<T> {
   const response = await fetch(url, options)
@@ -41,7 +45,18 @@ export type Selection = {
   task?: string
   kind?: string
   box?: string
-  run?: string
+  order?: string
+}
+
+// Upgrade bookmarks in place so Back returns to the preceding page.
+export function normalizeOrderUrl() {
+  const url = new URL(location.href)
+  const query = url.searchParams
+  const legacy = query.get('run')
+  if (legacy === null) return
+  if (legacy && !query.get('order')) query.set('order', legacy)
+  query.delete('run')
+  history.replaceState(history.state, '', url)
 }
 
 function selection(): Selection {
@@ -50,14 +65,17 @@ function selection(): Selection {
     task: query.get('task') || undefined,
     kind: query.get('kind') || undefined,
     box: query.get('box') || undefined,
-    run: query.get('run') || undefined,
+    order: query.get('order') || undefined,
   }
 }
 
 export function useSelection() {
   const [value, setValue] = useState(selection)
   useEffect(() => {
-    const pop = () => setValue(selection())
+    const pop = () => {
+      normalizeOrderUrl()
+      setValue(selection())
+    }
     window.addEventListener('popstate', pop)
     return () => window.removeEventListener('popstate', pop)
   }, [])
@@ -70,8 +88,8 @@ export function useSelection() {
   return [value, navigate] as const
 }
 
-export function inTask(run: Run, task: Task) {
-  return (run.subject_ref || '') === task.ref && (run.subject_kind || '') === task.kind
+export function inTask(order: OrderReport, task: Task) {
+  return (order.subject_ref || '') === task.ref && (order.subject_kind || '') === task.kind
 }
 
 export function project(data: Dashboard, route: Selection) {
@@ -81,10 +99,10 @@ export function project(data: Dashboard, route: Selection) {
   const boxes: Box[] = []
   for (const box of data.box_stats) {
     const sample = task?.boxes.find(b => b.box_id === box.box_id)
-    if (!task || sample) boxes.push({ ...box, task_run: sample ?? null })
+    if (!task || sample) boxes.push({ ...box, order: sample ?? null })
   }
-  const time = (b: Box) => b.task_run?.at || b.last_run_at || ''
+  const time = (b: Box) => b.order?.at || b.last_order_at || ''
   const box = boxes.find(b => b.box_id === route.box) ?? [...boxes].sort((a,b) => time(b).localeCompare(time(a)))[0]
-  const runId = (box && box.box_id === route.box ? route.run : undefined) || box?.task_run?.task_run_id || box?.last_run_id || undefined
-  return { task, tasks, boxes, box, runId }
+  const orderId = route.order || box?.order?.order_id || box?.last_order_id || undefined
+  return { task, tasks, boxes, box, orderId }
 }

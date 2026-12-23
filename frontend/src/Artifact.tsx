@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, Copy, Download, FileText, X } from 'lucide-react'
-import { boxName, stateText, type Box, type Run } from './types'
+import { boxName, stateText, type Box, type OrderReport } from './types'
 import './artifact.css'
 
 interface Props {
-  run: Run
+  order: OrderReport
   box: Box
   onClose: () => void
 }
@@ -143,13 +143,13 @@ const views: Record<string, typeof Receipt> = {
   receipt: Receipt, math_review: MathReview, flow_graph: Requirements, ddd_design: Design,
 }
 
-export default function Artifact({ run, box, onClose }: Props) {
+export default function Artifact({ order, box, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
-  const [view, setView] = useState(run.artifact_view ?? '')
+  const [view, setView] = useState(order.artifact_view ?? '')
   const [raw, setRaw] = useState(false)
   const [copy, setCopy] = useState('')
-  const data = run.artifact
-  const truncated = run.artifact_truncated || data?._truncated === true
+  const data = order.artifact
+  const truncated = order.artifact_truncated || data?._truncated === true
   const Preview = Object.hasOwn(views, view) ? views[view] : undefined
   const json = JSON.stringify(data, null, 2)
 
@@ -160,14 +160,14 @@ export default function Artifact({ run, box, onClose }: Props) {
   }, [])
 
   useEffect(() => {
-    if (run.artifact_view) return
+    if (order.artifact_view) return
     const controller = new AbortController()
     fetch('/api/boxes/' + encodeURIComponent(box.box_id), { signal: controller.signal })
       .then(response => response.json())
       .then(manifest => setView(manifest.produces?.view || 'generic'))
       .catch(() => { if (!controller.signal.aborted) setView('generic') })
     return () => controller.abort()
-  }, [box.box_id, run.artifact_view])
+  }, [box.box_id, order.artifact_view])
 
   async function copyJson() {
     try {
@@ -183,7 +183,7 @@ export default function Artifact({ run, box, onClose }: Props) {
     const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }))
     const link = document.createElement('a')
     link.href = url
-    link.download = box.box_id + '-' + run.task_run_id + '.json'
+    link.download = box.box_id + '-' + order.order_id + '.json'
     link.click()
     setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
@@ -196,8 +196,8 @@ export default function Artifact({ run, box, onClose }: Props) {
       <button type="button" aria-label="关闭" title="关闭" onClick={onClose}><X size={18} /></button>
     </header>
     <div className="art-meta">
-      <span>{stateText(run.status, run.acceptance_status)} · {box.box_context.produces.type}</span>
-      <small>{run.task_run_id}</small>
+      <span>{stateText(order.status, order.acceptance_status)} · {box.box_context.produces.type}</span>
+      <small>{order.order_id}</small>
     </div>
     {data && !truncated && <div className="art-tools">
       {Preview && <button type="button" aria-pressed={!raw} onClick={() => setRaw(false)}>预览</button>}
@@ -207,7 +207,7 @@ export default function Artifact({ run, box, onClose }: Props) {
       <button type="button" aria-label="下载 JSON" title="下载 JSON" onClick={download}><Download size={16} /></button>
     </div>}
     <div className="art-body" key={raw ? 'raw' : view}>
-      {run.rejection_class && <p className="art-warning">拒绝原因　{run.rejection_class}</p>}
+      {order.rejection_class && <p className="art-warning">拒绝原因　{order.rejection_class}</p>}
       {truncated ? <p className="art-warning">产物已超出存储上限，记录不完整，无法下载。</p>
         : !data ? <p>本次履约没有保存产物。</p>
         : raw || !Preview ? <pre>{json}</pre>

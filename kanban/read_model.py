@@ -66,9 +66,7 @@ def _task_payload(
         return None
 
     latest_by_box: dict[str, dict[str, Any]] = {}
-    run_counts: dict[str, int] = {}
-    for record in task_records:
-        run_counts[record["box_id"]] = run_counts.get(record["box_id"], 0) + 1
+    order_counts = Counter(record["box_id"] for record in task_records)
     for record in sorted(task_records, key=lambda r: r.get("created_at") or ""):
         latest_by_box[record["box_id"]] = record
 
@@ -81,10 +79,10 @@ def _task_payload(
                 "status": record.get("status"),
                 "acceptance_status": record.get("acceptance_status"),
                 "at": record.get("created_at"),
-                "task_run_id": record.get("task_run_id"),
+                "order_id": record.get("order_id"),
                 "task_item_id": record.get("task_item_id"),
                 "item_key": record.get("item_key"),
-                "runs": run_counts.get(bid, 1),
+                "order_count": order_counts[bid],
             }
         )
     boxes.sort(key=lambda b: b.get("at") or "")
@@ -104,7 +102,7 @@ def _task_payload(
         "task_type": task.get("task_type"),
         "task_status": task.get("task_status"),
         "label": task.get("task_name") or task["biz_id"],
-        "runs": len(task_records),
+        "order_count": len(task_records),
         "boxes": boxes,
         "items": items,
         "failed": failed,
@@ -129,7 +127,7 @@ def build_dashboard(
     """
     all_boxes = sorted(registered_box_ids())
     registered = set(all_boxes)
-    all_records = read_model.list_run_records(box_ids=registered)
+    all_records = read_model.list_order_records(box_ids=registered)
 
     scope_records = (
         [r for r in all_records if r["box_id"] == box_filter]
@@ -179,7 +177,7 @@ def build_dashboard(
         ]
     else:
         target_boxes = all_boxes
-    task_box_runs = {
+    task_box_orders = {
         b["box_id"]: b for b in (selected_task["boxes"] if selected_task else [])
     }
     for b in target_boxes:
@@ -193,7 +191,7 @@ def build_dashboard(
         )
         b_rate = f"{b_accepted / b_total * 100:.1f}%" if b_total > 0 else "0.0%"
         latest = b_records[0] if b_records else None
-        tr = task_box_runs.get(b)
+        order = task_box_orders.get(b)
         box_stats.append(
             {
                 "box_id": b,
@@ -203,21 +201,21 @@ def build_dashboard(
                 "accepted": b_accepted,
                 "rejected": b_rejected,
                 "acceptance_rate": b_rate,
-                "last_run_at": latest.get("created_at") if latest else None,
-                "last_run_status": (
+                "last_order_at": latest.get("created_at") if latest else None,
+                "last_order_status": latest.get("status") if latest else None,
+                "last_order_acceptance_status": (
                     latest.get("acceptance_status") if latest else None
                 ),
-                "last_run_state": latest.get("status") if latest else None,
-                "last_run_id": latest.get("task_run_id") if latest else None,
-                "task_run": (
+                "last_order_id": latest.get("order_id") if latest else None,
+                "order": (
                     {
-                        "task_run_id": tr.get("task_run_id"),
-                        "status": tr.get("status"),
-                        "acceptance_status": tr.get("acceptance_status"),
-                        "at": tr.get("at"),
-                        "runs": tr.get("runs"),
+                        "order_id": order.get("order_id"),
+                        "status": order.get("status"),
+                        "acceptance_status": order.get("acceptance_status"),
+                        "at": order.get("at"),
+                        "order_count": order.get("order_count"),
                     }
-                    if tr
+                    if order
                     else None
                 ),
                 "task_entries": list_task_entries(b),
@@ -241,12 +239,12 @@ def build_dashboard(
     for b in target_boxes:
         latest = None
         if selected_task:
-            tr = task_box_runs.get(b)
-            if tr and tr.get("task_run_id"):
+            order = task_box_orders.get(b)
+            if order and order.get("order_id"):
                 latest = next(
                     (
                         r for r in all_records
-                        if r.get("task_run_id") == tr["task_run_id"]
+                        if r.get("order_id") == order["order_id"]
                     ),
                     None,
                 )
@@ -260,7 +258,7 @@ def build_dashboard(
             {
                 "box_id": b,
                 "display_name": (box_meta(b) or {}).get("display_name") or b,
-                "task_run_id": latest.get("task_run_id"),
+                "order_id": latest.get("order_id"),
                 "status": latest.get("status"),
                 "acceptance_status": latest.get("acceptance_status"),
                 "at": latest.get("created_at"),

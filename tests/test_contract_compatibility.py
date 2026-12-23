@@ -2,7 +2,7 @@ import pytest
 
 from core.contract import COMPATIBLE, INCOMPATIBLE, check_schema_compatibility
 from core.models import FieldDef, SchemaDef
-from runtime.contract import validate_payload
+from runtime.support.validation import validate_payload
 
 
 @pytest.mark.parametrize("container", ["root", "object", "array", "ref"])

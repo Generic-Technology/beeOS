@@ -25,7 +25,7 @@ from core.plugins import (
     freeze_plugin_context,
 )
 from kanban import trigger as trig
-from runtime.plugins import EXTENSION_VERIFY
+from runtime.plugins.engine import EXTENSION_VERIFY
 from tests.fixtures.sample_box import get_beeline as get_sample_beeline
 from tests.fixtures.sample_box import get_definition as get_sample_definition
 from tests.fixtures.sample_box.runner import RUNNER as SAMPLE_RUNNER
@@ -67,7 +67,7 @@ def run_box(pg_service):
         read_model = RuntimeReadModel(
             pg_service.database, pg_service.artifact_store
         )
-        record = read_model.get_run_record(result["order"]["order_id"])
+        record = read_model.get_order_record(result["order"]["order_id"])
         return result, record
 
     return _run
@@ -79,7 +79,7 @@ def mount_verify_box(plugin_registry, monkeypatch, sample_box_registered):
 
     返回一个 `mount(impl)`：把指定的插件实现挂进冻结快照，返回定义。
     """
-    import runtime.queen  # noqa: F401
+    import runtime.plugins.queen  # noqa: F401
 
     plugin_registry.register_plugin_type(
         PluginType(
@@ -245,7 +245,7 @@ class TestBoxVerifyHook:
 
 class TestVerdictContract:
     def test_a_verdict_must_be_none_or_a_problems_dict(self, plugin_registry):
-        from runtime.plugins import PluginContractError, check_return
+        from runtime.plugins.engine import PluginContractError, check_return
 
         point = ExtensionPoint(
             id="v", host_kinds=("box",), return_contract="verdict"
@@ -312,7 +312,7 @@ class TestBusinessCanRegisterItsOwnPlugin:
 class TestSnapshotIsReallyFrozen:
     def test_the_snapshot_cannot_be_mutated(self):
         """**装配后的快照改不动**——那才是「冻结」"""
-        import runtime.queen  # noqa: F401  # 登记 queen.escalation 实现
+        import runtime.plugins.queen  # noqa: F401  # 登记 queen.escalation 实现
 
         ctx = freeze_plugin_context()
         with pytest.raises(TypeError):
@@ -356,7 +356,7 @@ class TestFailClosed:
 class TestVerdictContractIsStrict:
     def test_non_string_problems_are_refused(self):
         """`problems` 的元素必须是**能直接读懂的字符串**"""
-        from runtime.plugins import PluginContractError, check_return
+        from runtime.plugins.engine import PluginContractError, check_return
 
         point = ExtensionPoint(
             id="v", host_kinds=("box",), return_contract="verdict"
@@ -368,7 +368,7 @@ class TestVerdictContractIsStrict:
 
     def test_extra_keys_are_refused(self):
         """**不许有多余的键**（仓里「未知字段当场报错」那条纪律）"""
-        from runtime.plugins import PluginContractError, check_return
+        from runtime.plugins.engine import PluginContractError, check_return
 
         point = ExtensionPoint(
             id="v", host_kinds=("box",), return_contract="verdict"
@@ -420,7 +420,7 @@ class TestAnEmptyVerdictIsNotAPass:
     """**空清单不许冒充「通过」**——通过只有一种写法：返回 None"""
 
     def test_an_empty_problem_list_is_refused(self):
-        from runtime.plugins import PluginContractError, check_return
+        from runtime.plugins.engine import PluginContractError, check_return
         from core.plugins import ExtensionPoint
 
         point = ExtensionPoint(

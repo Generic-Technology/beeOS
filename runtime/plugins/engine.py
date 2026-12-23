@@ -1,5 +1,5 @@
 """
-runtime.plugins - 插件执行机制
+runtime.plugins.engine - 插件执行机制
 
 core 定**协议**，runtime 真的把插件**调起来**。
 
@@ -8,7 +8,7 @@ core 定**协议**，runtime 真的把插件**调起来**。
 | 层 | 装什么 |
 | --- | --- |
 | `core/internal/plugins.py` | 协议形状、注册表、**校验**（装配期用） |
-| `runtime/plugins.py` | **扩展点钩子**（runtime 留的口子）、**调用接口**、失败处理 |
+| `runtime/plugins/engine.py` | **扩展点钩子**（runtime 留的口子）、**调用接口**、失败处理 |
 | `boxes/*` | 业务插件类型、参数模型、实现 |
 
 ## 三条纪律（机制层面的，不是约定层面的）
@@ -21,7 +21,7 @@ core 定**协议**，runtime 真的把插件**调起来**。
    要管住那些得靠进程隔离，那是能力层的事。*
 2. **插件只能返回扩展点约定的东西**（`return_contract`）——
    决策类钩子必须返回一个带 `decision` 键的 dict，
-   不是光一个词（理由、命中的规则、用不上的规则都在里面，见 `runtime/queen.py`）。
+   不是光一个词（理由、命中的规则、用不上的规则都在里面，见 `runtime/plugins/queen.py`）。
 3. **插件失败 → 履约中止，不降级**。
    状态**按失败发生的阶段**落（链途中 / 链走完之后），
    而且失败**必须落盘**——只在内存里抛一下，等于没发生过。
@@ -40,12 +40,12 @@ from core.internal.plugins import (
     PluginContext,
     register_extension_point,
 )
-from runtime.models import (
+from runtime.execution.context import (
     ALL_DECISIONS,
     ALLOWED_TRANSITIONS,
     PluginExecution,
-    TaskRun,
-    TaskRunStatus,
+    ExecutionContext,
+    ExecutionStatus,
 )
 
 
@@ -114,7 +114,7 @@ def register_runtime_extension_points() -> None:
             return_required_fields=(
                 "decision", "reason", "triggered_rule", "unusable_rules",
             ),
-            # **决策词表的唯一真源在 runtime/models.py**——
+            # **决策词表的唯一真源在 runtime/execution/context.py**——
             # 这里只引用它，不另抄一份。
             decision_values=ALL_DECISIONS,
             summary="产出验收失败、且例外要求升级时的决策点",
@@ -396,7 +396,7 @@ _STATUS_SEVERITY = {"completed": 0, "rejected": 1, "failed": 2}
 
 
 def record_plugin_execution(
-    task_run: TaskRun,
+    execution: ExecutionContext,
     *,
     plugin_id: str,
     extension_point: str,
@@ -406,7 +406,7 @@ def record_plugin_execution(
     error_kind: Optional[str] = None,
     op_id: Optional[str] = None,
 ) -> PluginExecution:
-    """把插件的**执行事实**记进 task run
+    """把插件的**执行事实**记进 execution
 
     **一跳一个插件一条**：同一个插件被调多次（`per_attempt` 的插件
     每次尝试都调）时，`calls` 累加，`status` 取**最坏的那次**。
@@ -426,7 +426,7 @@ def record_plugin_execution(
             f"插件执行状态不认识：{status!r}"
             f"（只能是 {sorted(_STATUS_SEVERITY)}）"
         )
-    for fact in task_run.plugin_trace:
+    for fact in execution.plugin_trace:
         if (
             fact.op_id == op_id
             and fact.id == plugin_id
@@ -451,7 +451,7 @@ def record_plugin_execution(
         error_kind=error_kind,
         op_id=op_id,
     )
-    task_run.plugin_trace.append(fact)
+    execution.plugin_trace.append(fact)
     return fact
 
 
@@ -664,7 +664,7 @@ def call_around_plugins(
 
 
 def abort_on_plugin_failure(
-    task_run: TaskRun,
+    execution: ExecutionContext,
     failure: PluginFailure,
     *,
     leaves_artifact: bool = False,
@@ -683,7 +683,7 @@ def abort_on_plugin_failure(
     只在内存里抛一下 = 等于没发生过。
     """
     reason = str(failure)
-    task_run.event_log.append(
+    execution.event_log.append(
         event="plugin_failure",
         detail={
             "plugin_id": failure.plugin_id,
@@ -692,24 +692,24 @@ def abort_on_plugin_failure(
         },
     )
 
-    current = task_run.status
-    if current == TaskRunStatus.COMPLETED:
-        target = TaskRunStatus.FAILED
-    elif current == TaskRunStatus.RUNNING:
+    current = execution.status
+    if current == ExecutionStatus.COMPLETED:
+        target = ExecutionStatus.FAILED
+    elif current == ExecutionStatus.RUNNING:
         target = (
-            TaskRunStatus.PARTIALLY_COMPLETED
+            ExecutionStatus.PARTIALLY_COMPLETED
             if leaves_artifact
-            else TaskRunStatus.FAILED
+            else ExecutionStatus.FAILED
         )
     else:
         # **状态机不允许改，就不硬改**——
-        # 硬转会抛 `illegal task run transition`，
+        # 硬转会抛 `illegal execution transition`，
         # 而那时失败已经落盘了，读者至少看得见发生过什么。
         return
 
     if target not in ALLOWED_TRANSITIONS.get(current, set()):
         return
-    task_run.transition_to(target, reason=reason)
+    execution.transition_to(target, reason=reason)
 
 
 # ============================================================
@@ -777,7 +777,7 @@ def merge_patch(
       （那是**业务插件自己声明**的范围——机制只负责执行这条声明）
     - 不许往不是 list 的字段追加（那就不是「追加」，是「改」）
 
-    **合并后要重新过形状闸**：那是 `runtime/finalize.py` 的活
+    **合并后要重新过形状闸**：那是 `runtime/acceptance/finalize.py` 的活
     （盒级形状闸在整条链跑完之后验最终产出 ✓）。
     """
     if not patch:

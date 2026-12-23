@@ -1,5 +1,5 @@
 """
-runtime.contract - 投料契约校验（Structural Contract Gate）
+runtime.support.validation - 投料契约校验（Structural Contract Gate）
 
 按 [beebox-design.md §3.4] 实现履约前第一道闸：
 

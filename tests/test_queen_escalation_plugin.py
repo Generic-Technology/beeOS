@@ -29,8 +29,8 @@ from core.plugins import (
     check_plugin_spec,
 )
 from kanban.trigger import BOX_REGISTRY, PLUGIN_CONTEXT_REGISTRY
-from runtime.plugins import EXTENSION_ESCALATE, call_plugins
-from runtime.queen import decide_escalation, queen_escalation_plugin
+from runtime.plugins.engine import EXTENSION_ESCALATE, call_plugins
+from runtime.plugins.queen import decide_escalation, queen_escalation_plugin
 
 
 # ============================================================
@@ -149,7 +149,7 @@ class TestBehaviourUnchanged:
         「升级 = 交给人」是 runtime 的默认口径，
         不许自己决定不升级。
         """
-        from runtime.queen import default_escalation_decision
+        from runtime.plugins.queen import default_escalation_decision
 
         without_plugin = default_escalation_decision()
         with_empty_rules = queen_escalation_plugin(

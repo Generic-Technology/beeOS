@@ -1,5 +1,5 @@
 """
-runtime.executor - 进程内 beeline executor
+runtime.execution.executor - 进程内 beeline executor
 
 按 [beebox-design.md §3.4.3 + §3.4.4] 实现：
 - 起点 operation（input_from=external）
@@ -14,8 +14,8 @@ PoC 2 范围：
 - COMPENSATING 状态下一轮（等反向 op 的设计定下来）
 
 执行流程：
-1. create_task_run → status=triggered
-2. executor.execute(task_run, beeline, input) → 转移 status=running
+1. create_execution_context → status=triggered
+2. executor.execute(execution, beeline, input) → 转移 status=running
 3. 找 start op（input_from=external）
 4. 循环：
    a. 执行 current_op（mock runner）
@@ -33,11 +33,11 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Optional
 
 from core.beeline import Beeline, NextRef, Operation
-from runtime.contract import validate_payload
-from runtime.llm import LLMError, LLMParseError
+from runtime.support.validation import validate_payload
+from runtime.support.llm import LLMError, LLMParseError
 from core.beebox import PluginContext
-from runtime.models import OperationRecord, TaskRun, TaskRunStatus
-from runtime.plugins import (
+from runtime.execution.context import OperationRecord, ExecutionContext, ExecutionStatus
+from runtime.plugins.engine import (
     record_plugin_execution,
     EXTENSION_OP_AFTER,
     EXTENSION_OP_AROUND,
@@ -51,13 +51,13 @@ from runtime.plugins import (
     merge_patch,
     verdict_problems,
 )
-from runtime.runner import HandlerRunner
+from runtime.execution.runner import HandlerRunner
 
 
 #: 同一个 op 最多试几次（**含**第一次）
 #:
 #: **为什么是 3**：LLM 客户端自己已经做了 3 次传输级重试
-#: （`runtime/llm.py` 的指数退避），能走到这里的已经是
+#: （`runtime/support/llm.py` 的指数退避），能走到这里的已经是
 #: 「传输层救不回来」的了。再给 2 次**整跳**的机会，是给
 #: 「上游刚好在重启」这种长窗口故障留的余量。
 #:
@@ -66,7 +66,7 @@ from runtime.runner import HandlerRunner
 MAX_OP_ATTEMPTS = 3
 
 
-def _succeeded_handlers(task_run: TaskRun) -> list[OperationRecord]:
+def _succeeded_handlers(execution: ExecutionContext) -> list[OperationRecord]:
     """**handler 真的跑成了**的 op（与「这一跳的结论」分开）
 
     **为什么不能只看 status == "completed"**：
@@ -76,7 +76,7 @@ def _succeeded_handlers(task_run: TaskRun) -> list[OperationRecord]:
     履约落 `failed` 而不是 `partially_completed` ✗
     （读者以为什么都没留下，而库里已经多了一条）。
     """
-    return [r for r in task_run.operations.values() if r.handler_succeeded]
+    return [r for r in execution.operations.values() if r.handler_succeeded]
 
 
 class _StepBudget:
@@ -116,7 +116,7 @@ def _child_deadline(
 
 
 def _end_unfinished(
-    task_run: TaskRun, beeline: Beeline, reason: str,
+    execution: ExecutionContext, beeline: Beeline, reason: str,
 ) -> None:
     """链没走完 → **失败** 还是 **部分完成**？
 
@@ -138,19 +138,19 @@ def _end_unfinished(
     可**现场确实有残留** ✓（见 `_succeeded_handlers`）。
     """
     left = [
-        r for r in _succeeded_handlers(task_run)
+        r for r in _succeeded_handlers(execution)
         if _leaves_artifact(beeline, r.op_id)
     ]
     if left:
-        task_run.transition_to(
-            TaskRunStatus.PARTIALLY_COMPLETED,
+        execution.transition_to(
+            ExecutionStatus.PARTIALLY_COMPLETED,
             reason=(
                 f"{reason}；但 {'、'.join(r.op_id for r in left)} "
                 "已经留下了东西（现场有残留）"
             ),
         )
     else:
-        task_run.transition_to(TaskRunStatus.FAILED, reason=reason)
+        execution.transition_to(ExecutionStatus.FAILED, reason=reason)
 
 
 def _leaves_artifact(beeline: Beeline, op_id: str) -> bool:
@@ -159,14 +159,14 @@ def _leaves_artifact(beeline: Beeline, op_id: str) -> bool:
     return bool(op is not None and op.leaves_artifact)
 
 
-def _any_leaves_artifact(task_run: TaskRun, beeline: Beeline) -> bool:
+def _any_leaves_artifact(execution: ExecutionContext, beeline: Beeline) -> bool:
     """已经跑完的跳里，有没有哪一跳声明了「留下了东西」
 
     **判的是声明，不是事实**（与 `_end_unfinished` 同一口径），
     而且按 **handler 跑成了没有**判（不是按这一跳的结论）✓。
     """
     return any(
-        _leaves_artifact(beeline, r.op_id) for r in _succeeded_handlers(task_run)
+        _leaves_artifact(beeline, r.op_id) for r in _succeeded_handlers(execution)
     )
 
 
@@ -200,7 +200,7 @@ def _budget_exhausted(deadline: Optional[float]) -> bool:
 
 
 def _mark_op_failed(
-    task_run: TaskRun,
+    execution: ExecutionContext,
     op: Operation,
     error: str,
     *,
@@ -213,7 +213,7 @@ def _mark_op_failed(
     那时记录若还写着 `completed`，读者看到的轨迹就跟履约的结论对不上：
     「履约说这一跳没成，记录说它成了」。
     """
-    record = task_run.operations.get(op.op_id)
+    record = execution.operations.get(op.op_id)
     if record is None:
         return
     if record.status == "failed":
@@ -222,7 +222,7 @@ def _mark_op_failed(
     record.finished_at = datetime.now(timezone.utc)
     record.error = error
     record.error_kind = error_kind
-    task_run.event_log.append(
+    execution.event_log.append(
         event="op_finish",
         op_id=op.op_id,
         detail={"status": "failed", "error": error, "error_kind": error_kind},
@@ -230,7 +230,7 @@ def _mark_op_failed(
 
 
 def _note_budget_exceeded(
-    task_run: TaskRun,
+    execution: ExecutionContext,
     op: Operation,
     call_started: float,
     deadline: Optional[float],
@@ -246,7 +246,7 @@ def _note_budget_exceeded(
     elapsed = time.monotonic() - call_started
     if elapsed <= (deadline - call_started):
         return
-    task_run.event_log.append(
+    execution.event_log.append(
         event="op_budget_exceeded",
         op_id=op.op_id,
         detail={
@@ -380,7 +380,7 @@ class BeelineExecutor:
     用法：
         # runner 由盒子自己提供（boxes/*/runner.py 里的 RUNNER）
         executor = BeelineExecutor(runner=some_box.RUNNER)
-        task_run = executor.execute(task_run, beeline, input_data)
+        execution = executor.execute(execution, beeline, input_data)
 
     runner 是**必填**且必须由调用方（编排层）按 box_id 取。
     内核不兜底一张「什么都认识」的表：以前它兜底过，那张表里塞了
@@ -433,7 +433,7 @@ class BeelineExecutor:
 
     def _run_op_hooks(
         self,
-        task_run: TaskRun,
+        execution: ExecutionContext,
         op: Operation,
         point_id: str,
         view: dict[str, Any],
@@ -467,7 +467,7 @@ class BeelineExecutor:
             # **插件自己坏了** → 留痕（reader 要能分开「闸说不行」与「闸崩了」）
             for b in bindings:
                 record_plugin_execution(
-                    task_run,
+                    execution,
                     plugin_id=b.id,
                     extension_point=point_id,
                     granularity=point.granularity,
@@ -483,7 +483,7 @@ class BeelineExecutor:
                 # **闸说不行**（不是闸崩了）→ 留痕，状态 rejected
                 for b in bindings:
                     record_plugin_execution(
-                        task_run,
+                        execution,
                         plugin_id=b.id,
                         extension_point=point_id,
                         granularity=point.granularity,
@@ -494,7 +494,7 @@ class BeelineExecutor:
                 raise PluginRejected("；".join(problems))
         for b in bindings:
             record_plugin_execution(
-                task_run,
+                execution,
                 plugin_id=b.id,
                 extension_point=point_id,
                 granularity=point.granularity,
@@ -505,7 +505,7 @@ class BeelineExecutor:
 
     def _run_around(
         self,
-        task_run: TaskRun,
+        execution: ExecutionContext,
         op: Operation,
         source: dict[str, Any],
         execute: Callable[[], Any],
@@ -536,7 +536,7 @@ class BeelineExecutor:
             （浅拷贝的话，插件改一下列表，已记的事件也跟着变
             → **记录被追改了** → 「算过了却没见过证据」）。
             """
-            task_run.event_log.append(
+            execution.event_log.append(
                 event=event,
                 op_id=op.op_id,
                 detail=copy.deepcopy(dict(detail or {})),
@@ -556,7 +556,7 @@ class BeelineExecutor:
             # **包裹层坏了**（契约违反：改了产出 / 没调 call / 调了两次 / 把失败变成成功）
             for b in bindings:
                 record_plugin_execution(
-                    task_run,
+                    execution,
                     plugin_id=b.id,
                     extension_point=EXTENSION_OP_AROUND,
                     granularity=granularity,
@@ -572,7 +572,7 @@ class BeelineExecutor:
             # （跟「准入拒绝」同一族：机制在正常工作）。
             for b in bindings:
                 record_plugin_execution(
-                    task_run,
+                    execution,
                     plugin_id=b.id,
                     extension_point=EXTENSION_OP_AROUND,
                     granularity=granularity,
@@ -583,7 +583,7 @@ class BeelineExecutor:
             raise
         for b in bindings:
             record_plugin_execution(
-                task_run,
+                execution,
                 plugin_id=b.id,
                 extension_point=EXTENSION_OP_AROUND,
                 granularity=granularity,
@@ -600,13 +600,13 @@ class BeelineExecutor:
     ) -> dict[str, Any]:
         """把「执行后」钩子返回的补丁合并进产出
 
-        **只许往 list 尾部追加**（`runtime/plugins.py::merge_patch` 守着 ✓），
+        **只许往 list 尾部追加**（`runtime/plugins/engine.py::merge_patch` 守着 ✓），
         追加到哪些字段由**插件类型自己声明**（`append_targets` ✓）。
 
         **合并完必须重新过形状闸，而且要赶在下游之前**——
         补丁是唯一能改产出内容的东西；
         不校验就往下游送，等于让坏数据直达**有副作用的那一跳**。
-        盒级形状闸（`runtime/finalize.py`）在整条链跑完之后才验，
+        盒级形状闸（`runtime/acceptance/finalize.py`）在整条链跑完之后才验，
         那时副作用已经发生了 → 这里必须先验一道 ✓。
 
         **判不了就 fail closed**：没有 schema 就没法验，
@@ -674,16 +674,16 @@ class BeelineExecutor:
 
     def execute(
         self,
-        task_run: TaskRun,
+        execution: ExecutionContext,
         beeline: Beeline,
         input_data: dict[str, Any],
         *,
         resume_outputs: Optional[dict[str, Any]] = None,
-    ) -> TaskRun:
+    ) -> ExecutionContext:
         """执行 beeline；`resume_outputs` 给定时复用其中 op 的已成功输出（恢复用）"""
         self._resume_outputs = dict(resume_outputs or {})
         try:
-            return self._execute_inner(task_run, beeline, input_data)
+            return self._execute_inner(execution, beeline, input_data)
         finally:
             self._resume_outputs = {}
 
@@ -718,10 +718,10 @@ class BeelineExecutor:
 
     def _execute_inner(
         self,
-        task_run: TaskRun,
+        execution: ExecutionContext,
         beeline: Beeline,
         input_data: dict[str, Any],
-    ) -> TaskRun:
+    ) -> ExecutionContext:
         """执行 beeline（同步，进程内）
 
         **递归**：beeline 的根节点是**盒这个作用域**的节点；
@@ -733,30 +733,30 @@ class BeelineExecutor:
         （内层落完、外层再落一次 → 非法转移）。
 
         Args:
-            task_run: 已创建的 task run（status=triggered）
+            execution: 已创建的 execution（status=triggered）
             beeline: 要执行的 beeline
             input_data: task 输入（按 task_schema 形状）
 
         Returns:
-            更新后的 task run（status=running → completed/failed）
+            更新后的 execution（status=running → completed/failed）
 
         Raises:
             ValueError: beeline 完整性错误
             NotImplementedError: op type 未注册
         """
         # triggered -> running
-        task_run.transition_to(TaskRunStatus.RUNNING, reason="executor picked up")
-        task_run.identity.started_at = datetime.now(timezone.utc)
-        task_run.current_op = None
+        execution.transition_to(ExecutionStatus.RUNNING, reason="executor picked up")
+        execution.started_at = datetime.now(timezone.utc)
+        execution.current_op = None
 
         # 找起点 op（**最外层作用域**的入口）
         starts = beeline.get_start_operations()
         if not starts:
-            task_run.transition_to(TaskRunStatus.FAILED, reason="no start operation")
-            return task_run
+            execution.transition_to(ExecutionStatus.FAILED, reason="no start operation")
+            return execution
         if len(starts) > 1:
-            task_run.transition_to(TaskRunStatus.FAILED, reason=f"multiple start ops: {[o.op_id for o in starts]}")
-            return task_run
+            execution.transition_to(ExecutionStatus.FAILED, reason=f"multiple start ops: {[o.op_id for o in starts]}")
+            return execution
 
         # 步数上限按**整棵树的节点数**算：
         # 用外层的节点数算，内层的重试会被外层的上限判死
@@ -768,26 +768,26 @@ class BeelineExecutor:
         try:
             # 盒作用域：跑根节点们
             op_output = self._run_scope(
-                task_run, beeline, list(beeline.operations), dict(input_data),
+                execution, beeline, list(beeline.operations), dict(input_data),
                 deadline=None, steps=steps,
             )
-            # 终态：产出作为 task run result
-            task_run.result = op_output
-            task_run.current_op = None
+            # 终态：产出作为 execution result
+            execution.result = op_output
+            execution.current_op = None
 
             # running -> completed
-            if task_run.status == TaskRunStatus.RUNNING:
-                task_run.transition_to(TaskRunStatus.COMPLETED, reason="beeline finished")
+            if execution.status == ExecutionStatus.RUNNING:
+                execution.transition_to(ExecutionStatus.COMPLETED, reason="beeline finished")
 
         except PluginFailure as failure:
             # **插件坏了**（契约违反：改了产出 / 没调 call / 调了两次 /
             # 把失败变成成功）→ 按 §4.6.7 中止履约（不降级）。
             abort_on_plugin_failure(
-                task_run, failure,
-                leaves_artifact=_any_leaves_artifact(task_run, beeline),
+                execution, failure,
+                leaves_artifact=_any_leaves_artifact(execution, beeline),
             )
         except _OpCallFailed as e:
-            _end_unfinished(task_run, beeline, reason=e.reason)
+            _end_unfinished(execution, beeline, reason=e.reason)
         except Exception as e:
             # ============================================================
             # **兜底：任何异常路径都必须落成一条 failed 记录**
@@ -808,32 +808,32 @@ class BeelineExecutor:
             # 变的只是「它现在能被查到了」。
             reason = f"履约异常中断（{type(e).__name__}）：{e}"
             rec = None
-            current_op = task_run.current_op
+            current_op = execution.current_op
             if current_op is not None:
-                rec = task_run.operations.get(current_op)
+                rec = execution.operations.get(current_op)
             if rec is not None and rec.status == "running":
                 # 挂在还在跑的那个 op 头上 —— 归因要落到具体环节
                 rec.status = "failed"
                 rec.finished_at = datetime.now(timezone.utc)
                 rec.error = reason
                 rec.error_kind = "op_error"
-                task_run.event_log.append(
+                execution.event_log.append(
                     event="op_finish",
                     op_id=rec.op_id,
                     detail={"status": "failed", "error": reason,
                             "error_kind": "op_error"},
                 )
             try:
-                _end_unfinished(task_run, beeline, reason=reason)
+                _end_unfinished(execution, beeline, reason=reason)
             except Exception:
                 # 连状态转移都非法（例：已经 terminal 了）→
                 # 强行落状态 + 事件，绝不让记录蒸发
-                task_run.status = TaskRunStatus.FAILED
-                task_run.event_log.append(
+                execution.status = ExecutionStatus.FAILED
+                execution.event_log.append(
                     event="status_change", detail={"reason": reason},
                 )
 
-        return task_run
+        return execution
 
     # ============================================================
     # 递归执行：一个作用域 = 一条链
@@ -841,7 +841,7 @@ class BeelineExecutor:
 
     def _run_scope(
         self,
-        task_run: TaskRun,
+        execution: ExecutionContext,
         beeline: Beeline,
         nodes: list[Operation],
         scope_input: dict[str, Any],
@@ -860,12 +860,12 @@ class BeelineExecutor:
         while current is not None:
             if current.children:
                 output = self._run_composite(
-                    task_run, beeline, current, node_input,
+                    execution, beeline, current, node_input,
                     deadline=deadline, steps=steps,
                 )
             else:
                 output = self._run_leaf(
-                    task_run, beeline, current, node_input,
+                    execution, beeline, current, node_input,
                     deadline=deadline, steps=steps,
                 )
             # 选 next
@@ -882,7 +882,7 @@ class BeelineExecutor:
 
     def _run_leaf(
         self,
-        task_run: TaskRun,
+        execution: ExecutionContext,
         beeline: Beeline,
         op: Operation,
         op_input: dict[str, Any],
@@ -899,7 +899,7 @@ class BeelineExecutor:
             # 恢复：这一跳上次已成功，复用它的输出，不再开新尝试
             resumed_output = self._resume_outputs[op.op_id]
             resumed_at = datetime.now(timezone.utc)
-            task_run.operations[op.op_id] = OperationRecord(
+            execution.operations[op.op_id] = OperationRecord(
                 op_id=op.op_id,
                 status="completed",
                 started_at=resumed_at,
@@ -909,10 +909,10 @@ class BeelineExecutor:
                 attempts=1,
                 handler_succeeded=True,
             )
-            task_run.event_log.append(
+            execution.event_log.append(
                 event="op_start", op_id=op.op_id, detail={"resumed": True}
             )
-            task_run.event_log.append(
+            execution.event_log.append(
                 event="op_finish", op_id=op.op_id,
                 detail={"status": "completed", "resumed": True},
             )
@@ -955,7 +955,7 @@ class BeelineExecutor:
             # ---- 执行前（准入）：不通过就别跑 ----
             try:
                 self._run_op_hooks(
-                    task_run,
+                    execution,
                     op,
                     EXTENSION_OP_BEFORE,
                     {"input": dict(op_input)},
@@ -983,11 +983,11 @@ class BeelineExecutor:
                 if steps.count > steps.max_steps:
                     raise _OpCallFailed("step limit exceeded")
 
-                task_run.current_op = op.op_id
-                task_run.event_log.append(event="op_start", op_id=op.op_id)
+                execution.current_op = op.op_id
+                execution.event_log.append(event="op_start", op_id=op.op_id)
 
                 # 记录 op 启动（**重试时沿用上一条记录**，只加 attempts）
-                previous = task_run.operations.get(op.op_id)
+                previous = execution.operations.get(op.op_id)
                 record = OperationRecord(
                     op_id=op.op_id,
                     status="running",
@@ -995,12 +995,12 @@ class BeelineExecutor:
                     input=op_input,
                     attempts=(previous.attempts + 1) if previous is not None else 1,
                 )
-                task_run.operations[op.op_id] = record
+                execution.operations[op.op_id] = record
                 self._notify_attempt_started(op.op_id, op_input, record.started_at)
 
                 try:
                     self._run_op_hooks(
-                        task_run,
+                        execution,
                         op,
                         EXTENSION_OP_BEFORE,
                         {"input": dict(op_input)},
@@ -1027,7 +1027,7 @@ class BeelineExecutor:
                     # 一个数同时坏在两个方向上。
                     error_kind = _classify_error(e)
                     record.error_kind = error_kind
-                    task_run.event_log.append(
+                    execution.event_log.append(
                         event="op_finish",
                         op_id=op.op_id,
                         detail={"status": "failed", "error": str(e), "error_kind": error_kind},
@@ -1052,14 +1052,14 @@ class BeelineExecutor:
                                 f"{op.timeout_seconds}s 已耗尽，"
                                 f"不再重试：{e}"
                             ) from e
-                        task_run.transition_to(
-                            TaskRunStatus.RETRYING,
+                        execution.transition_to(
+                            ExecutionStatus.RETRYING,
                             reason=(
                                 f"op '{op.op_id}' 第 {record.attempts} 次"
                                 f"传输失败（{error_kind}），准备重试"
                             ),
                         )
-                        task_run.event_log.append(
+                        execution.event_log.append(
                             event="op_retry",
                             op_id=op.op_id,
                             detail={
@@ -1069,8 +1069,8 @@ class BeelineExecutor:
                                 "max_attempts": MAX_OP_ATTEMPTS,
                             },
                         )
-                        task_run.transition_to(
-                            TaskRunStatus.RUNNING,
+                        execution.transition_to(
+                            ExecutionStatus.RUNNING,
                             reason=f"retry op '{op.op_id}'",
                         )
                         # **重跑同一个 op，input 不变**
@@ -1090,7 +1090,7 @@ class BeelineExecutor:
             record.status = "completed"
             record.finished_at = datetime.now(timezone.utc)
             record.output = op_output
-            task_run.event_log.append(
+            execution.event_log.append(
                 event="op_finish",
                 op_id=op.op_id,
                 detail={"status": "completed"},
@@ -1098,7 +1098,7 @@ class BeelineExecutor:
 
             # **调用层的「执行后」钩子**（收尾：可以往产出里追加）
             call_patches = self._run_op_hooks(
-                task_run,
+                execution,
                 op,
                 EXTENSION_OP_AFTER,
                 # **产出原样给插件**（不转 dict）——同上
@@ -1111,7 +1111,7 @@ class BeelineExecutor:
 
         try:
             op_output = self._run_around(
-                task_run,
+                execution,
                 op,
                 {"input": dict(op_input)},
                 execute_call,
@@ -1133,7 +1133,7 @@ class BeelineExecutor:
             # 读者看到的轨迹会跟履约的结论对不上
             # （「哪一跳没成、为什么」必须能从记录里看出来）。
             _mark_op_failed(
-                task_run, op, str(e), error_kind=_classify_error(e)
+                execution, op, str(e), error_kind=_classify_error(e)
             )
             _settle("failed", error_code=_classify_error(e), error_msg=str(e))
             raise _OpCallFailed(
@@ -1146,12 +1146,12 @@ class BeelineExecutor:
         #
         # **在 around 链之后判**——包裹层自己花的时间也算这一跳的
         # （它在 `call()` 返回之后还要做事，那段时间是这一跳花的）。
-        _note_budget_exceeded(task_run, op, call_started, node_deadline)
+        _note_budget_exceeded(execution, op, call_started, node_deadline)
         return op_output
 
     def _run_composite(
         self,
-        task_run: TaskRun,
+        execution: ExecutionContext,
         beeline: Beeline,
         node: Operation,
         node_input: dict[str, Any],
@@ -1174,7 +1174,7 @@ class BeelineExecutor:
             # 恢复：整个复合组件上次已成功，复用它的输出，不再重跑其子树
             resumed_output = self._resume_outputs[node.op_id]
             resumed_at = datetime.now(timezone.utc)
-            task_run.operations[node.op_id] = OperationRecord(
+            execution.operations[node.op_id] = OperationRecord(
                 op_id=node.op_id,
                 status="completed",
                 started_at=resumed_at,
@@ -1184,10 +1184,10 @@ class BeelineExecutor:
                 attempts=1,
                 handler_succeeded=True,
             )
-            task_run.event_log.append(
+            execution.event_log.append(
                 event="op_start", op_id=node.op_id, detail={"resumed": True}
             )
-            task_run.event_log.append(
+            execution.event_log.append(
                 event="op_finish", op_id=node.op_id,
                 detail={"status": "completed", "resumed": True},
             )
@@ -1203,8 +1203,8 @@ class BeelineExecutor:
             started_at=datetime.now(timezone.utc),
             input=node_input,
         )
-        task_run.operations[node.op_id] = record
-        task_run.event_log.append(event="op_start", op_id=node.op_id)
+        execution.operations[node.op_id] = record
+        execution.event_log.append(event="op_start", op_id=node.op_id)
         self._notify_attempt_started(node.op_id, node_input, record.started_at)
 
         settled = False
@@ -1234,7 +1234,7 @@ class BeelineExecutor:
                 )
             try:
                 self._run_op_hooks(
-                    task_run, node, EXTENSION_OP_BEFORE,
+                    execution, node, EXTENSION_OP_BEFORE,
                     {"input": dict(node_input)}, granularity="per_call",
                 )
             except PluginFailure:
@@ -1245,12 +1245,12 @@ class BeelineExecutor:
                 ) from e
             # **子作用域**：它的输入 = 父喂给它的东西
             output = self._run_scope(
-                task_run, beeline, list(node.children), dict(node_input),
+                execution, beeline, list(node.children), dict(node_input),
                 deadline=node_deadline, steps=steps,
             )
             # 收尾钩子（可以往产出里追加）
             call_patches = self._run_op_hooks(
-                task_run, node, EXTENSION_OP_AFTER,
+                execution, node, EXTENSION_OP_AFTER,
                 {"input": dict(node_input), "output": output},
                 granularity="per_call",
             )
@@ -1258,7 +1258,7 @@ class BeelineExecutor:
 
         try:
             output = self._run_around(
-                task_run, node, {"input": dict(node_input)}, execute_call,
+                execution, node, {"input": dict(node_input)}, execute_call,
             )
         except PluginFailure as failure:
             _settle("failed", error_code="plugin_error", error_msg=str(failure))
@@ -1267,13 +1267,13 @@ class BeelineExecutor:
             # 这一段失败 → 它的记录改成 failed，**再往上抛**
             # （状态只由最外层落：子作用域自己落状态会跟外层打架）
             _mark_op_failed(
-                task_run, node, "复合组件执行失败", error_kind="op_error"
+                execution, node, "复合组件执行失败", error_kind="op_error"
             )
             _settle("failed", error_code="op_failed", error_msg=str(call_failed))
             raise
         except Exception as e:
             _mark_op_failed(
-                task_run, node, str(e), error_kind=_classify_error(e)
+                execution, node, str(e), error_kind=_classify_error(e)
             )
             _settle("failed", error_code=_classify_error(e), error_msg=str(e))
             raise _OpCallFailed(
@@ -1285,9 +1285,9 @@ class BeelineExecutor:
         record.status = "completed"
         record.finished_at = datetime.now(timezone.utc)
         record.output = output
-        task_run.event_log.append(
+        execution.event_log.append(
             event="op_finish", op_id=node.op_id, detail={"status": "completed"},
         )
         _settle("succeeded", output=output)
-        _note_budget_exceeded(task_run, node, call_started, node_deadline)
+        _note_budget_exceeded(execution, node, call_started, node_deadline)
         return output

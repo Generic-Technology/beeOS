@@ -78,7 +78,7 @@ def register_boxes(monkeypatch):
     from tests.fixtures.sample_box import get_beeline as get_sample_beeline
     from tests.fixtures.sample_box.measure import COMPUTERS as SAMPLE_COMPUTERS
     from tests.fixtures.sample_box.runner import RUNNER as SAMPLE_RUNNER
-    import runtime.queen  # noqa: F401
+    import runtime.plugins.queen  # noqa: F401
 
     def _register(*box_ids: str):
         for bid in box_ids:
@@ -153,10 +153,10 @@ def test_a_claim_must_name_a_field_the_result_schema_carries():
 # ---------- 履约记录认领工作项（真跑一次） ----------
 
 @requires_pg
-def test_the_run_that_created_the_work_item_claims_it(pg_service):
+def test_the_order_that_created_the_work_item_claims_it(pg_service):
     """盒子跑完之后，它的那条记录要认领自己处理的工作项"""
     result = _intake(pg_service, "ITEM-1", sample_id="s_item_1")
-    record = _read_model(pg_service).get_run_record(result["order"]["order_id"])
+    record = _read_model(pg_service).get_order_record(result["order"]["order_id"])
     assert record["subject_ref"] == "ITEM-1", (
         "记录要认领受理时给的工作项号——归档靠它分组"
     )
@@ -165,7 +165,7 @@ def test_the_run_that_created_the_work_item_claims_it(pg_service):
 
 
 @requires_pg
-def test_a_failed_run_is_not_blamed_on_the_claim_and_still_leaves_a_record(
+def test_a_failed_order_is_not_blamed_on_the_claim_and_still_leaves_a_record(
     pg_service, monkeypatch,
 ):
     """失败的履约：原因照旧，**记录不许消失**
@@ -174,7 +174,7 @@ def test_a_failed_run_is_not_blamed_on_the_claim_and_still_leaves_a_record(
     报的原因必须是真正的失败原因，不能被「认领不到」盖掉。
     """
     from kanban import trigger as trigger_mod
-    from runtime.runner import HandlerRunner
+    from runtime.execution.runner import HandlerRunner
     from tests.fixtures.sample_box.runner import RUNNER
 
     def _boom(input_data):
@@ -191,7 +191,7 @@ def test_a_failed_run_is_not_blamed_on_the_claim_and_still_leaves_a_record(
         monkeypatch.setitem(trigger_mod.RUNNER_REGISTRY, BOX_ID, RUNNER)
 
     read_model = _read_model(pg_service)
-    record = read_model.get_run_record(result["order"]["order_id"])
+    record = read_model.get_order_record(result["order"]["order_id"])
     assert record["status"] == "failed"
     bad = [o for o in record["op_trace"] if o["status"] == "failed"]
     assert bad and "simulated outage" in bad[0]["error"], (
@@ -199,7 +199,7 @@ def test_a_failed_run_is_not_blamed_on_the_claim_and_still_leaves_a_record(
     )
     assert "simulated outage" in (record.get("error_reason") or "")
     assert "产出里没有" not in (record.get("error_reason") or "")
-    assert read_model.list_run_records(box_id=BOX_ID), (
+    assert read_model.list_order_records(box_id=BOX_ID), (
         "这次失败的履约记录不见了——凭空消失 = 没人看得见它挂过"
     )
     assert record["subject_ref"] == "ITEM-2"
@@ -208,7 +208,7 @@ def test_a_failed_run_is_not_blamed_on_the_claim_and_still_leaves_a_record(
 # ---------- 归档归组：按业务对象（subject_kind + subject_ref） ----------
 
 @requires_pg
-def test_runs_about_the_same_object_are_one_work_item(pg_service, register_boxes):
+def test_orders_about_the_same_object_are_one_work_item(pg_service, register_boxes):
     """同一个业务对象上的多次履约归成一件活儿（组内每只盒子各一条）"""
     from kanban.read_model import build_dashboard
     from kanban.trigger import trigger_task_plan
@@ -260,7 +260,7 @@ def test_a_different_object_kind_is_not_merged(pg_service):
 
 
 @requires_pg
-def test_a_standalone_run_stays_its_own_work_item(pg_service):
+def test_a_standalone_order_stays_its_own_work_item(pg_service):
     """不同对象各归各的"""
     from kanban.read_model import build_dashboard
 

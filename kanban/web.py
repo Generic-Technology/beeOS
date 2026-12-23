@@ -27,16 +27,17 @@ URL：
   GET  /api/tasks/{task_id} → 任务 + 子项 + 履约单明细
   POST /api/tasks/{task_id}/advance → 把就绪子项（pre_item 全部通过）开单
   GET  /api/orders/{order_id} → 履约单当前状态（含过程记录与结果记录）
+  GET  /api/orders/{order_id}/report → 履约评测报告（含产出本体和验收明细）
   POST /api/orders/{order_id}/execute → 执行/接管该履约单
   POST /api/orders/{order_id}/decision → 人工判定接回（approve / reject）
   POST /api/tasks/{task_id}/cancel → 取消非终态任务
 
-`GET /api/data`、`GET /api/runs/{id}`、`GET /api/boxes/{id}/artifacts`、
+`GET /api/data`、`GET /api/orders/{order_id}/report`、`GET /api/boxes/{id}/artifacts`、
 `GET /api/workshop` 的读数来自 PostgreSQL 五张表的只读查询层
 （`runtime/persistence/read_model.py` + `kanban/read_model.py`）。
 
 控制台 Composer 的提交改走 `POST /api/tasks`（受理后按返回的 `order_id`
-读 `GET /api/runs/{order_id}`），人工判定改走 `POST /api/orders/{order_id}/decision`。
+读 `GET /api/orders/{order_id}/report`），人工判定改走 `POST /api/orders/{order_id}/decision`。
 """
 
 from __future__ import annotations
@@ -160,13 +161,24 @@ class KanbanRequestHandler(BaseHTTPRequestHandler):
         elif parsed.path.startswith("/api/orders/"):
             from runtime.service import to_jsonable
 
-            order_id = unquote(parsed.path[len("/api/orders/"):])
+            key, separator, resource = parsed.path.removeprefix("/api/orders/").partition("/")
+            if not key or (separator and resource != "report"):
+                self._send_json(404, {"error": "unknown order resource"})
+                return
+            order_id = unquote(key)
             try:
-                state = self._runtime_service().get_state(order_id)
+                if resource == "report":
+                    # 看板评测报告，包含产出本体和验收明细。
+                    payload = self._read_model().get_order_record(order_id)
+                    if payload is None:
+                        self._send_json(404, {"error": f"unknown order_id: {order_id!r}"})
+                        return
+                else:
+                    payload = to_jsonable(self._runtime_service().get_state(order_id))
             except Exception as exc:
                 self._send_runtime_error(exc)
                 return
-            self._send_json(200, to_jsonable(state))
+            self._send_json(200, payload)
         elif parsed.path.startswith("/api/tasks/"):
             from runtime.service import to_jsonable
 
@@ -177,21 +189,6 @@ class KanbanRequestHandler(BaseHTTPRequestHandler):
                 self._send_runtime_error(exc)
                 return
             self._send_json(200, to_jsonable(detail))
-        elif parsed.path.startswith("/api/runs/"):
-            # 单次履约的完整记录（含产出本体）——「引用一次产出」的最小单位。
-            # 读数来自 PostgreSQL 五张表（一次履约单 = 一条记录，task_run_id 即 order_id）。
-            run_id = unquote(parsed.path[len("/api/runs/"):])
-            try:
-                record = self._read_model().get_run_record(run_id)
-            except Exception as exc:
-                self._send_runtime_error(exc)
-                return
-            if record is None:
-                self._send_json(404, {
-                    "error": f"unknown task_run_id: {run_id!r}",
-                })
-                return
-            self._send_json(200, record)
         elif parsed.path == "/api/boxes/health":
             # 整个目录的体检结论。带声明与指标的体检台数据在 /api/workshop。
             #
@@ -243,7 +240,7 @@ class KanbanRequestHandler(BaseHTTPRequestHandler):
                 "count": len(rows),
                 "artifacts": [
                     {
-                        "task_run_id": r["task_run_id"],
+                        "order_id": r["order_id"],
                         "created_at": r["created_at"],
                         "status": r["status"],
                         "acceptance_status": r["acceptance_status"],

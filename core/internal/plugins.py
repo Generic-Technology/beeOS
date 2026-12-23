@@ -165,7 +165,7 @@ class ExtensionPoint:
     少一项读者就看不到发生了什么。
 
     `decision_values` 是**「decision」键的合法取值**（决策词表）——
-    词表由 runtime 持有（`runtime/models.py` 是唯一真源），
+    词表由 runtime 持有（`runtime/execution/context.py` 是唯一真源），
     不认识的词按「要人看」处理，不猜。
     """
 

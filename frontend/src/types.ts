@@ -21,12 +21,12 @@ type State = { status: string; acceptance_status: string | null }
 
 export type TaskBox = State & {
   box_id: string
-  task_run_id: string
+  order_id: string
   task_item_id?: string | null
   item_key?: string | null
   display_name: string
   at: string
-  runs: number
+  order_count: number
 }
 
 export type Task = {
@@ -36,6 +36,7 @@ export type Task = {
   task_id?: string
   task_type?: string
   task_status?: string
+  order_count: number
   at: string
   state: string
   boxes: TaskBox[]
@@ -65,11 +66,11 @@ export type Box = {
     produces: {type: string; result_schema: string; fields: string[]}
     metrics: {name: string; value: unknown; unit?: string}[]
   }
-  task_run: Omit<TaskBox, 'display_name'|'box_id'> | null
-  last_run_at: string | null
-  last_run_id: string | null
-  last_run_status: string | null
-  last_run_state: string | null
+  order: Omit<TaskBox, 'display_name'|'box_id'> | null
+  last_order_at: string | null
+  last_order_id: string | null
+  last_order_status: string | null
+  last_order_acceptance_status: string | null
   total: number
   acceptance_rate: string
 }
@@ -84,8 +85,8 @@ export type Rule = {
   not_applicable?: boolean
 }
 
-export type Run = State & {
-  task_run_id: string
+export type OrderReport = State & {
+  order_id: string
   box_id: string
   task_id?: string
   task_item_id?: string
@@ -121,8 +122,8 @@ export type Dashboard = {
   boxes: string[]
   tasks: Task[]
   box_stats: Box[]
-  recent: Run[]
-  exceptions: Run[]
+  recent: OrderReport[]
+  exceptions: OrderReport[]
 }
 
 export function boxName(box: Box) {

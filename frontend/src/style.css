@@ -27,7 +27,7 @@ small,time { font-size: 12px; color: var(--muted) }
 time,.sync,.donut { font-variant-numeric: tabular-nums }
 #root { display:flex; flex-direction:column; height:100vh; height:100dvh; min-height:655px }
 .app-head, .brand, .sync, .workshop, .tool, .panel-head, .panel-head h2, .action, .secondary,
-.tabs, .search-row, .search-row label, .task-meta, .run-header>div, .badge, .choice-bar,
+.tabs, .search-row, .search-row label, .task-meta, .order-header>div, .badge, .choice-bar,
 .filter-tag, .report-actions, .drawer>div, .toast, .decision>div {
   display:flex; align-items:center;
 }
@@ -152,9 +152,9 @@ time,.sync,.donut { font-variant-numeric: tabular-nums }
 .badge.warn { background:#fff4d7 }
 .badge.info,.badge.muted { background:#edf4fa }
 .report { padding:0 18px 16px; overflow-wrap:anywhere }
-.run-header { margin:18px 0 }
-.run-header>div { justify-content:space-between; font-size:15px }
-.run-header small { display:block; margin-top:6px }
+.order-header { margin:18px 0 }
+.order-header>div { justify-content:space-between; font-size:15px }
+.order-header small { display:block; margin-top:6px }
 .result-summary { display:grid; grid-template-columns:60px 1fr 1fr; align-items:center; gap:10px; background:#f4f9f9;
   padding:14px 10px; font-size:12px; border-radius:7px; margin-bottom:18px; color:var(--muted) }
 .result-summary strong { display:block; margin-top:3px; font-size:13px; color:#1c3641; font-weight:620 }

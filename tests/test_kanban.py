@@ -1,6 +1,6 @@
 """tests.test_kanban - 看板 CLI 渲染
 
-`TaskRunStore` / JSONL 已删除：看板数据来自 PostgreSQL 五张表的只读查询层
+看板数据来自 PostgreSQL 五张表的只读查询层
 （`RuntimeReadModel` + `build_dashboard`，由 `tests/test_read_model.py` 覆盖）。
 
 本文件只盯 CLI：
@@ -38,7 +38,7 @@ class TestKanbanRender:
         out = render_dashboard(_empty_dashboard())
         assert "BeeOS Kanban" in out
         assert "(no boxes yet)" in out
-        assert "(no task runs yet)" in out
+        assert "(no orders yet)" in out
         assert "(no acceptance results yet)" in out
         assert "(no active exceptions)" in out
 
@@ -57,7 +57,7 @@ class TestKanbanRender:
                 },
                 "recent": [
                     {
-                        "task_run_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+                        "order_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
                         "box_id": "sample_box",
                         "status": "completed",
                         "acceptance_status": "accepted",
@@ -72,7 +72,8 @@ class TestKanbanRender:
         assert "sample_box" in out
         assert "completed" in out
         assert "Boxes Registered" in out
-        assert "Recent Task Runs" in out
+        assert "Recent Fulfillment Orders" in out
+        assert "order_id" in out
         assert "Aggregate Metrics" in out
         assert "a1b2c3d4-e5f" in out
         assert "120ms" in out
@@ -92,7 +93,7 @@ class TestKanbanRender:
             {
                 "recent": [
                     {
-                        "task_run_id": "run-0001",
+                        "order_id": "order-0001",
                         "box_id": "sample_box",
                         "status": "completed",
                         "acceptance_status": None,
@@ -113,7 +114,7 @@ class TestKanbanRender:
                 "box_filter": "ghost_box",
                 "exceptions": [
                     {
-                        "task_run_id": "deadbeef-0000-0000-0000-000000000000",
+                        "order_id": "deadbeef-0000-0000-0000-000000000000",
                         "box_id": "sample_box",
                         "status": "failed",
                         "exception_count": 2,

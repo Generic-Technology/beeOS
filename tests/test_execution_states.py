@@ -1,7 +1,7 @@
 """
-tests.test_taskrun_states - TaskRun 9 个状态里那 4 个「转正」的守卫
+tests.test_execution_states - ExecutionContext 9 个状态里那 4 个「转正」的守卫
 
-**这四个状态以前是 placeholder**（`runtime/models.py` 里写着
+**这四个状态以前是 placeholder**（`runtime/execution/context.py` 里写着
 「本 PoC 不实现转移」）：RETRYING / PARTIALLY_COMPLETED /
 WAITING_EXTERNAL / REJECTED。
 
@@ -29,15 +29,15 @@ from typing import Any
 import pytest
 
 from core.beeline_models import Bee, Beeline, Idempotency, NextRef, Operation
-from runtime.acceptance import apply_acceptance_to_run
-from runtime.executor import MAX_OP_ATTEMPTS, BeelineExecutor
-from runtime.llm import LLMError
-from runtime.models import (
+from runtime.acceptance.evaluator import apply_acceptance
+from runtime.execution.executor import MAX_OP_ATTEMPTS, BeelineExecutor
+from runtime.support.llm import LLMError
+from runtime.execution.context import (
     AcceptanceEvaluation,
     AcceptanceStatus,
     RejectionClass,
-    TaskRunStatus,
-    create_task_run,
+    ExecutionStatus,
+    create_execution_context,
 )
 
 
@@ -85,9 +85,9 @@ class _ScriptedRunner:
 
 def _run(exc: Exception, **beeline_kw) -> tuple[Any, _ScriptedRunner]:
     runner = _ScriptedRunner(exc)
-    task_run = create_task_run("o", "i", "c", "r", "b_states", 1, "rt", "in")
+    execution = create_execution_context("o", "i", "c", "r", "b_states", 1, "rt", "in")
     result = BeelineExecutor(runner).execute(
-        task_run, _beeline(**beeline_kw), {},
+        execution, _beeline(**beeline_kw), {},
     )
     return result, runner
 
@@ -138,7 +138,7 @@ class TestRetrying:
         assert runner.calls.count("boom") <= MAX_OP_ATTEMPTS, (
             f"重试没上限：{runner.calls.count('boom')}"
         )
-        assert result.status in (TaskRunStatus.FAILED, TaskRunStatus.PARTIALLY_COMPLETED)
+        assert result.status in (ExecutionStatus.FAILED, ExecutionStatus.PARTIALLY_COMPLETED)
 
     def test_an_op_that_declares_forbidden_is_not_retried(self):
         """**有副作用的 op 不许重试**——重放会重复做事
@@ -164,7 +164,7 @@ class TestRetrying:
 
         盒子自己的循环会带着**反馈**重新问，那才有用。
         """
-        from runtime.llm import LLMParseError
+        from runtime.support.llm import LLMParseError
 
         result, runner = _run(LLMParseError("不是 JSON"))
         assert runner.calls.count("boom") == 1, f"解析错也重试了：{runner.calls}"
@@ -186,7 +186,7 @@ class TestPartiallyCompleted:
             ValueError("build failed"),
             leaves_artifact=True,
         )
-        assert result.status == TaskRunStatus.PARTIALLY_COMPLETED, (
+        assert result.status == ExecutionStatus.PARTIALLY_COMPLETED, (
             f"有残留却只记了失败：{result.status}"
         )
 
@@ -198,7 +198,7 @@ class TestPartiallyCompleted:
         runtime 分不出这两者，**只有盒子知道**（leaves_artifact）。
         """
         result, _runner = _run(ValueError("boom"))
-        assert result.status == TaskRunStatus.FAILED, (
+        assert result.status == ExecutionStatus.FAILED, (
             f"什么都没留下却记成部分完成：{result.status}"
         )
 
@@ -242,19 +242,19 @@ class TestRejected:
 
         以前履约层写的是 completed —— 一次没交付的履约写着「跑完了」。
         """
-        task_run = create_task_run("o", "i", "c", "r", "b", 1, "rt", "in")
-        task_run.transition_to(TaskRunStatus.RUNNING, reason="x")
-        task_run.transition_to(TaskRunStatus.COMPLETED, reason="x")
-        apply_acceptance_to_run(task_run, _evaluation(action="no_deliver"))
-        assert task_run.status == TaskRunStatus.REJECTED
+        execution = create_execution_context("o", "i", "c", "r", "b", 1, "rt", "in")
+        execution.transition_to(ExecutionStatus.RUNNING, reason="x")
+        execution.transition_to(ExecutionStatus.COMPLETED, reason="x")
+        apply_acceptance(execution, _evaluation(action="no_deliver"))
+        assert execution.status == ExecutionStatus.REJECTED
 
     def test_a_failure_without_an_exception_rule_is_failed(self):
         """验收不通过、又没人接 → 就是失败"""
-        task_run = create_task_run("o", "i", "c", "r", "b", 1, "rt", "in")
-        task_run.transition_to(TaskRunStatus.RUNNING, reason="x")
-        task_run.transition_to(TaskRunStatus.COMPLETED, reason="x")
-        apply_acceptance_to_run(task_run, _evaluation(action=None))
-        assert task_run.status == TaskRunStatus.FAILED
+        execution = create_execution_context("o", "i", "c", "r", "b", 1, "rt", "in")
+        execution.transition_to(ExecutionStatus.RUNNING, reason="x")
+        execution.transition_to(ExecutionStatus.COMPLETED, reason="x")
+        apply_acceptance(execution, _evaluation(action=None))
+        assert execution.status == ExecutionStatus.FAILED
 
 
 # ============================================================
@@ -264,13 +264,13 @@ class TestRejected:
 
 class TestWaitingExternal:
     def _parked_run(self) -> Any:
-        task_run = create_task_run("o", "i", "c", "r", "b", 1, "rt", "in")
-        task_run.transition_to(TaskRunStatus.RUNNING, reason="x")
-        task_run.transition_to(TaskRunStatus.COMPLETED, reason="x")
-        apply_acceptance_to_run(
-            task_run, _evaluation(action="escalate", queen_decision="human_review"),
+        execution = create_execution_context("o", "i", "c", "r", "b", 1, "rt", "in")
+        execution.transition_to(ExecutionStatus.RUNNING, reason="x")
+        execution.transition_to(ExecutionStatus.COMPLETED, reason="x")
+        apply_acceptance(
+            execution, _evaluation(action="escalate", queen_decision="human_review"),
         )
-        return task_run
+        return execution
 
     def test_human_review_parks_the_run(self):
         """queen 说「要人看」→ 这次履约**停在等判定**
@@ -278,21 +278,21 @@ class TestWaitingExternal:
         以前这个决策只被记成一个字符串，然后不管判成什么一律 REJECTED——
         **决策没有牙齿**。
         """
-        task_run = self._parked_run()
-        assert task_run.status == TaskRunStatus.WAITING_EXTERNAL
-        assert task_run.pending_external, "没记「在等什么」"
-        assert task_run.pending_external["kind"] == "acceptance_decision"
-        assert task_run.pending_external["failed_rules"], (
+        execution = self._parked_run()
+        assert execution.status == ExecutionStatus.WAITING_EXTERNAL
+        assert execution.pending_external, "没记「在等什么」"
+        assert execution.pending_external["kind"] == "acceptance_decision"
+        assert execution.pending_external["failed_rules"], (
             "没记「为什么需要人判」——判的人不知道该看什么"
         )
 
     def test_other_queen_decisions_do_not_park(self):
         """auto_resolve / observe_only 不等人 → 直接拒"""
         for decision in ("auto_resolve", "observe_only"):
-            task_run = create_task_run("o", "i", "c", "r", "b", 1, "rt", "in")
-            task_run.transition_to(TaskRunStatus.RUNNING, reason="x")
-            task_run.transition_to(TaskRunStatus.COMPLETED, reason="x")
-            apply_acceptance_to_run(
-                task_run, _evaluation(action="escalate", queen_decision=decision),
+            execution = create_execution_context("o", "i", "c", "r", "b", 1, "rt", "in")
+            execution.transition_to(ExecutionStatus.RUNNING, reason="x")
+            execution.transition_to(ExecutionStatus.COMPLETED, reason="x")
+            apply_acceptance(
+                execution, _evaluation(action="escalate", queen_decision=decision),
             )
-            assert task_run.status == TaskRunStatus.REJECTED, decision
+            assert execution.status == ExecutionStatus.REJECTED, decision

@@ -44,7 +44,7 @@ kanban/trigger.py            register_box 登记盒子包
 kanban/catalog.py            攒出体检材料（知道注册表的那一层）
         │
         ▼
-runtime/box_health.py        判定（内核，不 import 盒子）
+runtime/support/box_health.py        判定（内核，不 import 盒子）
         │
         ├──► tests/test_box_standard.py   守卫：红的就红
         └──► workshop/views.py            汇总只读 JSON 数据

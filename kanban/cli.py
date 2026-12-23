@@ -3,7 +3,7 @@ kanban.cli - 履约盒子运行面板（CLI）
 
 按 [beebox-design.md §4.2] 实现：
 - 只读 + 运维操作
-- 显示 runtime / instance / task run / operation / 异常 / 指标
+- 显示盒子、履约单、操作、异常与指标
 - 实时性 + 历史回溯
 
 数据源为 PostgreSQL 五张表的只读查询层（`RuntimeReadModel` + `build_dashboard`，
@@ -25,14 +25,14 @@ CLI 输出（终端友好的纯文本）：
     accepted:                   8  (80.0%)
     rejected:                   2  (20.0%)
 
-  Recent Task Runs (last 10)
-    task_run_id  box                 status     acceptance   duration  ops
-    -----------  ------------------  ---------  -----------  --------  ---
-    a1b2c3d4     sample_box         completed  accepted     120ms     3
+  Recent Fulfillment Orders (last 10)
+    order_id        box                 status      acceptance    duration     ops
+    --------------  ------------------  ----------  ------------  ----------  ----
+    a1b2c3d4-e5f6   sample_box          completed   accepted           120ms     3
     ...
 
   Active Exceptions
-    ⚠ task_run d4e5f6: status=failed, exceptions=1
+    ⚠ order d4e5f6: status=failed, exceptions=1
 """
 
 from __future__ import annotations
@@ -78,7 +78,7 @@ def render_dashboard(data: dict[str, Any]) -> str:
         for status, count in sorted(status_counts.items()):
             lines.append(f"  {status:20s}  {count}")
     else:
-        lines.append("  (no task runs yet)")
+        lines.append("  (no orders yet)")
 
     # Acceptance
     lines.append("")
@@ -99,14 +99,14 @@ def render_dashboard(data: dict[str, Any]) -> str:
     for key, value in metrics.items():
         lines.append(f"  {key:20s}  {value}")
 
-    # Recent task runs
+    # Recent orders
     lines.append("")
-    lines.append("  Recent Task Runs (last 10)")
-    lines.append("  --------------------------")
+    lines.append("  Recent Fulfillment Orders (last 10)")
+    lines.append("  -----------------------------------")
     recent = list(data.get("recent") or [])
     if recent:
         lines.append(
-            f"  {'task_run_id':14s}  {'box':18s}  {'status':10s}  "
+            f"  {'order_id':14s}  {'box':18s}  {'status':10s}  "
             f"{'acceptance':12s}  {'duration':10s}  {'ops':>4s}"
         )
         lines.append(
@@ -117,7 +117,7 @@ def render_dashboard(data: dict[str, Any]) -> str:
             dur = r.get("duration_ms") or 0
             dur_str = f"{dur}ms" if dur > 0 else "<1ms"
             lines.append(
-                f"  {str(r['task_run_id'])[:12]:14s}  "
+                f"  {str(r['order_id'])[:12]:14s}  "
                 f"{str(r['box_id']):18s}  "
                 f"{str(r['status']):10s}  "
                 f"{(r.get('acceptance_status') or 'pending'):12s}  "
@@ -125,7 +125,7 @@ def render_dashboard(data: dict[str, Any]) -> str:
                 f"{(r.get('op_count') or 0):>4d}"
             )
     else:
-        lines.append("  (no task runs yet)")
+        lines.append("  (no orders yet)")
 
     # Active exceptions
     lines.append("")
@@ -135,7 +135,7 @@ def render_dashboard(data: dict[str, Any]) -> str:
     if exceptions:
         for r in exceptions:
             lines.append(
-                f"  ⚠ task_run {str(r['task_run_id'])[:8]}: "
+                f"  ⚠ order {str(r['order_id'])[:8]}: "
                 f"box={r['box_id']}, status={r['status']}, "
                 f"exceptions={r.get('exception_count') or 0}"
             )

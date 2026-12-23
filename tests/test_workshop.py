@@ -8,7 +8,7 @@ tests.test_workshop - BeeOS Workshop（工作台）的守卫
 1. **页面里不许出现某一只盒子的名字**——加盒子不用改页面；
 2. **页面不许把业务事实的值重新敲一遍**——归属、价值流的值都住在盒子里；
 3. **页面和守卫说的是同一件事**——它们读的是同一份判定
-   （`runtime/box_health.py`），不是各说各话。
+   （`runtime/support/box_health.py`），不是各说各话。
 
 第 3 条最要紧：以前「盒子合不合规」只住在 pytest 断言里。
 工作台要给人看同一批结论，照抄一遍就会出现两套口径——
@@ -172,7 +172,7 @@ class TestHealthEndpoints:
             assert limit == 20
             return [{"box_id": box_id}]
 
-        monkeypatch.setattr(RuntimeReadModel, "list_run_records", recent)
+        monkeypatch.setattr(RuntimeReadModel, "list_order_records", recent)
         monkeypatch.setattr(
             "workshop.views.box_metrics_readings", lambda _id, records: records
         )

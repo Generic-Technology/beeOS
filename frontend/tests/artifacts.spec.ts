@@ -6,11 +6,11 @@ import { box, dashboard, entry } from './fixtures'
 async function preview(page: Page, artifact_view: string, artifact: Record<string, unknown>, acceptance_detail: Rule[] = []) {
   const data = dashboard([box('demo_box', '示例盒')])
   await page.route('**/api/data', route => route.fulfill({ json: data }))
-  await page.route('**/api/runs/fixture', route => route.fulfill({ json: {
-    task_run_id: 'fixture', box_id: 'demo_box', created_at: '2026-11-01T16:30:00Z', status: 'completed',
+  await page.route('**/api/orders/fixture/report', route => route.fulfill({ json: {
+    order_id: 'fixture', box_id: 'demo_box', created_at: '2026-11-01T16:30:00Z', status: 'completed',
     acceptance_status: 'accepted', artifact_view, artifact, acceptance_detail,
   }}))
-  await page.goto('/?box=demo_box&run=fixture')
+  await page.goto('/?box=demo_box&order=fixture')
   await page.getByRole('button', { name: '查看履约资产' }).click()
   return page.getByRole('dialog')
 }
@@ -140,8 +140,8 @@ test('a submission is read back through the new fulfillment order', async ({ pag
     item: { item_key: 'default' },
     order: { order_id: 'order-1', order_status: 'completed' },
   } }))
-  await page.route('**/api/runs/order-1', route => route.fulfill({ json: {
-    task_run_id: 'order-1', box_id: 'plain_box', created_at: '2026-12-01T10:00:00Z',
+  await page.route('**/api/orders/order-1/report', route => route.fulfill({ json: {
+    order_id: 'order-1', box_id: 'plain_box', created_at: '2026-12-01T10:00:00Z',
     status: 'completed', acceptance_status: 'accepted',
     subject_ref: 'biz-1', subject_kind: 'handle_request',
     intent: 'handle_request', artifact_view: 'generic', op_trace: [],
@@ -153,7 +153,7 @@ test('a submission is read back through the new fulfillment order', async ({ pag
   await dialog.getByRole('combobox', { name: 'BeeBox' }).selectOption('plain_box')
   await dialog.getByLabel('任务参数 · JSON').fill('{"sample_id":"A1"}')
   await dialog.getByRole('button', { name: '提交任务' }).click()
-  await expect(page).toHaveURL(/run=order-1/)
+  await expect(page).toHaveURL(/order=order-1/)
   await expect(page.getByRole('dialog')).toHaveCount(0)
-  await expect(page.locator('.run-header')).toContainText('已通过')
+  await expect(page.locator('.order-header')).toContainText('已通过')
 })

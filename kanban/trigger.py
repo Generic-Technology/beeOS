@@ -19,7 +19,7 @@ from core import BeeBox, Beeline
 from core import metrics as core_metrics
 from core.beebox import BeeBoxDefinition, PluginContext
 from core.contract import FieldDef, SchemaDef
-from runtime.runner import HandlerRunner
+from runtime.execution.runner import HandlerRunner
 
 
 class BoxPackage(Protocol):
@@ -517,7 +517,7 @@ def box_context(
     邻居也全是 `box_*`（box_manifest / box_meta / box_metrics_readings），
     夹个别的词根在中间像个混血。
 
-    跟 task run 无关。看板上那四栏（投料 / 流水线 / 验收 / 产出）讲的全是
+    跟 execution 无关。看板上那四栏（投料 / 流水线 / 验收 / 产出）讲的全是
     「这一次履约发生了什么」，这里讲的是「这只盒子是什么」：它在价值流的哪一段、
     吃进去的契约长什么样、吐出来的契约长什么样、真实指标如何。
 
@@ -686,41 +686,27 @@ def trigger_task_direct(
     from runtime.service import to_jsonable
 
     svc = service or create_runtime_service()
-    intake = svc.intake_direct(
-        biz_source=biz_source,
-        biz_type=biz_type,
-        biz_id=biz_id,
-        task_type=task_type,
-        task_name=task_name,
-        task_content=task_content,
-        box_id=box_id,
-        box_task=box_task,
-        payload=payload,
-        item_key=item_key,
-        item_type=item_type,
-        item_name=item_name,
-        item_desc=item_desc,
-        expected_result=expected_result,
-        beebox_version=beebox_version,
-        beeline_version=beeline_version,
+    return to_jsonable(
+        svc.submit_direct(
+            execute=execute,
+            biz_source=biz_source,
+            biz_type=biz_type,
+            biz_id=biz_id,
+            task_type=task_type,
+            task_name=task_name,
+            task_content=task_content,
+            box_id=box_id,
+            box_task=box_task,
+            payload=payload,
+            item_key=item_key,
+            item_type=item_type,
+            item_name=item_name,
+            item_desc=item_desc,
+            expected_result=expected_result,
+            beebox_version=beebox_version,
+            beeline_version=beeline_version,
+        )
     )
-    created = bool(intake.get("created"))
-    order = intake.get("order")
-    if created and execute and order is not None:
-        state = svc.execute_order(order["order_id"])
-    elif order is not None:
-        state = svc.get_state(order["order_id"])
-    else:
-        state = {
-            "task": intake.get("task"),
-            "item": intake.get("item"),
-            "order": None,
-            "process_records": [],
-            "result_records": [],
-        }
-    result = {"created": created}
-    result.update(state)
-    return to_jsonable(result)
 
 
 def trigger_task_plan(
@@ -747,28 +733,15 @@ def trigger_task_plan(
     from runtime.service import to_jsonable
 
     svc = service or create_runtime_service()
-    intake = svc.intake_task(
-        biz_source=biz_source,
-        biz_type=biz_type,
-        biz_id=biz_id,
-        task_type=task_type,
-        task_name=task_name,
-        task_content=task_content,
-        items=items,
+    return to_jsonable(
+        svc.submit_task(
+            execute=execute,
+            biz_source=biz_source,
+            biz_type=biz_type,
+            biz_id=biz_id,
+            task_type=task_type,
+            task_name=task_name,
+            task_content=task_content,
+            items=items,
+        )
     )
-    created = bool(intake.get("created"))
-    task_id = intake["task"]["task_id"]
-    if created and execute:
-        for _ in range(1000):
-            detail = svc.advance_task(task_id)
-            pending = [
-                o for o in detail["orders"] if o["order_status"] == "pending"
-            ]
-            if not pending:
-                break
-            for order in pending:
-                svc.execute_order(order["order_id"])
-    detail = svc.get_task_detail(task_id)
-    result = {"created": created}
-    result.update(detail)
-    return to_jsonable(result)

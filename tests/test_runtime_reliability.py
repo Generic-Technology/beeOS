@@ -27,7 +27,7 @@ from typing import Any
 import httpx
 import pytest
 
-from runtime.llm import (
+from runtime.support.llm import (
     LLMError,
     LLMParseError,
     TRANSPORT_RETRIES,
@@ -60,7 +60,7 @@ def _ok_payload(content: str = "hello") -> dict[str, Any]:
 def no_sleep(monkeypatch):
     """退避别真等（否则测试会慢）"""
     slept: list[float] = []
-    monkeypatch.setattr("runtime.llm.time.sleep", lambda s: slept.append(s))
+    monkeypatch.setattr("runtime.support.llm.time.sleep", lambda s: slept.append(s))
     return slept
 
 
@@ -79,7 +79,7 @@ def test_ssl_eof_is_retried_and_then_succeeds(monkeypatch, no_sleep):
         return _FakeResponse(payload=_ok_payload("成了"))
 
     monkeypatch.setattr(httpx, "post", fake_post)
-    monkeypatch.setattr("runtime.llm._resolve_endpoint", lambda: ("http://x/v1", "k"))
+    monkeypatch.setattr("runtime.support.llm._resolve_endpoint", lambda: ("http://x/v1", "k"))
 
     assert complete("hi") == "成了"
     assert calls["n"] == 3, f"应该重试到第 3 次，实际调了 {calls['n']} 次"
@@ -96,7 +96,7 @@ def test_transient_status_is_retried(monkeypatch, no_sleep):
         return _FakeResponse(payload=_ok_payload())
 
     monkeypatch.setattr(httpx, "post", fake_post)
-    monkeypatch.setattr("runtime.llm._resolve_endpoint", lambda: ("http://x/v1", "k"))
+    monkeypatch.setattr("runtime.support.llm._resolve_endpoint", lambda: ("http://x/v1", "k"))
 
     assert complete("hi") == "hello"
     assert calls["n"] == 2
@@ -114,7 +114,7 @@ def test_credential_error_is_not_retried(monkeypatch, no_sleep):
         return _FakeResponse(status_code=401, text="invalid api key")
 
     monkeypatch.setattr(httpx, "post", fake_post)
-    monkeypatch.setattr("runtime.llm._resolve_endpoint", lambda: ("http://x/v1", "k"))
+    monkeypatch.setattr("runtime.support.llm._resolve_endpoint", lambda: ("http://x/v1", "k"))
 
     with pytest.raises(LLMError):
         complete("hi")
@@ -133,7 +133,7 @@ def test_retries_are_bounded(monkeypatch, no_sleep):
         raise httpx.ReadError("boom")
 
     monkeypatch.setattr(httpx, "post", fake_post)
-    monkeypatch.setattr("runtime.llm._resolve_endpoint", lambda: ("http://x/v1", "k"))
+    monkeypatch.setattr("runtime.support.llm._resolve_endpoint", lambda: ("http://x/v1", "k"))
 
     with pytest.raises(LLMError):
         complete("hi")
@@ -168,7 +168,7 @@ def test_empty_output_is_a_parse_error(monkeypatch):
     monkeypatch.setattr(httpx, "post", lambda *a, **kw: _FakeResponse(
         payload={"choices": [{"message": {"content": ""}}]}
     ))
-    monkeypatch.setattr("runtime.llm._resolve_endpoint", lambda: ("http://x/v1", "k"))
+    monkeypatch.setattr("runtime.support.llm._resolve_endpoint", lambda: ("http://x/v1", "k"))
 
     with pytest.raises(LLMParseError):
         complete("hi")
@@ -187,8 +187,8 @@ def test_op_output_not_dict_still_produces_a_failed_record():
     **跳过 store.append** → 这次履约在看板里根本不存在。
     """
     from core.beeline_models import Bee, Beeline, NextRef, Operation
-    from runtime.executor import BeelineExecutor
-    from runtime.models import TaskRunStatus, create_task_run
+    from runtime.execution.executor import BeelineExecutor
+    from runtime.execution.context import ExecutionStatus, create_execution_context
 
     class _BadOutputRunner:
         def run(self, op_type: str, op_input: dict[str, Any]) -> Any:
@@ -206,9 +206,9 @@ def test_op_output_not_dict_still_produces_a_failed_record():
                       bee=Bee(type="t")),
         ],
     )
-    task_run = create_task_run("o", "i", "c", "r", "b1", 1, "rt", "in")
+    execution = create_execution_context("o", "i", "c", "r", "b1", 1, "rt", "in")
 
-    result = BeelineExecutor(_BadOutputRunner()).execute(task_run, beeline, {})
+    result = BeelineExecutor(_BadOutputRunner()).execute(execution, beeline, {})
 
     # **关键断言**：状态说的是实话，**不是「记录不存在」**
     #
@@ -220,7 +220,7 @@ def test_op_output_not_dict_still_produces_a_failed_record():
     #
     # **这条守卫的意图**：异常路径必须落成一条**看得见的**记录，
     # 且失败原因要能查清。
-    assert result.status == TaskRunStatus.FAILED, \
+    assert result.status == ExecutionStatus.FAILED, \
         f"异常没有落成一条说得清状态的记录：status={result.status}"
     # 而且失败原因要能查清
     reasons = [
@@ -239,9 +239,9 @@ def test_executor_records_failure_when_op_raises():
     兜底加进来之后，它不能被兜底吃掉。
     """
     from core.beeline_models import Bee, Beeline, Operation
-    from runtime.executor import BeelineExecutor
-    from runtime.llm import LLMParseError
-    from runtime.models import TaskRunStatus, create_task_run
+    from runtime.execution.executor import BeelineExecutor
+    from runtime.support.llm import LLMParseError
+    from runtime.execution.context import ExecutionStatus, create_execution_context
 
     class _Runner:
         def run(self, op_type: str, op_input: dict[str, Any]) -> Any:
@@ -252,11 +252,11 @@ def test_executor_records_failure_when_op_raises():
         operations=[Operation(op_id="op1", type="noop", input_from="external",
                               input="s_in", output="s_out", bee=Bee(type="t"))],
     )
-    task_run = create_task_run("o", "i", "c", "r", "b1", 1, "rt", "in")
+    execution = create_execution_context("o", "i", "c", "r", "b1", 1, "rt", "in")
 
-    result = BeelineExecutor(_Runner()).execute(task_run, beeline, {})
+    result = BeelineExecutor(_Runner()).execute(execution, beeline, {})
 
-    assert result.status == TaskRunStatus.FAILED
+    assert result.status == ExecutionStatus.FAILED
     op = list(result.operations.values())[0]
     assert op.error_kind == "llm_parse", (
         f"解析类失败应归因为 llm_parse，实际 {op.error_kind}"

@@ -1,5 +1,5 @@
 """
-runtime.runner - operation 分派机制
+runtime.execution.runner - operation 分派机制
 
 **这个模块不含任何业务知识。**
 
@@ -13,7 +13,7 @@ handler 从哪来、干什么，是盒子的事，不由内核持有。
 而盒子带不走自己的实现。
 
 现在机制和业务分开了：
-- `runtime/runner.py`：分派协议（这里）
+- `runtime/execution/runner.py`：分派协议（这里）
 - `boxes/*/runner.py`：某只盒子的 op 实现 + 它自己的 RUNNER 实例
 - `kanban/trigger.py`：按 box_id 取对应的 RUNNER 交给 executor
 

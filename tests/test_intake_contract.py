@@ -2,7 +2,7 @@
 
 覆盖两类行为契约：
 
-1. 结构契约闸（runtime.contract.validate_payload + RuntimeService 受理）
+1. 结构契约闸（runtime.support.validation.validate_payload + RuntimeService 受理）
    - 形状非法在受理口抛 IntakeError，且不产生任务 / 履约单
    - 空需求集结构上合法（放行到 acceptance）
 2. rejected 归因（RejectionClass）
@@ -17,9 +17,9 @@ from __future__ import annotations
 import pytest
 
 from core.models import FieldDef, SchemaDef
-from runtime.acceptance import _classify_failure
-from runtime.contract import validate_payload
-from runtime.models import RejectionClass
+from runtime.acceptance.exceptions import _classify_failure
+from runtime.support.validation import validate_payload
+from runtime.execution.context import RejectionClass
 from runtime.persistence.errors import IntakeError
 from tests.pg_support import (  # noqa: F401
     clean_db,
@@ -167,24 +167,24 @@ class TestIntakeRejectsBeforeFulfillment:
         )
         read_model = _read_model(pg_service)
         assert read_model.list_tasks() == []
-        assert read_model.list_run_records() == []
+        assert read_model.list_order_records() == []
 
     def test_unknown_box_raises(self, pg_service):
         with pytest.raises(IntakeError, match="unknown box_id"):
             _intake(pg_service, {"sample_id": "s1", "kind": "k"}, box_id="no_such_box")
         read_model = _read_model(pg_service)
         assert read_model.list_tasks() == []
-        assert read_model.list_run_records() == []
+        assert read_model.list_order_records() == []
 
     def test_a_valid_payload_passes_the_gate(self, pg_service):
         """形状合法 → 放行到履约 → 留下一条记录"""
         intake = _intake(pg_service, {"sample_id": "s1", "kind": "k"})
         order_id = intake["order"]["order_id"]
         pg_service.execute_order(order_id)
-        record = _read_model(pg_service).get_run_record(order_id)
+        record = _read_model(pg_service).get_order_record(order_id)
         assert record is not None
         assert record["acceptance_status"] == "accepted"
-        assert len(_read_model(pg_service).list_run_records()) == 1
+        assert len(_read_model(pg_service).list_order_records()) == 1
 
 
 # ============================================================
@@ -248,7 +248,7 @@ class TestAcceptanceOutcomeCarriesReason:
         intake = _intake(pg_service, {"sample_id": "s1", "kind": "k"})
         order_id = intake["order"]["order_id"]
         pg_service.execute_order(order_id)
-        record = _read_model(pg_service).get_run_record(order_id)
+        record = _read_model(pg_service).get_order_record(order_id)
         assert record["acceptance_status"] == "accepted"
         assert record["rejection_class"] is None
 
@@ -256,6 +256,6 @@ class TestAcceptanceOutcomeCarriesReason:
         intake = _intake(pg_service, {"sample_id": "s1", "kind": "k"})
         order_id = intake["order"]["order_id"]
         pg_service.execute_order(order_id)
-        rec = _read_model(pg_service).get_run_record(order_id)
+        rec = _read_model(pg_service).get_order_record(order_id)
         assert rec["acceptance_status"] == "accepted"
         assert rec.get("rejection_class") is None

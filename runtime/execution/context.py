@@ -1,24 +1,7 @@
-"""
-runtime.models - TaskRun durable object + 状态机 + Acceptance 事件 + event log
-
-按 [beebox-design.md §4.2] 实现：
-- Task Run 是 durable object —— 持久化对象（不依赖 instance 内存）
-- 9 状态状态机（履约层）：triggered / running / RETRYING / PARTIALLY_COMPLETED /
-  WAITING_EXTERNAL / COMPENSATING / REJECTED / COMPLETED / FAILED
-- Acceptance 4 状态（独立阶段）：AWAITING_ACCEPTANCE / ACCEPTED / REJECTED /
-  COMPENSATING_ACCEPTANCE
-- TaskRun 顶层字段：identity / status / current_op / operations / event_log /
-  result / acceptance / pending_external / policy_decision / evidence / plugin_trace
-
-PoC 2 范围：
-- 状态机支持 triggered / running / COMPLETED / FAILED（其余状态下一轮）
-- Acceptance 完整支持 4 状态转移
-- 其余字段结构就位
-"""
+"""执行上下文、执行状态机及验收结果。持久化和恢复以履约单及过程记录为准。"""
 
 from __future__ import annotations
 
-import uuid
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Literal, Optional
@@ -44,7 +27,7 @@ from pydantic import BaseModel, ConfigDict, Field
 #: **`waiting_external` 一次都没被走到过**。
 #:
 #: 盒子那套词（`escalate_to_human`）是**盒子的话**，
-#: 由 runtime 映射过来（见 runtime/queen.py 的 BOX_ACTION_TO_DECISION）；
+#: 由 runtime 映射过来（见 runtime/plugins/queen.py 的 BOX_ACTION_TO_DECISION）；
 #: runtime 自己这套词是**履约层的话**，两层必须同源。
 DECISION_HUMAN_REVIEW = "human_review"
 DECISION_AUTO_RESOLVE = "auto_resolve"
@@ -58,8 +41,8 @@ ALL_DECISIONS = (
 )
 
 
-class TaskRunStatus(str, Enum):
-    """Task Run 9 状态（履约层）
+class ExecutionStatus(str, Enum):
+    """ExecutionContext 9 状态（履约层）
 
     全部 9 个都是**真状态**（COMPENSATING 除外——它的前置是反向 op，
     那套设计还没定，见 `docs/beebox-design.md` §3.4.4）：
@@ -92,49 +75,49 @@ class TaskRunStatus(str, Enum):
 
 
 # 本 PoC 支持的状态转移白名单
-ALLOWED_TRANSITIONS: dict[TaskRunStatus, set[TaskRunStatus]] = {
-    TaskRunStatus.TRIGGERED: {TaskRunStatus.RUNNING, TaskRunStatus.FAILED},
-    TaskRunStatus.RUNNING: {
-        TaskRunStatus.COMPLETED,
-        TaskRunStatus.FAILED,
-        TaskRunStatus.RETRYING,
-        TaskRunStatus.WAITING_EXTERNAL,
-        TaskRunStatus.PARTIALLY_COMPLETED,
-        TaskRunStatus.REJECTED,
+ALLOWED_TRANSITIONS: dict[ExecutionStatus, set[ExecutionStatus]] = {
+    ExecutionStatus.TRIGGERED: {ExecutionStatus.RUNNING, ExecutionStatus.FAILED},
+    ExecutionStatus.RUNNING: {
+        ExecutionStatus.COMPLETED,
+        ExecutionStatus.FAILED,
+        ExecutionStatus.RETRYING,
+        ExecutionStatus.WAITING_EXTERNAL,
+        ExecutionStatus.PARTIALLY_COMPLETED,
+        ExecutionStatus.REJECTED,
     },
     # 重试：回到 running 重跑同一跳；次数耗尽 → failed（或部分完成）
-    TaskRunStatus.RETRYING: {
-        TaskRunStatus.RUNNING,
-        TaskRunStatus.FAILED,
-        TaskRunStatus.PARTIALLY_COMPLETED,
+    ExecutionStatus.RETRYING: {
+        ExecutionStatus.RUNNING,
+        ExecutionStatus.FAILED,
+        ExecutionStatus.PARTIALLY_COMPLETED,
     },
     # 等外部：外部给了说法 → 继续跑（running）/ 判通过（completed）/ 判拒绝（rejected）
-    TaskRunStatus.WAITING_EXTERNAL: {
-        TaskRunStatus.RUNNING,
-        TaskRunStatus.COMPLETED,
-        TaskRunStatus.REJECTED,
-        TaskRunStatus.FAILED,
+    ExecutionStatus.WAITING_EXTERNAL: {
+        ExecutionStatus.RUNNING,
+        ExecutionStatus.COMPLETED,
+        ExecutionStatus.REJECTED,
+        ExecutionStatus.FAILED,
     },
-    TaskRunStatus.PARTIALLY_COMPLETED: set(),  # 终态
-    TaskRunStatus.REJECTED: set(),  # 终态
+    ExecutionStatus.PARTIALLY_COMPLETED: set(),  # 终态
+    ExecutionStatus.REJECTED: set(),  # 终态
     # COMPLETED → {FAILED, REJECTED}：**验收后的调整**。
     # COMPLETED 是「beeline 走完了」，不是「交付了」——
     # 交付由验收决定。验收判红且无补偿 → 履约层改成 failed；
     # 合同例外 no_deliver → rejected。
-    TaskRunStatus.COMPLETED: {
-        TaskRunStatus.FAILED,
-        TaskRunStatus.REJECTED,
-        TaskRunStatus.WAITING_EXTERNAL,
+    ExecutionStatus.COMPLETED: {
+        ExecutionStatus.FAILED,
+        ExecutionStatus.REJECTED,
+        ExecutionStatus.WAITING_EXTERNAL,
     },
-    TaskRunStatus.FAILED: set(),  # 终态
+    ExecutionStatus.FAILED: set(),  # 终态
 }
 
 #: 终态集合（履约层不再前进）
-TERMINAL_STATUSES: frozenset[TaskRunStatus] = frozenset({
-    TaskRunStatus.COMPLETED,
-    TaskRunStatus.FAILED,
-    TaskRunStatus.REJECTED,
-    TaskRunStatus.PARTIALLY_COMPLETED,
+TERMINAL_STATUSES: frozenset[ExecutionStatus] = frozenset({
+    ExecutionStatus.COMPLETED,
+    ExecutionStatus.FAILED,
+    ExecutionStatus.REJECTED,
+    ExecutionStatus.PARTIALLY_COMPLETED,
 })
 
 
@@ -142,7 +125,7 @@ class AcceptanceStatus(str, Enum):
     """Acceptance 4 状态（独立阶段）
 
     完整支持：
-    - AWAITING_ACCEPTANCE：task run COMPLETED 后进入，等验收判定
+    - AWAITING_ACCEPTANCE：execution COMPLETED 后进入，等验收判定
     - ACCEPTED：业务履约成功
     - REJECTED：业务履约失败（contract 被违反）
     - COMPENSATING_ACCEPTANCE：验收触发补偿（执行反向 op 后回 AWAITING_ACCEPTANCE）
@@ -180,7 +163,7 @@ class RejectionClass(str, Enum):
 
 
 class EventLogEntry(BaseModel):
-    """task run event log 单条记录"""
+    """execution event log 单条记录"""
 
     timestamp: datetime
     event: str  # task_triggered / op_start / op_finish / status_change / acceptance_*
@@ -189,7 +172,7 @@ class EventLogEntry(BaseModel):
 
 
 class EventLog(BaseModel):
-    """task run 持久化 event log"""
+    """execution 持久化 event log"""
 
     entries: list[EventLogEntry] = Field(default_factory=list)
 
@@ -210,7 +193,7 @@ class EventLog(BaseModel):
 
 
 class OperationRecord(BaseModel):
-    """单个 operation 在 task run 内的执行记录"""
+    """单个 operation 在 execution 内的执行记录"""
 
     op_id: str
     status: Literal["pending", "running", "completed", "failed", "skipped"] = "pending"
@@ -245,49 +228,8 @@ class OperationRecord(BaseModel):
     handler_succeeded: bool = False
 
 
-# ============================================================
-# TaskRunIdentity（创建瞬间固化的履约身份）
-# ============================================================
-
-
-class TaskRunIdentity(BaseModel):
-    """task run 创建瞬间固化的 identity（不可变）"""
-
-    task_run_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    originator: str  # 请求方
-    intent: str  # task type
-    contract_ref: str  # 引用 result_schema id
-    release_id: str  # 绑定的 release
-    beeline_id: str
-    beeline_version: int
-    runtime_id: str
-    instance_id: str
-
-    # 本次履约处理的业务对象的稳定标识。
-    #
-    # 由盒子在 `TaskDef.subject_ref_field` 里声明，运行时从投料抽取。
-    # 留空 = 这只盒子的履约不针对特定业务对象。
-    #
-    # **它在创建瞬间固化**，跟 payload 一样不可变——它是「这次履约关于谁」的
-    # 事实，不是事后补的标签。归档按它分组。
-    subject_ref: Optional[str] = None
-
-    # 业务对象的**种类**（requirement / ops_event …）。
-    #
-    # 它跟 subject_ref 一起构成归档分组键：只有 (kind, ref) 相同，
-    # 才算「同一条需求」或「同一个运维事件」。只有 ref 的话，
-    # 需求号和运维事件号撞了就分不开——而撞号在真实系统里迟早发生。
-    #
-    # 同样是创建瞬间固化的：跟「这次履约关于谁」是同一个事实。
-    subject_kind: Optional[str] = None
-
-    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
-    started_at: Optional[datetime] = None
-    finished_at: Optional[datetime] = None
-
-
 class AcceptanceEvaluation(BaseModel):
-    """Acceptance 判定结果（task_run.acceptance 字段）"""
+    """Acceptance 判定结果（execution.acceptance 字段）"""
 
     status: AcceptanceStatus
     evaluated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
@@ -304,7 +246,7 @@ class AcceptanceEvaluation(BaseModel):
 
 
 class Evidence(BaseModel):
-    """task run 执行的证据包"""
+    """execution 执行的证据包"""
 
     event_log: EventLog
     operations: dict[str, OperationRecord]  # 按 op_id 索引
@@ -351,32 +293,26 @@ class PluginExecution(BaseModel):
     op_id: Optional[str] = None
 
 
-# ============================================================
-# TaskRun 顶层（durable object）
-# ============================================================
+class ExecutionContext(BaseModel):
+    """一次执行的进程内状态。恢复时从同一履约单的成功步骤重建。"""
 
+    # 独立执行器可以脱离数据库运行，此时没有履约单，不能另行生成业务编号。
+    order_id: str | None = None
+    originator: str  # 请求方
+    intent: str  # task type
+    contract_ref: str  # 引用 result_schema id
+    release_id: str  # 绑定的 release
+    beeline_id: str
+    beeline_version: int
+    runtime_id: str
+    instance_id: str
 
-class TaskRun(BaseModel):
-    """Task Run durable object
-
-    TaskRun 顶层字段：
-    - identity（创建瞬间固化的身份：task_run_id / originator / intent / contract_ref /
-      release_id / beeline_id+version / runtime_id / instance_id / subject_ref /
-      subject_kind / 时间戳）
-    - status（9 状态机）
-    - current_op（当前执行的 op）
-    - operations（按 op_id 索引的 OperationRecord）
-    - event_log（持久化事件流）
-    - result（业务结果数据）
-    - acceptance（验收判定）
-    - pending_external（等待外部时的内容）
-    - policy_decision（Queen 决策记录）
-    - evidence（证据包：event_log + operations + cost + latency）
-    - plugin_trace（插件执行事实）
-    """
-
-    identity: TaskRunIdentity
-    status: TaskRunStatus = TaskRunStatus.TRIGGERED
+    subject_ref: Optional[str] = None
+    subject_kind: Optional[str] = None
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    started_at: Optional[datetime] = None
+    finished_at: Optional[datetime] = None
+    status: ExecutionStatus = ExecutionStatus.TRIGGERED
     current_op: Optional[str] = None
     operations: dict[str, OperationRecord] = Field(default_factory=dict)
     event_log: EventLog = Field(default_factory=EventLog)
@@ -393,7 +329,7 @@ class TaskRun(BaseModel):
     pending_external: Optional[dict[str, Any]] = None
     # **Queen 这次做了什么决策**（可追溯、可复盘）
     #
-    # 设计文档 §5.5 要求：「Queen 每次决策都记录到 task run.policy_decision
+    # 设计文档 §5.5 要求：「Queen 每次决策都记录到 execution.policy_decision
     # 字段，决策可追溯、可复盘」。
     #
     # 为什么必须落盘：决策会**改变这次履约的走向**
@@ -412,25 +348,25 @@ class TaskRun(BaseModel):
     # 为什么单独一份、而不是塞进 operations：
     # 跳级插件在**跳的记录生成之前**就可能被调（准入闸在重试循环外），
     # 那时这一跳的 OperationRecord 还不存在。
-    # 执行事实挂在 TaskRun 上；PostgreSQL 五张表不记录插件轨迹——
+    # 执行事实挂在 ExecutionContext 上；PostgreSQL 五张表不记录插件轨迹——
     # 读模型的记录里没有 `plugin_trace` 键（「未记录」不是「没跑」）。
     plugin_trace: list[PluginExecution] = Field(default_factory=list)
 
-    def transition_to(self, new_status: TaskRunStatus, reason: Optional[str] = None) -> None:
+    def transition_to(self, new_status: ExecutionStatus, reason: Optional[str] = None) -> None:
         """状态机转移（白名单校验）"""
         allowed = ALLOWED_TRANSITIONS.get(self.status, set())
         if new_status not in allowed:
             raise ValueError(
-                f"illegal task run transition: {self.status.value} -> {new_status.value}"
+                f"illegal execution transition: {self.status.value} -> {new_status.value}"
             )
         old_status = self.status
         self.status = new_status
         # 进入 running 时记录 started_at
-        if new_status == TaskRunStatus.RUNNING and self.identity.started_at is None:
-            self.identity.started_at = datetime.now(timezone.utc)
+        if new_status == ExecutionStatus.RUNNING and self.started_at is None:
+            self.started_at = datetime.now(timezone.utc)
         # 进入终态时记录 finished_at
         if new_status in TERMINAL_STATUSES:
-            self.identity.finished_at = datetime.now(timezone.utc)
+            self.finished_at = datetime.now(timezone.utc)
         self.event_log.append(
             event="status_change",
             detail={"from": old_status.value, "to": new_status.value, "reason": reason},
@@ -440,7 +376,7 @@ class TaskRun(BaseModel):
         return self.status in TERMINAL_STATUSES
 
 
-def create_task_run(
+def create_execution_context(
     originator: str,
     intent: str,
     contract_ref: str,
@@ -451,9 +387,12 @@ def create_task_run(
     instance_id: str,
     subject_ref: Optional[str] = None,
     subject_kind: Optional[str] = None,
-) -> TaskRun:
-    """工厂函数：创建一个 task run（status=triggered）"""
-    identity = TaskRunIdentity(
+    *,
+    order_id: str | None = None,
+) -> ExecutionContext:
+    """工厂函数：创建一个 execution（status=triggered）"""
+    return ExecutionContext(
+        order_id=order_id,
         originator=originator,
         intent=intent,
         contract_ref=contract_ref,
@@ -465,4 +404,3 @@ def create_task_run(
         subject_ref=subject_ref,
         subject_kind=subject_kind,
     )
-    return TaskRun(identity=identity)

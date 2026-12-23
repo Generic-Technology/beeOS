@@ -1,7 +1,7 @@
 """
 kanban.catalog - 把注册表里的材料攒成「一只盒子」
 
-体检台（`runtime/box_health.py`）接受声明作为入参，**不自己去找盒子**——
+体检台（`runtime/support/box_health.py`）接受声明作为入参，**不自己去找盒子**——
 runtime 是内核，不许 import 盒子。那「这只盒子有哪些、有哪些作业路线、
 示例投料长什么样、有没有执行器」就得由**知道注册表的那一层**准备好。
 
@@ -9,7 +9,7 @@ runtime 是内核，不许 import 盒子。那「这只盒子有哪些、有哪�
 （`BOX_REGISTRY` / `RUNNER_REGISTRY` / `METRIC_COMPUTERS`），
 所以体检材料由它攒，交给检查器判。
 
-**为什么不把这些攒的动作塞进 `runtime/box_health.py`**：
+**为什么不把这些攒的动作塞进 `runtime/support/box_health.py`**：
 那样它就得 import 盒子（内核反向依赖产品），
 或者自己认 box_id 字面量（把某一只盒子的知识写进内核）。
 两头都是那族「内核不该知道的东西」。
@@ -32,7 +32,7 @@ from kanban.trigger import (
     list_task_entries,
     registered_box_ids,
 )
-from runtime.box_health import BoxInspection, CatalogHealth, inspect_catalog
+from runtime.support.box_health import BoxInspection, CatalogHealth, inspect_catalog
 
 
 def box_inspection(box_id: str) -> Optional[BoxInspection]:

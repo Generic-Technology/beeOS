@@ -1,10 +1,9 @@
 """runtime.persistence.read_model - 五张表的看板只读查询层
 
 从 `beeos_task` / `beeos_task_item` / `beeos_task_fulfillment_order` /
-过程记录 / 结果记录读出一份「履约记录」，形状与旧 JSONL 记录保持兼容，
-让看板、评测与体检台不必各自拼一遍五张表：
+过程记录 / 结果记录按履约单汇总，供看板、评测与体检台共用。
 
-- `task_run_id` = `order_id`（看板沿用同一个字段名引用一次履约）；
+- `order_id` 是履约单的唯一标识。
 - `status` = 履约单的 `order_status`（pending / running / waiting_external /
   completed / rejected / failed / cancelled）；
 - `acceptance_status` 从同单最后一条 `@acceptance` 过程记录推出：
@@ -111,7 +110,7 @@ class RuntimeReadModel:
     # 履约记录
     # ------------------------------------------------------------------
 
-    def list_run_records(
+    def list_order_records(
         self,
         *,
         box_id: Optional[str] = None,
@@ -162,7 +161,7 @@ class RuntimeReadModel:
             records = records[: max(0, int(limit))]
         return records
 
-    def get_run_record(
+    def get_order_record(
         self,
         order_id: Any,
         *,
@@ -195,7 +194,7 @@ class RuntimeReadModel:
         accepted_only: bool = False,
     ) -> list[dict[str, Any]]:
         """某只盒子产出过的履约记录（倒序，只含确有产出的履约单）"""
-        records = self.list_run_records(box_id=box_id)
+        records = self.list_order_records(box_id=box_id)
         rows = [
             r for r in records
             if r.get("artifact") is not None
@@ -319,7 +318,6 @@ class RuntimeReadModel:
             )
 
         return {
-            "task_run_id": str(row["order_id"]),
             "order_id": str(row["order_id"]),
             "task_id": str(row["task_id"]),
             "task_item_id": str(row["task_item_id"]),

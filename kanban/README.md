@@ -1,14 +1,13 @@
 # kanban - 履约盒子运行面板（CLI + Web）
 
-> 按 [beebox-design.md §4.2] 实现的运行面板（PoC 4 CLI 版 + PoC 5 Web 版）。
-> 设计定位：**只读 + 运维操作**（启动/停止/切流），不编辑设计层对象。
+> 控制台用于提交任务、查看履约报告和处理人工判定。任务与履约单的关系见 [BeeBox 设计 §4.2](../docs/beebox-design.md#42-履约单与执行上下文)。
 
 ## 与 workshop 的区别
 
 | 面板 | 角色 | 对象 | 何时用 |
 |---|---|---|---|
 | **workshop** | owner / 管理员 | 声明、作业路线、体检结论 | 只读检查盒子声明时 |
-| **kanban**（本包）| 运维 / 观察者 | 运行时（task run / 异常 / 指标）| 想看盒子情况时 |
+| **kanban**（本包）| 运维 / 观察者 | 任务、履约单、异常与指标| 想看盒子情况时 |
 
 ## 模块
 
@@ -85,12 +84,15 @@ Agent Access 默认展开，展示运行记录中的实际调用来源，未接�
 
 ### Web API
 
-`GET /api/data`、`GET /api/runs/{run_id}`、`GET /api/boxes/{id}/artifacts` 与
-`GET /api/workshop` 的读数来自 PostgreSQL 五张表（`BEEOS_DATABASE_URL`）；
-未配置数据库时这些接口返回 HTTP 503。控制台提交任务走 `POST /api/tasks`
-（受理后按返回的 `order_id` 回读 `GET /api/runs/{order_id}`），人工判定走
-`POST /api/orders/{order_id}/decision`。旧 JSONL 路径接口 `POST /api/trigger`、
-`POST /api/structure` 与 `POST /api/runs/{run_id}/decision` 已删除（POST 返回 404）。
+履约数据来自 PostgreSQL 五张表。未配置 `BEEOS_DATABASE_URL` 时，依赖数据库的接口返回 HTTP 503。
+
+控制台单盒直投时，从 `POST /api/tasks` 的响应中取得 `order.order_id`，再请求
+`GET /api/orders/{order_id}/report` 展示评测结果。可以通过 `?order=<order_id>` 定位到该次履约。
+多子项任务通过 `GET /api/tasks/{id}` 查看已开的履约单，每张单独立查询和判定。
+
+在 `/api/data` 中，`order` 表示所选履约单，`order_id` 用于关联记录。`order_count` 表示履约单数量。
+盒子最近一次履约的标识、时间、评测结论和执行状态分别为 `last_order_id`、`last_order_at`、
+`last_order_acceptance_status` 和 `last_order_status`。
 
 | 端点 | 用途 |
 |---|---|
@@ -101,13 +103,13 @@ Agent Access 默认展开，展示运行记录中的实际调用来源，未接�
 | `GET /api/data` | JSON 全量 dashboard 数据 |
 | `GET /api/data?box=xxx` | JSON 单 box 数据 |
 | `GET /api/boxes` | 盒子目录 + 各自 API 面 |
-| `GET /api/runs/{run_id}` | 单次履约的完整记录（含产出本体，`task_run_id` 即履约单号）|
+| `GET /api/orders/{order_id}/report` | 履约报告，汇总产出、操作轨迹和验收结论|
 | `GET /api/boxes/{id}` | 单只盒子的定义（它是什么）|
 | `GET /api/boxes/{id}/artifacts` | 单只盒子产出过的产物（形状由 result_schema 定）|
 | `POST /api/tasks` | 受理并执行：单盒直投（`box_id` + `box_task` + `payload`）或 `items` 拆解 |
 | `GET /api/tasks/{id}` | 任务 + 子项 + 履约单明细 |
 | `POST /api/tasks/{id}/advance` | 把就绪子项开单 |
-| `GET /api/orders/{order_id}` | 履约单当前状态（含过程/结果记录） |
+| `GET /api/orders/{order_id}` | 原始履约单状态，含过程记录与结果记录 |
 | `POST /api/orders/{order_id}/execute` | 执行/接管该履约单 |
 | `POST /api/orders/{order_id}/decision` | 对等待外部判定的履约单给出决定（`approve` / `reject`） |
 | `POST /api/tasks/{id}/cancel` | 取消非终态任务 |
@@ -116,13 +118,13 @@ Agent Access 默认展开，展示运行记录中的实际调用来源，未接�
 
 履约与任务数据落在 PostgreSQL 五张表（`beeos_task`、`beeos_task_item`、
 `beeos_task_fulfillment_order`、`beeos_task_fulfillment_order_process_record`、
-`beeos_task_fulfillment_order_result_record`），由 `runtime/service.py` 写入、
+`beeos_task_fulfillment_order_result_record`），通过 `RuntimeService` 调用持久化层写入，由
 `runtime/persistence/read_model.py` 读回。连接串来自 `BEEOS_DATABASE_URL`，
 超过内联阈值的内容进 `BEEOS_ARTIFACT_DIR` 指向的内容寻址对象存储。
 
 投料入口是 `kanban/trigger.py` 的 `trigger_task_direct`（单盒直投）与
 `trigger_task_plan`（`items` 拆解受理）；两者都经 `RuntimeService`
-（`intake_direct` / `intake_task`）受理后执行。示例：
+（`submit_direct` / `submit_task`）受理后执行。以下是单盒直投示例。
 
 ```python
 from kanban.trigger import trigger_task_direct
@@ -146,16 +148,13 @@ trigger_task_direct(
 
 | 方法 | 用途 |
 |---|---|
-| `RuntimeReadModel.list_run_records(box_id=, limit=, accepted_only=)` | 最近履约记录（倒序，可按盒 / 任务过滤）|
-| `RuntimeReadModel.get_run_record(order_id)` | 单次履约的完整记录（含产出）|
+| `RuntimeReadModel.list_order_records(box_id=, limit=, accepted_only=)` | 最近履约记录（倒序，可按盒 / 任务过滤）|
+| `RuntimeReadModel.get_order_record(order_id)` | 单次履约的完整记录（含产出）|
 | `RuntimeReadModel.list_artifacts(box_id, limit)` | 某只盒子的产出列表 |
 | `RuntimeReadModel.list_tasks()` | 任务 + 子项 + 履约单总览 |
 | `kanban.read_model.build_dashboard(read_model, box_filter=)` | 聚合成 `/api/data` 载荷 |
 
 ## 限制
 
-- 写入统一走 `runtime/service.py`；旧的 JSONL 追加（`runtime/store.py`）已删除
-- 触发是**同步执行**（设计盒 7 op 毫秒级，POST 直接返回终态）；
-  真实 worker 接入后应异步化（POST 只落盘 triggered 状态）
-- 没有 instance / runtime 视图（设计稿有，还没做）
-- Web 看板无认证（线上部署也是裸的——这是个已知缺口，不是设计选择）|
+- 控制台提交后同步执行。响应可能包含等待人工判定的履约单。
+- Web 看板尚无认证，请仅在可信环境中使用。

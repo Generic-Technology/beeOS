@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import type { Dashboard, Run } from '../src/types'
+import type { Dashboard, OrderReport } from '../src/types'
 import { box, dashboard } from './fixtures'
 
 function demoData(): Dashboard {
@@ -12,38 +12,38 @@ function demoData(): Dashboard {
   return dashboard(boxes)
 }
 
-// 看板数据来自合成夹具（当前没有注册的产品盒子）。测试历史与其它用例隔离。
+// 使用合成的看板数据，将履约历史与其它用例隔离。
 async function withTasks(page: Page) {
   const data = demoData()
   data.tasks = []
   data.recent = []
   for (const item of data.box_stats) {
-    item.last_run_at = item.last_run_id = item.last_run_status = item.last_run_state = null
+    item.last_order_at = item.last_order_id = item.last_order_status = item.last_order_acceptance_status = null
   }
   function add(box_id: string, ref: string, label: string, status: string, acceptance_status: string | null) {
     const target = data.box_stats.find(b => b.box_id === box_id)!
-    const task_run_id = 'run-' + data.tasks.length
+    const order_id = 'order-' + data.tasks.length
     const at = '2026-12-01T10:0' + data.tasks.length + ':00Z'
-    const record: Run = {
-      task_run_id, box_id, subject_ref: ref, subject_kind: 'requirement', created_at: at,
+    const record: OrderReport = {
+      order_id, box_id, subject_ref: ref, subject_kind: 'requirement', created_at: at,
       status, acceptance_status, originator: label, op_trace: [{ op_id: '处理' + label, status }],
     }
     data.recent.unshift(record)
     data.tasks.unshift({
-      ref, label, kind: 'requirement', at, state: acceptance_status === 'accepted' ? 'done' : 'failed',
-      boxes: [{ task_run_id, box_id, display_name: target.meta.display_name, at, runs: 1, status, acceptance_status }],
+      ref, label, kind: 'requirement', at, order_count: 1, state: acceptance_status === 'accepted' ? 'done' : 'failed',
+      boxes: [{ order_id, box_id, display_name: target.meta.display_name, at, order_count: 1, status, acceptance_status }],
       items: [],
     })
     Object.assign(target, {
-      last_run_id: task_run_id, last_run_at: at, last_run_status: acceptance_status, last_run_state: status,
+      last_order_id: order_id, last_order_at: at, last_order_status: status, last_order_acceptance_status: acceptance_status,
     })
   }
   add('demo_intake_box', '练习 / 1&2', '错题复习', 'completed', 'rejected')
   add('demo_intake_box', 'exercise-2', '每日计算', 'completed', 'accepted')
   add('demo_analysis_box', 'warehouse', '库区管理', 'completed', 'accepted')
   await page.route('**/api/data', route => route.fulfill({ json: data }))
-  await page.route('**/api/runs/*', route => {
-    const record = data.recent.find(r => route.request().url().endsWith('/' + r.task_run_id))
+  await page.route('**/api/orders/*/report', route => {
+    const record = data.recent.find(r => route.request().url().endsWith('/' + r.order_id + '/report'))
     return record ? route.fulfill({ json: record }) : route.fulfill({ status: 404 })
   })
   return data
@@ -90,7 +90,56 @@ test('tasks, map, trace and access stay in sync', async ({ page }) => {
   await expect(calls).toHaveText(['库区管理', '每日计算', '错题复习'])
 })
 
-test('task filters and shared URLs keep a historical run separate from the latest one', async ({ page }) => {
+test('a saved link upgrades in place and preserves the original task, filters and hash', async ({ page }) => {
+  await withTasks(page)
+  await page.goto('/?order=order-2')
+  await expect(page.locator('.order-header')).toContainText('分析盒')
+  const previous = page.url()
+  const query = new URLSearchParams({
+    task: '练习 / 1&2', kind: 'requirement', box: 'demo_intake_box', run: 'order-0', filter: 'a&b',
+  })
+  await page.goto('/?' + query + '#details')
+  await expect(page.locator('.order-header')).toContainText('未通过')
+  const url = new URL(page.url())
+  expect(Object.fromEntries(url.searchParams)).toEqual({
+    task: '练习 / 1&2', kind: 'requirement', box: 'demo_intake_box', order: 'order-0', filter: 'a&b',
+  })
+  expect(url.hash).toBe('#details')
+  await page.goBack()
+  await expect(page).toHaveURL(previous)
+})
+
+test('order-only links select the matching box and an explicit order wins over a legacy ID', async ({ page }) => {
+  await withTasks(page)
+  await page.goto('/?run=order-0')
+  await expect(page).toHaveURL('/?order=order-0')
+  await expect(page.locator('.order-header')).toContainText('需求盒')
+  await expect(page.locator('.order-header')).toContainText('未通过')
+  await page.goto('/?run=order-0&order=order-1')
+  await expect(page).toHaveURL('/?order=order-1')
+  await expect(page.locator('.order-header')).toContainText('已通过')
+})
+
+test('opening a historical asset selects and downloads the corresponding order', async ({ page }) => {
+  const data = await withTasks(page)
+  const historical = data.recent.find(r => r.order_id === 'order-0')!
+  historical.artifact = { document: '原始内容' }
+  historical.artifact_view = 'generic'
+  await page.route('**/api/boxes/demo_intake_box/artifacts', route =>
+    route.fulfill({ json: { artifacts: [historical] } }))
+  await page.goto('/?box=demo_intake_box')
+  await expect(page.locator('.order-header')).toContainText('已通过')
+  await page.getByRole('button', { name: '资产', exact: true }).click()
+  await page.locator('.asset-row').click()
+  await expect(page).toHaveURL('/?box=demo_intake_box&order=order-0')
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText('原始内容')
+  const download = page.waitForEvent('download')
+  await dialog.getByRole('button', { name: '下载 JSON' }).click()
+  expect((await download).suggestedFilename()).toBe('demo_intake_box-order-0.json')
+})
+
+test('task filters and shared URLs keep a historical order separate from the latest one', async ({ page }) => {
   const data = await withTasks(page)
   await page.goto('/')
   const math = page.locator('[data-box=demo_intake_box]')
@@ -111,7 +160,7 @@ test('task filters and shared URLs keep a historical run separate from the lates
   await expect(page.locator('.task-row[aria-pressed=true]')).toContainText('错题复习')
   await expect(page.locator('.topo-box')).toHaveCount(1)
   await expect(math).toContainText('未通过')
-  await expect(page.locator('.run-header')).toContainText('未通过')
+  await expect(page.locator('.order-header')).toContainText('未通过')
   await expect(page.locator('.access-log .source')).toHaveText(['错题复习'])
   await page.getByRole('tab', { name: '履约单' }).click()
   await expect(page.locator('.order-row')).toHaveCount(1)

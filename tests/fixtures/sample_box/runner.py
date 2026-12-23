@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from runtime.runner import HandlerRunner
+from runtime.execution.runner import HandlerRunner
 
 
 def _sample_classify(input_data: dict[str, Any]) -> dict[str, Any]:

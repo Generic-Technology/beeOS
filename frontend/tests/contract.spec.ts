@@ -37,11 +37,11 @@ test('old artifacts use the manifest while unknown views keep the original JSON'
   const artifact = { nodes: [{ node_id: '1', action: '入库核对' }] }
   for (const view of ['future_view', undefined]) {
     const id = view ?? 'old_record'
-    await page.route('**/api/runs/' + id, route => route.fulfill({ json: {
-      task_run_id: id, box_id: 'flow_box', status: 'completed', acceptance_status: 'accepted',
+    await page.route('**/api/orders/' + id + '/report', route => route.fulfill({ json: {
+      order_id: id, box_id: 'flow_box', status: 'completed', acceptance_status: 'accepted',
       created_at: '2026-10-01T00:00:00Z', artifact, artifact_view: view,
     } }))
-    await page.goto('/?box=flow_box&run=' + id)
+    await page.goto('/?box=flow_box&order=' + id)
     await page.getByRole('button', { name: '查看履约资产' }).click()
     const dialog = page.getByRole('dialog')
     if (view) {

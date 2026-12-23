@@ -1,4 +1,4 @@
-import type { Box, Dashboard, Run, TaskEntry } from '../src/types'
+import type { Box, Dashboard, OrderReport, TaskEntry } from '../src/types'
 
 export function entry(overrides: Partial<TaskEntry> = {}): TaskEntry {
   return {
@@ -23,11 +23,11 @@ export function box(box_id: string, display_name: string, overrides: Partial<Box
       produces: { type: 'sample_result', result_schema: 'schema_sample_result', fields: [] },
       metrics: [],
     },
-    task_run: null,
-    last_run_at: null,
-    last_run_id: null,
-    last_run_status: null,
-    last_run_state: null,
+    order: null,
+    last_order_at: null,
+    last_order_id: null,
+    last_order_status: null,
+    last_order_acceptance_status: null,
     total: 0,
     acceptance_rate: '—',
     ...overrides,
@@ -46,9 +46,9 @@ export function dashboard(boxes: Box[], overrides: Partial<Dashboard> = {}): Das
   }
 }
 
-export function run(overrides: Partial<Run> = {}): Run {
+export function order(overrides: Partial<OrderReport> = {}): OrderReport {
   return {
-    task_run_id: 'run-1',
+    order_id: 'order-1',
     box_id: 'demo_box',
     created_at: '2026-12-01T10:00:00Z',
     status: 'completed',

@@ -1,5 +1,5 @@
 """
-runtime.watchdog - 通用插件：执行外层看门狗
+runtime.plugins.watchdog - 通用插件：执行外层看门狗
 
 **这是「公共提供方」登记的一种通用插件**：
 任何一跳都可能跑太久，所以由 runtime 登记一次，
@@ -51,7 +51,7 @@ from core.internal.plugins import (
     register_implementation,
     register_plugin_type,
 )
-from runtime.plugins import EXTENSION_OP_AROUND
+from runtime.plugins.engine import EXTENSION_OP_AROUND
 
 
 #: 插件类型 id（装配期按它查类型与实现）

@@ -1,7 +1,7 @@
-"""tests.test_runtime - Runtime + TaskRun + Executor + Acceptance
+"""tests.test_runtime - Runtime + ExecutionContext + Executor + Acceptance
 
 覆盖范围：
-- TaskRun 状态机（白名单转移）
+- ExecutionContext 状态机（白名单转移）
 - HandlerRunner：op 分派机制；各盒子的 op 实现由盒子自带
 - BeelineExecutor：起点查找 + 分支推进 + 终态判定
 - Acceptance：rule 评估 + 4 状态转移 + exception action
@@ -21,22 +21,22 @@ from core.models import AcceptanceRule, ExceptionRule, ResultDef
 from runtime import (
     BeelineExecutor,
     HandlerRunner,
-    TaskRunStatus,
+    ExecutionStatus,
     AcceptanceStatus,
-    create_task_run,
+    create_execution_context,
     evaluate_acceptance,
 )
-from runtime.models import ALLOWED_TRANSITIONS
+from runtime.execution.context import ALLOWED_TRANSITIONS
 
 
 # ============================================================
-# TaskRun 状态机
+# ExecutionContext 状态机
 # ============================================================
 
 
-class TestTaskRunStateMachine:
-    def test_create_task_run_default_triggered(self):
-        t = create_task_run(
+class TestExecutionContextStateMachine:
+    def test_create_execution_context_default_triggered(self):
+        t = create_execution_context(
             originator="orders.api",
             intent="handle_x",
             contract_ref="schema_x",
@@ -46,48 +46,50 @@ class TestTaskRunStateMachine:
             runtime_id="r1",
             instance_id="i1",
         )
-        assert t.status == TaskRunStatus.TRIGGERED
+        assert t.status == ExecutionStatus.TRIGGERED
+        assert t.order_id is None
+        assert "identity" not in t.model_dump()
 
     def test_legal_transition_triggered_to_running(self):
-        t = create_task_run("o", "i", "c", "r", "b", 1, "rt", "in")
-        t.transition_to(TaskRunStatus.RUNNING, reason="start")
-        assert t.status == TaskRunStatus.RUNNING
-        assert t.identity.started_at is not None
+        t = create_execution_context("o", "i", "c", "r", "b", 1, "rt", "in")
+        t.transition_to(ExecutionStatus.RUNNING, reason="start")
+        assert t.status == ExecutionStatus.RUNNING
+        assert t.started_at is not None
 
     def test_legal_transition_running_to_completed(self):
-        t = create_task_run("o", "i", "c", "r", "b", 1, "rt", "in")
-        t.transition_to(TaskRunStatus.RUNNING)
-        t.transition_to(TaskRunStatus.COMPLETED, reason="done")
-        assert t.status == TaskRunStatus.COMPLETED
-        assert t.identity.finished_at is not None
+        t = create_execution_context("o", "i", "c", "r", "b", 1, "rt", "in")
+        t.transition_to(ExecutionStatus.RUNNING)
+        t.transition_to(ExecutionStatus.COMPLETED, reason="done")
+        assert t.status == ExecutionStatus.COMPLETED
+        assert t.finished_at is not None
 
     def test_illegal_transition_blocked(self):
-        t = create_task_run("o", "i", "c", "r", "b", 1, "rt", "in")
+        t = create_execution_context("o", "i", "c", "r", "b", 1, "rt", "in")
         # 不能从 triggered 直接跳 completed
-        with pytest.raises(ValueError, match="illegal task run transition"):
-            t.transition_to(TaskRunStatus.COMPLETED)
+        with pytest.raises(ValueError, match="illegal execution transition"):
+            t.transition_to(ExecutionStatus.COMPLETED)
 
     def test_terminal_states_cannot_transition(self):
-        t = create_task_run("o", "i", "c", "r", "b", 1, "rt", "in")
-        t.transition_to(TaskRunStatus.RUNNING)
-        t.transition_to(TaskRunStatus.COMPLETED)
+        t = create_execution_context("o", "i", "c", "r", "b", 1, "rt", "in")
+        t.transition_to(ExecutionStatus.RUNNING)
+        t.transition_to(ExecutionStatus.COMPLETED)
         with pytest.raises(ValueError, match="illegal"):
-            t.transition_to(TaskRunStatus.RUNNING)
+            t.transition_to(ExecutionStatus.RUNNING)
 
     def test_event_log_records_status_changes(self):
-        t = create_task_run("o", "i", "c", "r", "b", 1, "rt", "in")
-        t.transition_to(TaskRunStatus.RUNNING, reason="start")
-        t.transition_to(TaskRunStatus.COMPLETED, reason="done")
+        t = create_execution_context("o", "i", "c", "r", "b", 1, "rt", "in")
+        t.transition_to(ExecutionStatus.RUNNING, reason="start")
+        t.transition_to(ExecutionStatus.COMPLETED, reason="done")
         status_changes = [e for e in t.event_log.entries if e.event == "status_change"]
         assert len(status_changes) == 2
         assert status_changes[0].detail["to"] == "running"
         assert status_changes[1].detail["to"] == "completed"
 
     def test_is_terminal(self):
-        t = create_task_run("o", "i", "c", "r", "b", 1, "rt", "in")
+        t = create_execution_context("o", "i", "c", "r", "b", 1, "rt", "in")
         assert not t.is_terminal()
-        t.transition_to(TaskRunStatus.RUNNING)
-        t.transition_to(TaskRunStatus.COMPLETED)
+        t.transition_to(ExecutionStatus.RUNNING)
+        t.transition_to(ExecutionStatus.COMPLETED)
         assert t.is_terminal()
 
 
@@ -142,16 +144,16 @@ class TestHandlerRunner:
 # BeelineExecutor
 # ============================================================
 
-def _queen_decision_word(task_run, rules: list[dict]) -> str:
+def _queen_decision_word(execution, rules: list[dict]) -> str:
     """按**盒级插件**做一次升级决策，取决策词
 
     升级决策已收编成盒级插件（`queen_escalation`），
     插件实现返回**完整决策对象**——这里只取其中的决策词。
     """
-    from runtime.queen import queen_escalation_plugin
+    from runtime.plugins.queen import queen_escalation_plugin
 
     decision = queen_escalation_plugin(
-        {"result": task_run.result or {}, "failed_rules": []},
+        {"result": execution.result or {}, "failed_rules": []},
         {"escalation_rules": rules},
     )
     return decision["decision"]
@@ -238,24 +240,24 @@ def _make_branched_beeline() -> Beeline:
 class TestBeelineExecutor:
     def test_executor_runs_linear_chain(self):
         beeline = _make_simple_beeline()
-        task_run = create_task_run("o", "i", "c", "r", beeline.id, 1, "rt", "in")
+        execution = create_execution_context("o", "i", "c", "r", beeline.id, 1, "rt", "in")
 
         executor = BeelineExecutor(SAMPLE_RUNNER)
-        result = executor.execute(task_run, beeline, {})
+        result = executor.execute(execution, beeline, {})
 
-        assert result.status == TaskRunStatus.COMPLETED
+        assert result.status == ExecutionStatus.COMPLETED
         assert set(result.operations.keys()) == {"a", "b", "c"}
         assert all(op.status == "completed" for op in result.operations.values())
 
     def test_executor_picks_branched_path(self):
         # sample_resolve 总是返回 sample_state=resolved
         beeline = _make_branched_beeline()
-        task_run = create_task_run("o", "i", "c", "r", beeline.id, 1, "rt", "in")
+        execution = create_execution_context("o", "i", "c", "r", beeline.id, 1, "rt", "in")
 
         executor = BeelineExecutor(SAMPLE_RUNNER)
-        result = executor.execute(task_run, beeline, {})
+        result = executor.execute(execution, beeline, {})
 
-        assert result.status == TaskRunStatus.COMPLETED
+        assert result.status == ExecutionStatus.COMPLETED
         # 走了 b 分支（没走 c）
         assert "a" in result.operations
         assert "b" in result.operations
@@ -288,18 +290,18 @@ class TestBeelineExecutor:
                 ),
             ],
         )
-        task_run = create_task_run("o", "i", "c", "r", beeline.id, 1, "rt", "in")
+        execution = create_execution_context("o", "i", "c", "r", beeline.id, 1, "rt", "in")
         executor = BeelineExecutor(SAMPLE_RUNNER)
-        result = executor.execute(task_run, beeline, {})
-        assert result.status == TaskRunStatus.FAILED
+        result = executor.execute(execution, beeline, {})
+        assert result.status == ExecutionStatus.FAILED
         assert "multiple start ops" in (result.event_log.entries[-1].detail or {}).get("reason", "")
 
     def test_executor_records_event_log(self):
         beeline = _make_simple_beeline()
-        task_run = create_task_run("o", "i", "c", "r", beeline.id, 1, "rt", "in")
+        execution = create_execution_context("o", "i", "c", "r", beeline.id, 1, "rt", "in")
 
         executor = BeelineExecutor(SAMPLE_RUNNER)
-        result = executor.execute(task_run, beeline, {})
+        result = executor.execute(execution, beeline, {})
 
         events = [e.event for e in result.event_log.entries]
         # 应该包含：status_change (triggered→running) + 3×(op_start + op_finish) + status_change (running→completed)
@@ -326,10 +328,10 @@ class TestBeelineExecutor:
                 ),
             ],
         )
-        task_run = create_task_run("o", "i", "c", "r", beeline.id, 1, "rt", "in")
+        execution = create_execution_context("o", "i", "c", "r", beeline.id, 1, "rt", "in")
         executor = BeelineExecutor(SAMPLE_RUNNER)
-        result = executor.execute(task_run, beeline, {})
-        assert result.status == TaskRunStatus.FAILED
+        result = executor.execute(execution, beeline, {})
+        assert result.status == ExecutionStatus.FAILED
         assert "bad" in result.operations
         assert result.operations["bad"].status == "failed"
 
@@ -354,12 +356,12 @@ class TestAcceptance:
             AcceptanceRule(metric="ok", op="eq", value=True),
             AcceptanceRule(metric="count", op="gte", value=5),
         ])
-        task_run = create_task_run("o", "i", "c", "r", "b", 1, "rt", "in")
-        task_run.transition_to(TaskRunStatus.RUNNING)
-        task_run.transition_to(TaskRunStatus.COMPLETED)
-        task_run.result = {"ok": True, "count": 10}
+        execution = create_execution_context("o", "i", "c", "r", "b", 1, "rt", "in")
+        execution.transition_to(ExecutionStatus.RUNNING)
+        execution.transition_to(ExecutionStatus.COMPLETED)
+        execution.result = {"ok": True, "count": 10}
 
-        eval_result = evaluate_acceptance(task_run, contract)
+        eval_result = evaluate_acceptance(execution, contract)
         assert eval_result.status == AcceptanceStatus.ACCEPTED
         assert eval_result.passed_rules == ["ok", "count"]
         assert eval_result.failed_rules == []
@@ -368,12 +370,12 @@ class TestAcceptance:
         contract = _make_contract_with_acceptance([
             AcceptanceRule(metric="ok", op="eq", value=True),
         ])
-        task_run = create_task_run("o", "i", "c", "r", "b", 1, "rt", "in")
-        task_run.transition_to(TaskRunStatus.RUNNING)
-        task_run.transition_to(TaskRunStatus.COMPLETED)
-        task_run.result = {"ok": False}
+        execution = create_execution_context("o", "i", "c", "r", "b", 1, "rt", "in")
+        execution.transition_to(ExecutionStatus.RUNNING)
+        execution.transition_to(ExecutionStatus.COMPLETED)
+        execution.result = {"ok": False}
 
-        eval_result = evaluate_acceptance(task_run, contract)
+        eval_result = evaluate_acceptance(execution, contract)
         assert eval_result.status == AcceptanceStatus.REJECTED
         assert eval_result.passed_rules == []
         assert len(eval_result.failed_rules) == 1
@@ -385,12 +387,12 @@ class TestAcceptance:
             acceptance=[AcceptanceRule(metric="ok", op="eq", value=True)],
             exceptions=[ExceptionRule(condition="ok == false", action="no_deliver")],
         )
-        task_run = create_task_run("o", "i", "c", "r", "b", 1, "rt", "in")
-        task_run.transition_to(TaskRunStatus.RUNNING)
-        task_run.transition_to(TaskRunStatus.COMPLETED)
-        task_run.result = {"ok": False}
+        execution = create_execution_context("o", "i", "c", "r", "b", 1, "rt", "in")
+        execution.transition_to(ExecutionStatus.RUNNING)
+        execution.transition_to(ExecutionStatus.COMPLETED)
+        execution.result = {"ok": False}
 
-        eval_result = evaluate_acceptance(task_run, contract)
+        eval_result = evaluate_acceptance(execution, contract)
         assert eval_result.status == AcceptanceStatus.REJECTED
         assert eval_result.exception_action == "no_deliver"
 
@@ -401,19 +403,19 @@ class TestAcceptance:
             acceptance=[AcceptanceRule(metric="ok", op="eq", value=True)],
             exceptions=[ExceptionRule(condition="ok == false", action="rollback")],
         )
-        task_run = create_task_run("o", "i", "c", "r", "b", 1, "rt", "in")
-        task_run.transition_to(TaskRunStatus.RUNNING)
-        task_run.transition_to(TaskRunStatus.COMPLETED)
-        task_run.result = {"ok": False}
+        execution = create_execution_context("o", "i", "c", "r", "b", 1, "rt", "in")
+        execution.transition_to(ExecutionStatus.RUNNING)
+        execution.transition_to(ExecutionStatus.COMPLETED)
+        execution.result = {"ok": False}
 
-        eval_result = evaluate_acceptance(task_run, contract)
+        eval_result = evaluate_acceptance(execution, contract)
         assert eval_result.status == AcceptanceStatus.COMPENSATING_ACCEPTANCE
         assert eval_result.exception_action == "rollback"
 
     def test_failure_with_escalate_calls_queen(self):
         queen_called = []
 
-        def queen_fn(task_run, failed):
+        def queen_fn(execution, failed):
             queen_called.append(True)
             return "human_review"
 
@@ -423,22 +425,22 @@ class TestAcceptance:
             acceptance=[AcceptanceRule(metric="ok", op="eq", value=True)],
             exceptions=[ExceptionRule(condition="ok == false", action="escalate")],
         )
-        task_run = create_task_run("o", "i", "c", "r", "b", 1, "rt", "in")
-        task_run.transition_to(TaskRunStatus.RUNNING)
-        task_run.transition_to(TaskRunStatus.COMPLETED)
-        task_run.result = {"ok": False}
+        execution = create_execution_context("o", "i", "c", "r", "b", 1, "rt", "in")
+        execution.transition_to(ExecutionStatus.RUNNING)
+        execution.transition_to(ExecutionStatus.COMPLETED)
+        execution.result = {"ok": False}
 
-        eval_result = evaluate_acceptance(task_run, contract, queen_decision_fn=queen_fn)
+        eval_result = evaluate_acceptance(execution, contract, queen_decision_fn=queen_fn)
         assert queen_called == [True]
         assert eval_result.queen_decision == "human_review"
         assert eval_result.exception_action == "escalate"
 
     def test_acceptance_requires_completed_status(self):
         contract = _make_contract_with_acceptance([])
-        task_run = create_task_run("o", "i", "c", "r", "b", 1, "rt", "in")
+        execution = create_execution_context("o", "i", "c", "r", "b", 1, "rt", "in")
         # status 还是 triggered
-        with pytest.raises(ValueError, match="requires task_run.status=completed"):
-            evaluate_acceptance(task_run, contract)
+        with pytest.raises(ValueError, match="requires execution.status=completed"):
+            evaluate_acceptance(execution, contract)
 
 
 # ============================================================
@@ -457,7 +459,7 @@ class TestEndToEnd:
             "amount": 350.0,
         }
 
-        task_run = create_task_run(
+        execution = create_execution_context(
             originator="orders.api",
             intent="handle_sample_request",
             contract_ref=box.result.result_schema,
@@ -469,19 +471,19 @@ class TestEndToEnd:
         )
 
         executor = BeelineExecutor(SAMPLE_RUNNER)
-        task_run = executor.execute(task_run, beeline, input_data)
+        execution = executor.execute(execution, beeline, input_data)
 
-        # task run 必须 COMPLETED
-        assert task_run.status == TaskRunStatus.COMPLETED
+        # execution 必须 COMPLETED
+        assert execution.status == ExecutionStatus.COMPLETED
         # beeline 必须至少跑了 sample_classify
-        assert "sample_classify" in task_run.operations
+        assert "sample_classify" in execution.operations
         # 所有 op 都 completed（没有失败）
-        for rec in task_run.operations.values():
+        for rec in execution.operations.values():
             assert rec.status == "completed", f"op {rec.op_id} failed"
 
         # acceptance 跑得通（即使 REJECTED 是合法结果）
         eval_result = evaluate_acceptance(
-            task_run,
+            execution,
             box.result,
             queen_decision_fn=lambda tr, failed: _queen_decision_word(
                 tr, box.plugins[0].params.get("escalation_rules", []),
@@ -493,25 +495,25 @@ class TestEndToEnd:
             AcceptanceStatus.COMPENSATING_ACCEPTANCE,
         )
         # event_log 至少 1 条
-        assert len(task_run.event_log.entries) > 0
+        assert len(execution.event_log.entries) > 0
 
     def test_sample_box_event_log_trail(self):
         box = get_definition()
         beeline = get_sample_beeline()
-        task_run = create_task_run(
+        execution = create_execution_context(
             "o", "handle_sample_request", box.result.result_schema,
             f"{box.id}@v{box.version}", beeline.id, beeline.version,
             "rt", "in",
         )
-        BeelineExecutor(SAMPLE_RUNNER).execute(task_run, beeline, {"sample_id": "s_001"})
+        BeelineExecutor(SAMPLE_RUNNER).execute(execution, beeline, {"sample_id": "s_001"})
 
-        events = [e.event for e in task_run.event_log.entries]
+        events = [e.event for e in execution.event_log.entries]
         # 必须含 status_change + op_start + op_finish
         assert "status_change" in events
         assert "op_start" in events
         assert "op_finish" in events
         # 必须出现 triggered → running → completed 两次状态变化
-        status_changes = [e.detail["to"] for e in task_run.event_log.entries if e.event == "status_change"]
+        status_changes = [e.detail["to"] for e in execution.event_log.entries if e.event == "status_change"]
         assert "running" in status_changes
         assert "completed" in status_changes
 
@@ -526,14 +528,14 @@ class TestEndToEnd:
         决策词表现在只有三个（human_review / auto_resolve / observe_only），
         盒子的 action（`escalate_to_human`）由 runtime 映射过来。
         """
-        task_run = create_task_run("o", "i", "c", "r", "b", 1, "rt", "in")
+        execution = create_execution_context("o", "i", "c", "r", "b", 1, "rt", "in")
         # 字段名是**盒子自己的**——runtime 不认识它，只管求值。
-        task_run.result = {"amount": 600}
+        execution.result = {"amount": 600}
 
         rules = [
             {"trigger": "amount > 500", "action": "escalate_to_human"},
         ]
-        decision = _queen_decision_word(task_run, rules)
+        decision = _queen_decision_word(execution, rules)
         assert decision == "human_review"
 
     def test_queen_escalation_no_rule_match(self):
@@ -550,13 +552,13 @@ class TestEndToEnd:
         现在：Queen 只能**按盒子明说的**降级（`auto_resolve` / `observe_only`），
         自己不许决定「这事不用人看」。
         """
-        task_run = create_task_run("o", "i", "c", "r", "b", 1, "rt", "in")
-        task_run.result = {"amount": 100}
+        execution = create_execution_context("o", "i", "c", "r", "b", 1, "rt", "in")
+        execution.result = {"amount": 100}
 
         rules = [
             {"trigger": "amount > 500", "action": "escalate_to_human"},
         ]
-        decision = _queen_decision_word(task_run, rules)
+        decision = _queen_decision_word(execution, rules)
         assert decision == "human_review"
 
     def test_the_queen_may_downgrade_only_when_the_box_says_so(self):
@@ -565,11 +567,11 @@ class TestEndToEnd:
         这是 Queen 唯一的降级权：它不能自己决定不升级，
         但盒子可以把某条情况声明成 `auto_resolve`。
         """
-        task_run = create_task_run("o", "i", "c", "r", "b", 1, "rt", "in")
-        task_run.result = {"amount": 100}
+        execution = create_execution_context("o", "i", "c", "r", "b", 1, "rt", "in")
+        execution.result = {"amount": 100}
 
         rules = [
             {"trigger": "amount < 200", "action": "auto_resolve"},
         ]
-        decision = _queen_decision_word(task_run, rules)
+        decision = _queen_decision_word(execution, rules)
         assert decision == "auto_resolve"

@@ -90,6 +90,23 @@ def _run_ready(service: RuntimeService, task_id, limit: int = 20) -> None:
 # ============================================================
 
 
+def test_runtime_submission_advances_ready_items_and_does_not_replay(service):
+    fields = _request("G-submit", items=_items(handoff=True))
+    first = service.submit_task(**fields)
+    assert first["created"] is True
+    assert first["task"]["task_status"] == "completed"
+    assert len(first["orders"]) == 2
+    assert all(order["order_status"] == "completed" for order in first["orders"])
+
+    duplicate = service.submit_task(**fields)
+    assert duplicate["created"] is False
+    assert duplicate["orders"] == first["orders"]
+
+    pending = service.submit_task(**_request("G-deferred", items=_items()), execute=False)
+    assert len(pending["orders"]) == 1
+    assert pending["orders"][0]["order_status"] == "pending"
+
+
 def test_decompose_creates_all_items_but_orders_only_ready_ones(service):
     intake = service.intake_task(**_request(), items=_items())
     assert intake["created"] is True

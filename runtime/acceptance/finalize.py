@@ -1,5 +1,5 @@
 """
-runtime.finalize - 产出定案后的统一收口
+runtime.acceptance.finalize - 产出定案后的统一收口
 
 **产出交出去之前必须过的那两道闸，都在这里**：
 
@@ -24,7 +24,7 @@ runtime.finalize - 产出定案后的统一收口
 一次履约 = 投料闸 → 执行 → **收口** → 验收 → 落盘，
 落盘与验收都在编排层。
 
-所以「直接调 executor」拿到的是一条**没验收、没落盘**的 task_run——
+所以「直接调 executor」拿到的是一条**没验收、没落盘**的 execution——
 它不是一次履约，也没有出现在看板上。
 **收口在这里，谁宣布交付在编排层**——两件事都在，但不混在一处。
 
@@ -36,9 +36,9 @@ from __future__ import annotations
 from typing import Optional
 
 from core.beebox import BeeBoxDefinition, PluginContext
-from runtime.contract import validate_payload
-from runtime.models import TaskRun, TaskRunStatus
-from runtime.plugins import (
+from runtime.support.validation import validate_payload
+from runtime.execution.context import ExecutionContext, ExecutionStatus
+from runtime.plugins.engine import (
     EXTENSION_VERIFY,
     PluginFailure,
     abort_on_plugin_failure,
@@ -48,7 +48,7 @@ from runtime.plugins import (
 
 
 def check_output_contract(
-    task_run: TaskRun, definition: BeeBoxDefinition
+    execution: ExecutionContext, definition: BeeBoxDefinition
 ) -> list[str]:
     """**形状闸**：产出必须符合自己声明的 `result_schema`
 
@@ -58,18 +58,18 @@ def check_output_contract(
     **为什么以前没有这道闸**：产出从不过闸 → 缺一个必填字段 →
     判据读不到 → 判「用不上」→ 不进失败也不进通过 → **照样 ACCEPTED 交付**。
     """
-    if task_run.status != TaskRunStatus.COMPLETED:
+    if execution.status != ExecutionStatus.COMPLETED:
         # 链没走完 → 没有「定案的产出」可判
         return []
 
     contract = definition.contract
     errors: list[str] = []
     result_schema = contract.get_schema(contract.result.result_schema)
-    if task_run.result is None:
+    if execution.result is None:
         errors.append("产出是空的——链走完了却什么都没产出")
     elif result_schema is not None:
         errors = validate_payload(
-            task_run.result, result_schema, schemas=contract.schemas
+            execution.result, result_schema, schemas=contract.schemas
         )
 
     if errors:
@@ -79,7 +79,7 @@ def check_output_contract(
             f"产出不合产出契约 {contract.result.result_schema!r}：{e}"
             for e in errors
         ]
-        task_run.event_log.append(
+        execution.event_log.append(
             event="output_contract_violation",
             detail={
                 "schema": contract.result.result_schema,
@@ -90,7 +90,7 @@ def check_output_contract(
 
 
 def run_box_verifications(
-    task_run: TaskRun,
+    execution: ExecutionContext,
     definition: BeeBoxDefinition,
     *,
     plugin_context: Optional[PluginContext],
@@ -104,7 +104,7 @@ def run_box_verifications(
     静默跳过的话，读者以为它在守着，实际它一次都没跑过——
     那正是「声明了却没人执行」，比报错更坏。
     """
-    if task_run.status != TaskRunStatus.COMPLETED:
+    if execution.status != ExecutionStatus.COMPLETED:
         # **失败的履约没有「定案的产出」**——核验无从谈起。
         # 链途中挂掉、或只跑了一半（partially_completed），产出都不是最终那一份，
         # 拿它去核验 = 核验一份不存在的东西。
@@ -124,7 +124,7 @@ def run_box_verifications(
             f"但找不到它的插件上下文（装配快照）——"
             f"核验不会执行，所以履约中止（不静默跳过）"
         )
-        task_run.event_log.append(
+        execution.event_log.append(
             event="verification_missing_context",
             detail={"plugins": [b.id for b in bindings]},
         )
@@ -135,32 +135,32 @@ def run_box_verifications(
             plugin_context,
             bindings,
             extension_point=EXTENSION_VERIFY,
-            source={"result": task_run.result or {}},
+            source={"result": execution.result or {}},
         )
     except PluginFailure as failure:
         # **插件自己坏了**（不是「核验没通过」）：
         # 履约中止，原因是机制问题——两件事读者要能分开看见。
         for b in bindings:
             record_plugin_execution(
-                task_run,
+                execution,
                 plugin_id=b.id,
                 extension_point=EXTENSION_VERIFY,
                 status="failed",
                 error=str(failure.cause),
                 error_kind="plugin_error",
             )
-        abort_on_plugin_failure(task_run, failure)
+        abort_on_plugin_failure(execution, failure)
         return [str(failure)]
     for b in bindings:
         record_plugin_execution(
-            task_run,
+            execution,
             plugin_id=b.id,
             extension_point=EXTENSION_VERIFY,
             status="completed",
         )
 
     if problems:
-        task_run.event_log.append(
+        execution.event_log.append(
             event="verification_failed",
             detail={
                 "plugins": [b.id for b in bindings],
@@ -171,7 +171,7 @@ def run_box_verifications(
 
 
 def finalize_output(
-    task_run: TaskRun,
+    execution: ExecutionContext,
     definition: BeeBoxDefinition,
     *,
     plugin_context: Optional[PluginContext],
@@ -183,10 +183,10 @@ def finalize_output(
     调用方（编排层）拿到非空清单就把这次履约**中止**——
     而且**不要跑验收**（形状或内容都不对时，判据的结论只会是误导）。
     """
-    problems = check_output_contract(task_run, definition)
+    problems = check_output_contract(execution, definition)
     if problems:
         # 形状都不对了，后面的核验只会跟着错 → 不跑
         return problems
     return run_box_verifications(
-        task_run, definition, plugin_context=plugin_context
+        execution, definition, plugin_context=plugin_context
     )

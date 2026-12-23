@@ -1,214 +1,94 @@
-# runtime - 进程内 executor + TaskRun + Acceptance
+# Runtime · 任务与履约
 
-> 业务履约运行时（概念与契约见 [beebox-design.md](../docs/beebox-design.md)）。
-> `core.assemble` 将声明与组件装配成 `BeeBox`。运行时按盒子的 `Beeline` 执行作业，依据契约检查投料与产出并进行验收。
-> [`core/contract.py`](../core/contract.py) 定义 `Contract` 视图和类型兼容规则，[`runtime/contract.py`](./contract.py) 负责检查实际投料。
+[`RuntimeService`](service.py) 是统一入口。它受理任务，为就绪的子项开立履约单，组织盒内执行与验收，并将结果写入 PostgreSQL。
 
-## 模块
+**任务描述目标，子项指定由哪只 BeeBox 承接，履约单记录一次履约。**
+`ExecutionContext` 只保存进程内执行状态。接管时可用同一个 `order_id` 重建上下文。针对同一子项重新履约时，系统另开一张单。
 
-```
-runtime/
-  __init__.py            # 统一导出
-  models.py              # TaskRun durable object + 9 状态机 + Acceptance 4 状态
-  executor.py            # BeelineExecutor（顺序 / 分支推进 + when 评估 + 递归子链）
-  runner.py              # HandlerRunner（按 op.type 找 handler，纯机制）
-  contract.py            # 投料结构契约闸（履约前第一道闸）
-  handoff.py             # 盒间接力：上游产出 → 下游 ref 字段
-  acceptance.py          # Acceptance 评估器（4 状态转移）
-  finalize.py            # 产出定案：形状闸 + 盒级核验
-  plugins.py             # 插件执行机制：扩展点钩子 + 失败按阶段落状态
-  queen.py               # Queen 升级决策插件（queen_escalation）
-  watchdog.py            # 通用看门狗插件（op.around 整跳超时）
-  service.py             # 持久化 runtime 服务（受理 / 执行 / 验收 / 判定 / 接管 / 取消）
-  persistence/           # 五张表持久化层（database / repository / read_model / cas / statuses / errors）
-  images.py              # 图片格式归一（HEIC → JPEG）
-  box_health.py          # 盒子体检台判定（三态）
-  llm.py                 # LLM 客户端（只管传输与解析）
-```
+## 模块职责
 
-各业务盒在 `internal/handlers.py` 中实现作业步骤。
-接入层注册时用 `BOX.handlers` 创建执行器，Runtime 按 `op.type` 调用对应的处理函数。
+| 模块 | 负责的问题 | 入口 |
+|---|---|---|
+| [任务管理](task/) | 任务包含哪些子项，各自依赖谁，如何交接和取消 | `intake_direct`、`intake_task`、`cancel_task` |
+| [履约管理](fulfillment/) | 哪些子项可以开单，如何执行、接管、判定和重新履约 | `advance_task`、`execute_order`、`recover_running_orders`、`decide_order`、`open_refill_order` |
+| [执行](execution/) | 一只盒子的履约路线如何推进，某一步调用哪个处理函数 | `create_execution_context`、`BeelineExecutor`、`HandlerRunner` |
+| [验收](acceptance/) | 产出是否符合契约，哪些判据通过，命中哪些例外 | [产出核验](acceptance/finalize.py)、[评估](acceptance/evaluator.py)、[例外处理](acceptance/exceptions.py) |
+| [插件](plugins/) | 如何调用扩展点，处理升级决策和超时 | [插件引擎](plugins/engine.py)、[Queen](plugins/queen.py)、[看门狗](plugins/watchdog.py) |
+| [通用支持](support/) | 如何校验投料、检查盒子声明、处理图片和调用模型 | [契约校验](support/validation.py)、[体检](support/box_health.py)、[图片](support/images.py)、[模型调用](support/llm.py) |
+| [持久化](persistence/) | 如何保存和查询事实，如何保证同一张单互斥执行 | [数据库](persistence/database.py)、[仓储](persistence/repository.py)、[只读查询](persistence/read_model.py)、[对象存储](persistence/cas.py) |
 
-## 流程
+## 从受理到交付
 
 ```mermaid
-flowchart TB
-    Trigger[task input] --> Create[create_task_run status=triggered]
-    Create --> Pickup[executor picks up]
-    Pickup --> Running[status=running]
-    Running --> Op1[op 1 - diagnose]
-    Op1 --> Branch{when 条件}
-    Branch -->|fulfilled| Op2[op 2 - try warehouse]
-    Branch -->|fallback| Op3[op 3 - try transfer]
-    Op2 --> Done[status=completed]
-    Op3 --> Done
-    Done --> Accept[acceptance 评估]
-    Accept --> AllPass{全 pass?}
-    AllPass -->|yes| AcceptOK[ACCEPTED]
-    AllPass -->|no + rollback| Compensate[COMPENSATING_ACCEPTANCE]
-    AllPass -->|no + escalate| Queen[Queen 决策]
-    Queen -->|human_review| Wait[WAITING_EXTERNAL<br/>等人给判定]
-    Queen -->|其它决策| Reject[REJECTED]
-    AllPass -->|no + no_deliver| Reject
-    AllPass -->|no + 没匹配到例外| Fail[FAILED]
+flowchart TD
+    Intake["受理任务和子项"] --> Ready["检查前置子项"]
+    Ready -->|就绪| Order["开立履约单 pending"]
+    Order -->|执行或接管| Context["创建执行上下文"]
+    Context --> Execute["按 Beeline 执行操作"]
+    Execute --> Verify["核验产出并评估验收判据"]
+    Verify -->|通过| Done["履约单 completed"]
+    Verify -->|需要人工判定| Wait["履约单 waiting_external"]
+    Wait -->|批准| Done
+    Wait -->|拒绝| Reject["履约单 rejected"]
+    Verify -->|拒绝交付| Reject
+    Execute -->|执行失败| Fail["履约单 failed"]
+    Done --> All{"所有子项已完成？"}
+    All -->|是| EndTask["完成任务"]
+    All -->|否| Ready
 ```
 
-## TaskRun 9 状态机
+1. **受理任务**。`submit_direct` 单盒直投生成一个子项，`submit_task` 接收任务图。两者默认受理并执行新任务，按同一业务申请号重投时返回原有记录。调用方通过 `items` 提交子项，Runtime 校验 `pre_item` 引用与环路。前置子项全部通过后才能开单。开单与执行是两个动作。
+2. **执行履约单**。执行前取得互斥锁并检查版本。需要交接时，[盒间接力](task/handoff.py) 从上游已验收的产出组装投料。[契约校验](support/validation.py) 依据 [Core 的契约](../core/contract.py) 检查实际输入。
+3. **推进盒内路线**。`BeelineExecutor` 根据 `next`、`when` 选择下一步，支持复合组件的子路线。`HandlerRunner` 按 `op.type` 查找盒子提供的处理函数。[执行观察者](execution/observer.py) 将每次尝试写入过程记录。业务实现和外部系统接入由盒子负责。
+4. **核验与验收**。`@finalize_output` 检查产出结构与盒级核验结果，`@acceptance` 记录判据和例外决策。命中 `escalate` 时，`queen_escalation` 使用盒子声明的 `params.escalation_rules`，默认请求人工判定。此时记录等待原因，收到批准或拒绝后通过 `@decision` 记录决定。
+5. **更新状态**。[履约结果处理](fulfillment/outcome.py) 在履约通过后完成子项，并为新就绪的下游子项开单。全部子项完成后，任务才能完成。
 
-| 状态 | 实现 | 含义 |
-|---|---|---|
-| `triggered` | ✅ | task run 创建，等待进入执行 |
-| `running` | ✅ | 正在按 beeline 执行 operation |
-| `retrying` | ✅ | 这一跳传输类失败，正在重试（只有 LLM 调用会重试；op 声明 `idempotency.mode=forbidden` 就不许重试；上限 3 次，每次都落盘）|
-| `partially_completed` | ✅ | 链没走完，但**已经有 op 声明留下了产物/副作用**——东西留在现场，读者得知道「有残留」（终态）|
-| `waiting_external` | ✅ | 等外部给个说法（人的判定）。`pending_external` 里记着**等谁、等什么、哪条判据没过** |
-| `compensating` | ⏳ 未实现 | 触发补偿（等反向 op 的设计定下来，见 `docs/beebox-design.md` §4.4）|
-| `rejected` | ✅ | 合同例外触发，**明确不交付**（终态）|
-| `completed` | ✅ | beeline 走完 **且** 验收通过 = **交付了** |
-| `failed` | ✅ | 没成，**且没人接**（判据没过又没有匹配的合同例外 / 重试耗尽 / op 失败且没有残留）|
+## 状态与故障接管
 
-### 状态之间谁能走到谁
-
-转移白名单在 `runtime/models.py::ALLOWED_TRANSITIONS`，越界会抛错——不是静默改状态。
-
-| 从 | 可以走到 |
+| 层次 | 状态含义 |
 |---|---|
-| `triggered` | `running` / `failed` |
-| `running` | `completed` / `failed` / `retrying` / `waiting_external` / `partially_completed` / `rejected` |
-| `retrying` | `running`（重试同一跳）/ `failed` / `partially_completed` |
-| `waiting_external` | `running` / `completed` / `rejected` / `failed` |
-| `completed` | `failed` / `rejected` / `waiting_external`（**验收后的调整**：走完了 ≠ 交付了）|
-| `partially_completed` / `rejected` | —（终态）|
+| `ExecutionStatus` | `triggered`、`running`、`retrying` 等描述执行进度。路线走完后可进入 `completed`，此时还要核验产出和验收。详见 [执行状态机](../docs/beebox-design.md#44-状态机与交付口径)。 |
+| `AcceptanceStatus` | `awaiting_acceptance`、`accepted`、`rejected` 描述验收结论。补偿分支 `compensating_acceptance` 尚未实现。 |
+| [履约单状态](persistence/statuses.py) | `pending`、`running`、`waiting_external` 为活动状态。`completed`、`rejected`、`failed`、`cancelled` 为终态。 |
 
-### 履约层的终态 = 交付了没有
+进程中断后，接管方读取原单的过程与结果记录，可复用已经成功的操作产出。如果产出已定案而验收尚未完成，直接读取该次定案对应的结果继续验收，避免再次写入产出。遇到版本不一致的情况，需要先确认版本。
+完整的内存事件流和插件轨迹没有写入五张表。可恢复的进度与对外报告以持久化记录为准，详见 [持久化模型](../docs/runtime-persistence-model.md)。
 
-2026-11-01 定的口径（线上那条 `status=completed` + `acceptance=rejected` 的记录逼出来的）：
-**判据在验收层，交付在履约层，履约层的终态就得说「交付了没有」**。
+## 查询履约单
 
-| 验收结果 | 履约层落到 | 为什么 |
-|---|---|---|
-| 通过 | `completed` | 交付了 |
-| 不通过 + 例外 `no_deliver` | `rejected` | 合同说「不交付」——**明确的不交付**，不是「跑挂了」|
-| 不通过 + 例外 `escalate` + queen 判 `human_review` | `waiting_external` | 要**等人给个说法** |
-| 不通过 + 例外 `escalate` + 其它决策 | `rejected` | queen 接管了，但这次不交付 |
-| 不通过 + 例外 `rollback` | 不动（保持 `completed`）| 补偿还没做（反向 op 设计未定）|
-| 不通过 + **没匹配到例外** | `failed` | 没成，**没人接** |
+- `GET /api/tasks/{task_id}` 获取任务、子项和履约单，定位具体的 `order_id`。
+- `GET /api/orders/{order_id}` 查看原始状态、过程记录与结果记录。
+- `GET /api/orders/{order_id}/report` 获取控制台使用的聚合报告，包含操作轨迹、产出与验收信息。
 
-「明确不交付」和「没人管」是两回事：前者有人做了决定，后者是没人接。
-判据没过又没有合同例外说怎么办 → 就是 `failed`，别写成 `rejected`。
+提交任务与人工判定见 [控制台 API](../kanban/README.md#web-api)。
 
-## Queen 决策层：升级 = 交给人
+## 本地验证盒内执行和验收
 
-**Queen 的权力来自盒子自己的声明**，runtime 只做通用求值——runtime 不认识任何业务。
-
-| 环节 | 谁说了算 | 规矩 |
-|---|---|---|
-| **什么时候升级** | **盒子** | 例外里写 `action="escalate"`（这只盒子的事）|
-| **升级之后怎么办** | **Queen** | 在盒级插件 `queen_escalation` 的参数 `params.escalation_rules` 上求值（`queen.rules.exception_handling.escalation_rules` 已退休，写入会报错）|
-| **决策词** | **runtime**（唯一真源 `runtime/models.py`）| 只有三个：`human_review` / `auto_resolve` / `observe_only` |
-| **盒子的 action → 决策词** | runtime 映射 | `escalate_to_human` → `human_review`；不认识的 action → `human_review` + 说清 |
-
-**「升级」默认就是交给人**（2026-11-01 定的口径）：
-没命中任何 Queen 规则时，决策是 `human_review`（停在 `waiting_external`），
-不是 `auto_resolve`（直接拒掉）。
-理由：**没人看的拒绝比多问一句更糟**——Queen 只能按盒子明说的降级，
-不许自己决定「这事不用人看」。
-
-以前这里写死了一个业务字段名（`refund_amount >`），
-于是六只盒子声明的升级规则**一条都没被求值过**，
-而全系统**一次都没传过** `queen_decision_fn` → `waiting_external` 一次都没走到过。
-
-**决策可追溯**：Queen 每次决策都记进 `task_run.policy_decision`
-（见 `docs/beebox-design.md` §5.5），落盘在记录里：
-
-```python
-{"decision": "human_review", "reason": "规则「x > 1」命中（escalate_to_human）",
- "triggered_rule": "x > 1", "unusable_rules": ["y > 1（产出里没有「y」这个量）"]}
-```
-
-`unusable_rules` 是**用不上的规则**——条件指向一个产出里没有的量，
-它永远不成立。**不许静默**：读者以为规则在守着，其实它一次都没触发过。
-
-## Acceptance 4 状态机（独立阶段）
-
-| 状态 | 含义 |
-|---|---|
-| `AWAITING_ACCEPTANCE` | task run COMPLETED 后进入，等验收判定 |
-| `ACCEPTED` | 验收通过 → Business Fulfillment 成功 |
-| `REJECTED` | 验收不通过 → Business Fulfillment 失败 |
-| `COMPENSATING_ACCEPTANCE` | 触发补偿（执行反向 op 后回 AWAITING）|
-
-## 端到端冒烟
-
-> 以下示例使用测试夹具 `tests/fixtures/sample_box`，可以在本地验证执行和验收流程，不会调用外部系统。
+在仓库根目录运行下例。测试夹具无需数据库或外部系统，直接调用执行器和验收器，未经过持久化服务。
 
 ```python
 from tests.fixtures.sample_box import get_definition, get_beeline
 from tests.fixtures.sample_box.runner import RUNNER
 from runtime import (
-    create_task_run, BeelineExecutor, evaluate_acceptance,
+    AcceptanceStatus, BeelineExecutor, ExecutionStatus,
+    create_execution_context, evaluate_acceptance,
 )
-from runtime.queen import queen_escalation_plugin
 
 box = get_definition()
-beeline = get_beeline()
-input_data = {"sample_id": "example", "kind": "generic", "amount": 10}
-
-# 1. 创建 task run
-task_run = create_task_run(
+route = get_beeline()
+context = create_execution_context(
     originator="sample.api",
     intent="handle_sample_request",
     contract_ref=box.result.result_schema,
     release_id=f"{box.id}@v{box.version}",
-    beeline_id=beeline.id, beeline_version=beeline.version,
-    runtime_id="runtime_dev", instance_id="instance_local",
+    beeline_id=route.id,
+    beeline_version=route.version,
+    runtime_id="runtime_dev",
+    instance_id="instance_local",
 )
-
-# 2. 执行 beeline（runner 由盒子自己提供，executor 不许猜）
-executor = BeelineExecutor(RUNNER)
-task_run = executor.execute(task_run, beeline, input_data)
-# → status: triggered → running → completed
-
-# 3. 跑 acceptance
-# **升级决策走盒级插件**（`queen_escalation`，2026-11-12 收编）：
-# 规则住在插件参数里，插件实现返回**完整决策对象**。
-eval_result = evaluate_acceptance(
-    task_run, box.result,
-    queen_decision_fn=lambda tr, failed: queen_escalation_plugin(
-        {"result": tr.result or {}, "failed_rules": failed},
-        {"escalation_rules": box.plugins[0].params.get("escalation_rules", [])},
-    )["decision"],
-)
-# → status: ACCEPTED / REJECTED / COMPENSATING_ACCEPTANCE
+payload = {"sample_id": "example", "kind": "generic", "amount": 10}
+context = BeelineExecutor(RUNNER).execute(context, route, payload)
+assert context.status == ExecutionStatus.COMPLETED
+evaluation = evaluate_acceptance(context, box.result)
+assert evaluation.status == AcceptanceStatus.ACCEPTED
 ```
-
-## op → handler 的映射在哪
-
-业务盒在 `boxes/<box>/internal/handlers.py` 维护 `HANDLERS`，装配完成后可从 `BOX.handlers` 获取。
-`kanban/trigger.py` 的 `register_box` 将这张表传给 `runtime/runner.py` 的 `HandlerRunner`。
-
-例：测试夹具盒的 4 个 op（`sample_classify` / `sample_resolve` / `sample_notify` / `sample_escalate`）
-全部实现在 `tests/fixtures/sample_box/runner.py`。
-
-executor **不许自己猜 runner**——`BeelineExecutor(None)` 直接报错
-（`requires a runner from the box`）。加盒子不用改内核，盒子也带得走自己的实现。
-
-这条边界是硬边界：**runtime 里出现任何业务词，就是越界了**
-（`tests/test_layering.py` 盯着）。
-
-## Queen 自治边界
-
-escalation decision 已收编成盒级插件 `queen_escalation`：
-- 触发场景：acceptance 失败 + exception.action=escalate
-- 决策依据：盒子声明的 `queen_escalation` 插件参数 `params.escalation_rules`
-- 默认返回 `human_review`（交给人）；规则命中时按盒子声明的 action 映射到 `human_review` / `auto_resolve` / `observe_only`
-
-Queen 不可改：contract / acceptance / policy（bounded autonomy）。
-
-## PoC 2 时期暴露的真实问题（历史记录）
-
-- 早期 mock runner 没填满所有 result 字段，导致 acceptance 大部分 rule fail
-- acceptance rule 设计需要 executor 辅助填字段（如 `order_state_consistent`、`evidence_complete`）
-
-这两条都已在「handler 归盒子、runtime 只做分派」的边界下解决：
-字段填不满是盒子的责任，不是 runtime 的。

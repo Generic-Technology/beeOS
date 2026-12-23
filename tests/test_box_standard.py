@@ -23,7 +23,7 @@ from kanban.trigger import (
     box_maturity,
     list_task_entries,
 )
-from runtime.box_health import STATUS_FAIL, STATUS_PASS, inspect_box
+from runtime.support.box_health import STATUS_FAIL, STATUS_PASS, inspect_box
 from tests.conftest import requires_checkout
 from tests.pg_support import (  # noqa: F401
     clean_db,
@@ -44,7 +44,7 @@ ALL_BOXES = sorted(BOX_REGISTRY)
 
 
 # ============================================================
-# 声明自洽类守卫：**判定归 runtime/box_health.py**
+# 声明自洽类守卫：**判定归 runtime/support/box_health.py**
 # ============================================================
 #
 # 以前这些判定一条条写在这里。现在工作台（体检台）也要给人看同一批结论，
@@ -155,7 +155,7 @@ class TestManifest:
 
 
 class TestDeclarationCoherence:
-    """五组件的声明必须自洽——**判定在 `runtime/box_health.py`**
+    """五组件的声明必须自洽——**判定在 `runtime/support/box_health.py`**
 
     这里只负责「把结论摆出来，红了就红」。
     判定本身住在检查器里，因为工作台页面要给产品看同一批结论。
@@ -257,7 +257,7 @@ class TestExceptionConditionsAreReachable:
     同一个条件还错了两处：小写 `and`（evaluator 只认大写）、
     字段名少个 `ed`、拿布尔去比空串。
 
-    现在判定住在 `runtime/box_health.py`，它用的是
+    现在判定住在 `runtime/support/box_health.py`，它用的是
     `core/internal/conditions.py` 那一份解析——跟被验者是同一份。
     """
 
@@ -402,7 +402,7 @@ class TestSkeletonIsHonest:
             TaskDef,
         )
         from kanban.trigger import RUNNER_REGISTRY
-        from runtime.runner import HandlerRunner
+        from runtime.execution.runner import HandlerRunner
 
         box_id = "skeleton_sample_box"
         definition = BeeBoxDefinition(
@@ -477,7 +477,7 @@ class TestSkeletonIsHonest:
         )
         from core.plugins import freeze_plugin_context
         from kanban import trigger as trigger_mod
-        import runtime.queen  # noqa: F401
+        import runtime.plugins.queen  # noqa: F401
         monkeypatch.setitem(
             trigger_mod.PLUGIN_CONTEXT_REGISTRY, box_id, freeze_plugin_context()
         )
@@ -501,7 +501,7 @@ class TestSkeletonIsHonest:
             execute=True,
             service=pg_service,
         )
-        record = read_model.get_run_record(r["order"]["order_id"])
+        record = read_model.get_order_record(r["order"]["order_id"])
         assert record["acceptance_status"] == "rejected", (
             f"骨架盒跑成了 {record['acceptance_status']}——"
             f"「未实现」必须是红：交不出东西不是「用不上」，更不是通过"
@@ -536,7 +536,7 @@ class TestSkeletonIsHonest:
                 execute=True,
                 service=pg_service,
             )
-            rec = read_model.get_run_record(rr["order"]["order_id"])
+            rec = read_model.get_order_record(rr["order"]["order_id"])
             assert rec["acceptance_status"] == "rejected", (
                 f"{real_id} 声明自己是骨架盒，跑出来却是 {rec['acceptance_status']}"
             )
@@ -688,7 +688,7 @@ def test_the_frontend_names_no_box():
 
 # 注：这一组守卫以前自己带了一套条件解析的小工具
 # （_split_comparison / _value_satisfying / _literal_type / _types_compatible）。
-# 它们已经搬进 `runtime/box_health.py`——**判定住在检查器里**，
+# 它们已经搬进 `runtime/support/box_health.py`——**判定住在检查器里**，
 # 守卫和工作台页面读同一份。两处各抄一份 = 两份事实 = 漂。
 
 

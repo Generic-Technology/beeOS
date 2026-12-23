@@ -206,7 +206,7 @@ class TestTheScaffoldedBoxIsHonestlyRed:
         )
         record = RuntimeReadModel(
             service.database, service.artifact_store
-        ).get_run_record(result["order"]["order_id"])
+        ).get_order_record(result["order"]["order_id"])
         assert record["acceptance_status"] == "rejected", (
             f"骨架盒跑成了 {record['acceptance_status']}——"
             "「交不出东西」不是「用不上」，更不是通过"

@@ -129,13 +129,13 @@ agent ──HTTP / CLI / MCP──▶ BeeOS（一个进程）
 | 能力 | 现状 | 出处 |
 | --- | --- | --- |
 | 投料入口 | `trigger_task_direct`（单盒直投）/ `trigger_task_plan`（`items` 拆解受理）走 PostgreSQL 五张表 | `kanban/trigger.py` |
-| 多触发源 | `originator` 参数已存在（默认 `"kanban.web"`）——**设计上早就预留了「谁投的料」** | `kanban/trigger.py` |
-| HTTP 面 | `POST /api/tasks`（直投或 `items` 拆解受理）、`/api/tasks/{id}`、`/api/tasks/{id}/advance`、`/api/orders/*`；控制台 Composer 与人工判定已改走这里；旧 `/api/trigger`、`/api/structure`、`/api/runs/{id}/decision` 已删除（POST 返回 404） | `kanban/web.py` |
+| 多触发源 | `biz_source` 表示任务来源，支持 `human`、`agent` 和 `system` | `kanban/trigger.py` |
+| HTTP 面 | `POST /api/tasks`（直投或 `items` 拆解受理）、`/api/tasks/{id}`、`/api/tasks/{id}/advance`、`/api/orders/*`，履约报告用 `GET /api/orders/{order_id}/report` 查询 | `kanban/web.py` |
 | 发现面 | `box_manifest()` 的 docstring 明写「盒子的完整自描述——它作为独立 API 单元时对外的全部契约」 | `kanban/trigger.py` |
-| 盒间接力 | `assemble_handoff()` 按目标 schema 把上游产出接到下游投料的 `ref:` 字段上；持久化路径按 `pre_item` 取上游子项的已验收产出 | `runtime/handoff.py`、`runtime/service.py` |
-| 任务图调度 | `intake_task` 一次受理多个子项（`pre_item` 依赖，成环/悬空前置拒绝）；`advance_task` 只给前置全部验收通过的子项开单；上游完成同事务开下游单；全部子项完成才收口任务 | `runtime/service.py` |
-| 升级闭环 | queen 判 `escalate` → `waiting_external` → `decide_order` 等一个说法（`POST /api/orders/{order_id}/decision`） | `runtime/queen.py`、`runtime/service.py` |
-| 「已接受、还没开跑」的状态 | `triggered` 是 TaskRun 的初始状态，转 `running` 才真开跑；五张表里对应履约单 `pending` | `runtime/models.py`、`runtime/persistence/statuses.py` |
+| 盒间接力 | `assemble_handoff()` 按目标 schema 把上游产出接到下游投料的 `ref:` 字段上；持久化路径按 `pre_item` 取上游子项的已验收产出 | `runtime/task/handoff.py`、`runtime/fulfillment/lifecycle.py` |
+| 任务图调度 | `intake_task` 一次受理多个子项（`pre_item` 依赖，成环/悬空前置拒绝）；`advance_task` 只给前置全部验收通过的子项开单；上游完成同事务开下游单；全部子项完成才收口任务 | `runtime/task/intake.py`、`runtime/fulfillment/scheduler.py`、`runtime/fulfillment/outcome.py` |
+| 升级闭环 | queen 判 `escalate` → `waiting_external` → `decide_order` 等一个说法（`POST /api/orders/{order_id}/decision`） | `runtime/plugins/queen.py`、`runtime/fulfillment/decision.py` |
+| 「已接受、还没开跑」的状态 | 履约单在数据库中为 `pending`。开始执行时创建 `ExecutionContext`，其初始状态为 `triggered` | `runtime/execution/context.py`、`runtime/persistence/statuses.py` |
 | 手写编排原型 | 旧的手写链脚本已随旧盒子一起删除；流转由任务的 `task_item` 图（`beebox_id` / `pre_item`）决定 | `runtime/service.py` |
 
 **结论**：地基比想象的厚。**不需要新造「盒子是什么」「怎么投料」「产出长什么样」
@@ -160,7 +160,7 @@ agent ──HTTP / CLI / MCP──▶ BeeOS（一个进程）
 
 ### D1 推理分工：唯一的是「结论」，不是「推理次数」
 
-**问题**：外部 agent 会推理，盒内也会调模型（`runtime/llm.py`）。
+**问题**：外部 agent 会推理，盒内也会调模型（`runtime/support/llm.py`）。
 直觉上这是「两份事实」。
 
 **决策**：**不要求全系统只有一处推理**。
@@ -218,7 +218,7 @@ agent ──HTTP / CLI / MCP──▶ BeeOS（一个进程）
 
 ### D4 幂等与持久化执行：四件事一件都不能少
 
-**问题**：「传一个幂等键，重复提交返回原来的 run_id」只是**接口表现**。
+**问题**：「传一个幂等键，重复提交返回原来的 `order_id`」只是**接口表现**。
 
 **决策**：
 
@@ -233,7 +233,7 @@ agent ──HTTP / CLI / MCP──▶ BeeOS（一个进程）
 进程一重启，谁也不知道上次写到哪了。
 
 **状态语义**：**不需要新增 `queued` 状态**。现有 `triggered` 就是
-「已接受、还没开始执行」，转 `running` 才真开跑（`runtime/models.py`）。
+「已接受、还没开始执行」，转 `running` 才真开跑（`runtime/execution/context.py`）。
 把它对外暴露成 `queued` 即可，**别造第二个同义状态**。
 
 **为什么这条是硬要求**：agent 会自动重试（超时了重发、网络抖了重发）。
@@ -254,7 +254,7 @@ agent ──HTTP / CLI / MCP──▶ BeeOS（一个进程）
 | 拆解（一次提交全部子项） | `intake_task`（`POST /api/tasks` 带 `items`） | ✅ 已有（五张表，`beeos_task_item`） |
 | 链序（谁在谁前面） | `task_item.pre_item` 串起的依赖；成环、悬空前置、自指在受理时拒绝 | ✅ 已有 |
 | 每项由哪只盒子承接 | `task_item.beebox_id`（解在受理时锁定） | ✅ 已有 |
-| 投料怎么组装 | `handoff` 声明 `{目标字段: 上游 item_key}`（来源必须是 `pre_item`），执行时由 `assemble_handoff()` 按目标盒子自己声明的 `ref:` 形状填上 | ✅ 已有（`runtime/service.py`） |
+| 投料怎么组装 | `handoff` 声明 `{目标字段: 上游 item_key}`（来源必须是 `pre_item`），执行时由 `assemble_handoff()` 按目标盒子自己声明的 `ref:` 形状填上 | ✅ 已有（`runtime/task/handoff.py`） |
 | 就绪判定 | `pre_item` 全部验收通过才开履约单；未就绪的子项既不开单也不许执行 | ✅ 已有（`advance_task`） |
 
 **执行状态由五张表承担**：任务（`beeos_task`）汇总全部子项；
@@ -291,7 +291,7 @@ agent ──HTTP / CLI / MCP──▶ BeeOS（一个进程）
 ### D6 Agent 执行者协议：独立设计项，不进关键路径
 
 **问题**：想「让外部 agent 充当 BeeOS 的模型后端」——
-把 `runtime/llm.py` 的 provider 抽象开成通用执行者接口。
+把 `runtime/support/llm.py` 的 provider 抽象开成通用执行者接口。
 
 **为什么这不是一个小改动**：现在的 provider 是**模型 HTTP 端点**
 （`_resolve_endpoint()` 返回 `{base}/chat/completions`，
@@ -332,15 +332,14 @@ agent ──HTTP / CLI / MCP──▶ BeeOS（一个进程）
 | `list_boxes` | 有哪些盒、每只盒能接什么任务 |
 | `box_manifest` | 一只盒的完整自描述（输入 / 产出 / 判据 / 例外） |
 | `check_intake` | **只过契约闸，不执行**——投料前先验形状 |
-| `submit_task` | 提交一次履约，返回 `task_run_id` + `status=queued` |
-| `get_run` | 查一次履约的状态、产出、验收结论、执行轨迹 |
+| `submit_task` | 提交任务，返回 `task_id` 和已开立的履约单号 `order_id` |
+| `get_order_report` | 按 `order_id` 查履约状态、产出、验收结论和执行轨迹 |
 | `submit_decision` | 回答一次升级（身份由认证确定，见 D3） |
 | `get_task` | 看任务图与执行状态（只读）：任务 + 子项 + 履约单（对应现有 `GET /api/tasks/{task_id}`） |
 | `advance_task` | 把就绪子项（`pre_item` 全部通过）开单（对应现有 `POST /api/tasks/{task_id}/advance`） |
 
 **`check_intake` 单独暴露是有意的**：它让 agent 在**不产生履约**的前提下
-知道自己投错了没有。投料被第一道闸拦下时不该留下 TaskRun——
-今天的 `RuntimeService.intake_task` / `intake_direct` 已经是这个语义（契约闸在开出履约单之前）。
+知道自己投错了没有。如果受理阶段的投料校验失败，`RuntimeService.intake_task` / `intake_direct` 不会开出履约单。
 
 **`advance_task` 不另写链定义**：它从任务的 `task_item` 图读出结构
 （`beebox_id` 指定承接盒子、`pre_item` 串起依赖、`input` 记录投料），
@@ -348,10 +347,12 @@ agent ──HTTP / CLI / MCP──▶ BeeOS（一个进程）
 
 ### 4.3 幂等键语义
 
+下表描述 Agent 接入层的拟议策略。当前 Runtime 按业务申请号幂等受理，重复受理时返回已有任务。重新履约需要显式开新单。
+
 | 情形 | 行为 |
 | --- | --- |
-| 同键 + 同载荷 + 无在途履约 | 接受，返回新的 `task_run_id` |
-| 同键 + 同载荷 + 有在途履约 | **返回同一个 `task_run_id`**，不新建 |
+| 同键 + 同载荷 + 无在途履约 | 接受，返回新的 `order_id` |
+| 同键 + 同载荷 + 有在途履约 | **返回同一个 `order_id`**，不新建 |
 | 同键 + 不同载荷 / 不同目标 / 不同契约版本 | **拒绝**，并说明冲突在哪一项 |
 | 同键 + 上一次已终态 | 返回那一次的记录（不重跑） |
 

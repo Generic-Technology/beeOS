@@ -1,16 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Camera, CircleAlert, FileImage, LoaderCircle, Send, Upload, X } from 'lucide-react'
-import type { Box, Run, TaskEntry } from './types'
+import type { Box, OrderReport, TaskEntry } from './types'
 import { boxName } from './types'
-import { json } from './data'
+import { json, orderReportUrl } from './data'
 import './composer.css'
 
 interface ComposerProps {
   boxes: Box[]
   initialBox?: string
   onClose: () => void
-  onSubmitted: (run: Run) => void
+  onSubmitted: (order: OrderReport) => void
 }
 
 type Field = TaskEntry['fields'][number]
@@ -204,7 +204,7 @@ function TaskForm({ box, entry, onSubmitted, pending, setPending, onClose }: {
       })
       const orderId = data.order?.order_id
       if (!orderId) throw new Error('未返回履约编号，请先核对履约记录。')
-      const record = await json<Run>('/api/runs/' + encodeURIComponent(orderId))
+      const record = await json<OrderReport>(orderReportUrl(orderId))
       onSubmitted(record)
     } catch (err) {
       setError((err as Error).message)

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { ArrowUpRight, Bot, Boxes, ChevronDown, ChevronUp, CircleAlert, ClipboardList, Filter, Inbox, Plus, Search, X } from 'lucide-react'
-import { boxName, dateTime, stateText, tone, type Box, type Run, type Task } from './types'
-import { useResource } from './data'
+import { boxName, dateTime, stateText, tone, type Box, type OrderReport, type Task } from './types'
+import { orderReportUrl, useResource } from './data'
 
 export function Tabs({ options, current, onChange }: {
   options: string[]; current: number; onChange: (index:number) => void
@@ -18,7 +18,7 @@ export function Empty({ text, error }: { text: string; error?: boolean }) {
   </div>
 }
 
-export function Badge({ status, acceptance_status }: Pick<Run, 'status' | 'acceptance_status'>) {
+export function Badge({ status, acceptance_status }: Pick<OrderReport, 'status' | 'acceptance_status'>) {
   return <span className={'badge ' + tone(status, acceptance_status)}>
     <i className="dot"/>{stateText(status, acceptance_status)}
   </span>
@@ -33,21 +33,21 @@ function itemStateText(status?: string | null) {
   return status || '未开始'
 }
 
-type Summary = Pick<Run,'box_id'|'status'|'acceptance_status'|'task_run_id'|'created_at'> & Pick<Run,'task_id'|'task_item_id'|'item_key'|'subject_ref'|'subject_kind'>
+type Summary = Pick<OrderReport,'box_id'|'status'|'acceptance_status'|'order_id'|'created_at'> & Pick<OrderReport,'task_id'|'task_item_id'|'item_key'|'subject_ref'|'subject_kind'>
 
 export function AssetPicker({boxes,selected,select}: {
-  boxes: Box[]; selected?: Box; select:(boxId:string,runId:string)=>void
+  boxes: Box[]; selected?: Box; select:(boxId:string,orderId:string)=>void
 }) {
   const [id,setId] = useState(selected?.box_id)
   const box = boxes.find(b=>b.box_id===id)
-  // The history endpoint has no subject identity. Only a known run belongs to a selected task.
-  const taskRun = box?.task_run
-  const history = useResource<{artifacts: Run[]}>(box && !taskRun
+  // The history endpoint has no subject identity. Only a known order belongs to a selected task.
+  const taskOrder = box?.order
+  const history = useResource<{artifacts: OrderReport[]}>(box && !taskOrder
     ? '/api/boxes/' + encodeURIComponent(box.box_id) + '/artifacts' : undefined, 0)
-  const latest = useResource<Run>(taskRun ? '/api/runs/' + encodeURIComponent(taskRun.task_run_id) : undefined, 0)
+  const latest = useResource<OrderReport>(taskOrder ? orderReportUrl(taskOrder.order_id) : undefined, 0)
   const error = latest.error || history.error
-  const rows = taskRun ? latest.data ? latest.data.artifact ? [latest.data] : [] : undefined : history.data?.artifacts
-  const unique = new Map(rows?.map(r=>[r.task_run_id,r]))
+  const rows = taskOrder ? latest.data ? latest.data.artifact ? [latest.data] : [] : undefined : history.data?.artifacts
+  const unique = new Map(rows?.map(r=>[r.order_id,r]))
   return <>
     <label className="asset-picker">
       <select aria-label="资产来源" value={id} onChange={e=>setId(e.target.value)}>
@@ -57,17 +57,17 @@ export function AssetPicker({boxes,selected,select}: {
     </label>
     {error ? <Empty error text={error}/> : !rows ? <Empty text="正在读取资产"/> :
       !unique.size ? <Empty text="暂无履约资产"/> :
-        [...unique.values()].map(r=><button key={r.task_run_id} className="asset-row" title={r.task_run_id}
-          onClick={()=>select(box!.box_id,r.task_run_id)}>
-          <span>{dateTime(r.created_at)}<small>{r.task_run_id.slice(0,8)}</small></span>
+        [...unique.values()].map(r=><button key={r.order_id} className="asset-row" title={r.order_id}
+          onClick={()=>select(box!.box_id,r.order_id)}>
+          <span>{dateTime(r.created_at)}<small>{r.order_id.slice(0,8)}</small></span>
           <Badge {...r}/><ArrowUpRight size={15}/>
         </button>)}
   </>
 }
 
-export function Tasks({ tasks, active, boxes, recent, runId, choose, selectRun, compose }: {
-  tasks: Task[]; active?: Task; boxes: Box[]; recent: Run[]; runId?: string
-  choose:(t?:Task)=>void; selectRun:(r:Summary)=>void; compose:()=>void
+export function Tasks({ tasks, active, boxes, recent, orderId, choose, selectOrder, compose }: {
+  tasks: Task[]; active?: Task; boxes: Box[]; recent: OrderReport[]; orderId?: string
+  choose:(t?:Task)=>void; selectOrder:(r:Summary)=>void; compose:()=>void
 }) {
   const [tab,setTab] = useState(0)
   const [search,setSearch] = useState('')
@@ -75,15 +75,15 @@ export function Tasks({ tasks, active, boxes, recent, runId, choose, selectRun, 
   const filtered = tasks.filter(t => (!filter || t.state === filter) &&
     [t.label,t.ref,...t.boxes.map(b=>b.display_name)].join(' ').toLowerCase().includes(search.trim().toLowerCase()))
   const orders = new Map<string, Summary>()
-  for (const run of recent) orders.set(run.task_run_id,run)
+  for (const order of recent) orders.set(order.order_id,order)
   for (const t of active ? [active] : tasks) {
     for (const b of t.boxes) {
-      if (!b.task_run_id) continue
-      const existing = orders.get(b.task_run_id)
+      if (!b.order_id) continue
+      const existing = orders.get(b.order_id)
       const taskItem = t.items?.find(i => i.task_item_id === b.task_item_id)
         ?? t.items?.find(i => i.beebox_id === b.box_id && i.item_key === b.item_key)
         ?? t.items?.find(i => i.beebox_id === b.box_id)
-      orders.set(b.task_run_id, {
+      orders.set(b.order_id, {
         ...existing,
         ...b,
         created_at: b.at,
@@ -150,22 +150,22 @@ export function Tasks({ tasks, active, boxes, recent, runId, choose, selectRun, 
         const task = tasks.find(t =>
           (!!r.task_id && t.task_id === r.task_id)
           || (!!r.subject_ref && r.subject_ref === t.ref && r.subject_kind === t.kind)
-          || t.boxes.some(b => b.task_run_id === r.task_run_id))
+          || t.boxes.some(b => b.order_id === r.order_id))
         const item = task?.items?.find(i => i.task_item_id === r.task_item_id)
           ?? task?.items?.find(i => i.item_key === r.item_key && i.beebox_id === r.box_id)
           ?? task?.items?.find(i => i.beebox_id === r.box_id)
         const taskLabel = task?.label || r.subject_ref || '未识别任务'
         const taskMeta = [task?.ref || r.subject_ref, task?.kind || r.subject_kind].filter(Boolean).join(' · ')
         const itemLabel = item?.item_name || item?.item_key || r.item_key || '—'
-        return box && <button key={r.task_run_id} className="order-row" aria-pressed={runId===r.task_run_id}
-          onClick={()=>selectRun(r)} title={r.task_run_id}>
+        return box && <button key={r.order_id} className="order-row" aria-pressed={orderId===r.order_id}
+          onClick={()=>selectOrder(r)} title={r.order_id}>
           <div className="order-head">
             <strong>{taskLabel}</strong><Badge {...r}/>
           </div>
           <div className="order-facts">
             <small><b>任务</b><span>{taskMeta || '—'}</span></small>
             <small><b>子项</b><span>{itemLabel}{item?.item_key && item.item_key !== itemLabel ? ' · ' + item.item_key : ''}</span></small>
-            <small><b>履约单</b><span>{boxName(box)} · {r.task_run_id.slice(0,8)} · {dateTime(r.created_at)}</span></small>
+            <small><b>履约单</b><span>{boxName(box)} · {r.order_id.slice(0,8)} · {dateTime(r.created_at)}</span></small>
           </div>
         </button>
       })}
@@ -174,8 +174,8 @@ export function Tasks({ tasks, active, boxes, recent, runId, choose, selectRun, 
   </section>
 }
 
-export function Access({ records, boxes, runId, select, collapsed, toggle }: {
-  records: Run[]; boxes: Box[]; runId?: string; select:(run:Run)=>void; collapsed:boolean; toggle:()=>void
+export function Access({ records, boxes, orderId, select, collapsed, toggle }: {
+  records: OrderReport[]; boxes: Box[]; orderId?: string; select:(order:OrderReport)=>void; collapsed:boolean; toggle:()=>void
 }) {
   return <section className="panel access" aria-label="Agent Access">
     <div className="panel-head">
@@ -187,8 +187,8 @@ export function Access({ records, boxes, runId, select, collapsed, toggle }: {
       <div className="access-line log-head"><span>发起来源</span><span>调用目标</span><span>时间</span><span>履约状态</span></div>
       {records.map(r=>{
         const box = boxes.find(b=>b.box_id === r.box_id)
-        return <button key={r.task_run_id} className="access-line" onClick={()=>select(r)} aria-pressed={r.task_run_id === runId}
-          title={[r.originator, r.intent, r.task_run_id].filter(Boolean).join(' · ')}>
+        return <button key={r.order_id} className="access-line" onClick={()=>select(r)} aria-pressed={r.order_id === orderId}
+          title={[r.originator, r.intent, r.order_id].filter(Boolean).join(' · ')}>
           <span className="source">{r.originator || '未记录'}</span><span>{box?.meta.display_name || r.box_id}</span>
           <time>{dateTime(r.created_at)}</time><Badge {...r}/><ArrowUpRight size={14}/>
         </button>

@@ -188,8 +188,8 @@ export default function Topology({ boxes, selected, onSelect }: Props) {
           {graph.nodes.map(node => {
             const box = byId.get(node.id)!
             const label = boxName(box)
-            const status = box.task_run?.status ?? box.last_run_state
-            const acceptance = box.task_run ? box.task_run.acceptance_status : box.last_run_status
+            const status = box.order?.status ?? box.last_order_status
+            const acceptance = box.order ? box.order.acceptance_status : box.last_order_acceptance_status
             const color = status === 'waiting_external' ? '#df8d1c'
               : acceptance === 'rejected' || status === 'failed' ? '#dc5854'
               : acceptance === 'accepted' ? '#17a87d' : '#9facb8'

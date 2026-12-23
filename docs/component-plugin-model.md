@@ -19,22 +19,22 @@
 | `boxes/*/beeline.py` 声明 `Component` 列表，`boxes/*/beebox.py` 读取本盒 `contract.py` 的契约字段并构造 `BoxDeclaration` | `core/beebox.py` 的 `assemble()` |
 | 装配器**编译**出运行时认识的东西（`Operation` 列表 + `Beeline` + `BeeBoxDefinition`），盒子不再手写 `Operation` | `core/internal/assembly.py` 的组装段 |
 | `Operation` **还有一条手写路径**：夹具盒手写 `Operation`（多个测试文件在用），另有多处测试直接构造 `Operation(...)` | `tests/fixtures/sample_box/beeline.py` |
-| `register_box` 用 `BOX.handlers` 构造 `HandlerRunner`，运行时按 `Operation.type` 分派 | `kanban/trigger.py` / `runtime/runner.py` |
+| `register_box` 用 `BOX.handlers` 构造 `HandlerRunner`，运行时按 `Operation.type` 分派 | `kanban/trigger.py` / `runtime/execution/runner.py` |
 | **`Operation` 必须可序列化**：接口输出与组件清单要走 `to_jsonable` 转 JSON（履约单落库存的是 `beeline_id` / `beeline_version` 引用） | `core/beeline.py`、`runtime/service.py`（`to_jsonable`） |
 | 「幂等 / 留产物」这件事**活在两层**：声明层 `Component.idempotency` / `Component.leaves_artifact` → 装配器拷贝 → 运行时层 `Operation.idempotency` / `Operation.leaves_artifact` | `core/internal/assembly.py` / `core/beeline.py` |
-| 运行时**读它**：重试判据读 `Operation.idempotency`，「留没留东西」读 `Operation.leaves_artifact` | `runtime/executor.py` |
+| 运行时**读它**：重试判据读 `Operation.idempotency`，「留没留东西」读 `Operation.leaves_artifact` | `runtime/execution/executor.py` |
 | 体检台在「任务与路线」中逐步展示作业路线的 `leaves_artifact` | `workshop/views.py`、`frontend/src/Workshop.tsx` |
-| **数据是直通传递的**：下一跳吃的是上一跳的**整个产出**（`op_input = dict(op_output)`），**没有统一上下文对象** | `runtime/executor.py` |
-| **重试循环与 op 调用现在是同一层**：`while` 循环体就是一次尝试，重试 = 再走一遍循环体 | `runtime/executor.py` |
-| **状态机是白名单**：`running → partially_completed` 允许；**`completed → partially_completed` 不允许**（`completed` 只允许去 `failed` / `rejected` / `waiting_external`） | `runtime/models.py`（`ALLOWED_TRANSITIONS`） |
-| **`completed` 表示「beeline 走完了」**：代码把它列进 `TERMINAL_STATUSES`，但转移白名单仍允许它在验收阶段被**调整**成 `failed` / `rejected` / `waiting_external`——交付由验收决定 | `runtime/models.py` / `runtime/acceptance.py` |
-| **升级决策发生在 `completed` 之后**：beeline 走完 → 状态 `completed` → 验收 → 命中 `escalate` → queen 决策 → 可能改成 `waiting_external` | `runtime/acceptance.py`（`apply_acceptance_to_run`） |
+| **数据是直通传递的**：下一跳吃的是上一跳的**整个产出**（`op_input = dict(op_output)`），**没有统一上下文对象** | `runtime/execution/executor.py` |
+| **重试循环与 op 调用现在是同一层**：`while` 循环体就是一次尝试，重试 = 再走一遍循环体 | `runtime/execution/executor.py` |
+| **状态机是白名单**：`running → partially_completed` 允许；**`completed → partially_completed` 不允许**（`completed` 只允许去 `failed` / `rejected` / `waiting_external`） | `runtime/execution/context.py`（`ALLOWED_TRANSITIONS`） |
+| **`completed` 表示「beeline 走完了」**：代码把它列进 `TERMINAL_STATUSES`，但转移白名单仍允许它在验收阶段被**调整**成 `failed` / `rejected` / `waiting_external`——交付由验收决定 | `runtime/execution/context.py` / `runtime/acceptance/evaluator.py` |
+| **升级决策发生在 `completed` 之后**：beeline 走完 → 状态 `completed` → 验收 → 命中 `escalate` → queen 决策 → 可能改成 `waiting_external` | `runtime/acceptance/evaluator.py`（`apply_acceptance`） |
 | **产出契约的校验是 schema id 相等**：末跳的 `output` 必须等于声明的 `result_schema` | `core/internal/assembly.py`（C10） |
 | **每只盒子在 import 时就装配**。`beebox.py` 创建 `BOX = assemble(...)`，包入口导出 `BOX` 和 `COMPUTERS` | `boxes/*/beebox.py` / `boxes/*/__init__.py` |
-| **queen 已经是「盒级横切」的完整形态**：挂在盒子上、盒子声明规则、runtime 通用求值、决策记进 task run（`policy_decision`）、有守卫守「runtime 不许出现业务词」 | `runtime/queen.py` / `runtime/acceptance.py` / `tests/test_queen_decision.py` |
-| **一次 Queen 决策带四个字段**：`decision` / `reason` / `triggered_rule` / `unusable_rules`，四项一起进 `policy_decision` | `runtime/queen.py`（`QueenDecision`） |
-| **`QueenDef` 当前没有 runtime 消费点**：升级规则已从 `rules.exception_handling.escalation_rules` 退休（写入即报错），改住在盒级插件 `queen_escalation` 的 `params.escalation_rules`；`authorization` 三档与 `rules` 的其余项也没有 runtime 消费点 | `runtime/queen.py` / `core/beebox.py` |
-| 决策词表唯一（`human_review` / `auto_resolve` / `observe_only`），且**没有决策函数时默认交给人** | `runtime/models.py` / `runtime/acceptance.py` |
+| **queen 已经是「盒级横切」的完整形态**：挂在盒子上、盒子声明规则、runtime 通用求值、决策记入执行上下文（`policy_decision`）、有守卫守「runtime 不许出现业务词」 | `runtime/plugins/queen.py` / `runtime/acceptance/evaluator.py` / `tests/test_queen_decision.py` |
+| **一次 Queen 决策带四个字段**：`decision` / `reason` / `triggered_rule` / `unusable_rules`，四项一起进 `policy_decision` | `runtime/plugins/queen.py`（`QueenDecision`） |
+| **`QueenDef` 当前没有 runtime 消费点**：升级规则已从 `rules.exception_handling.escalation_rules` 退休（写入即报错），改住在盒级插件 `queen_escalation` 的 `params.escalation_rules`；`authorization` 三档与 `rules` 的其余项也没有 runtime 消费点 | `runtime/plugins/queen.py` / `core/beebox.py` |
+| 决策词表唯一（`human_review` / `auto_resolve` / `observe_only`），且**没有决策函数时默认交给人** | `runtime/execution/context.py` / `runtime/acceptance/evaluator.py` |
 | 「插件」这个词在早期文档里**只出现一次**，指的是**盒子** | 已随「盒子脚手架化」文档删除（§1.4 保留说明） |
 | 文档层的退休守卫**现成**：标识符判「不许再定义」，中文词判「不许再出现」 | `tests/test_docs_match_code.py` |
 
@@ -141,7 +141,7 @@ BeeBox
 形状都不对了，判据的结论只会是一串误导人的 n/a。
 
 **判据是「履约契约」，不是「验收组件」。** BeeOS 的判据是 runtime 的**契约闸**
-（`runtime/contract.py` 的结构校验 + `runtime/acceptance.py` 的业务验收）：
+（`runtime/support/validation.py` 的结构校验 + `runtime/acceptance/evaluator.py` 的业务验收）：
 它读最终产出、判对错、**不产出物、不进链、不进产出契约**。
 若把判据做成链上一跳，就得回答「判定结果进不进产出」——那是另一个量级的改动，
 不属于本次。**判据留在履约契约层（§3.2）。**
@@ -319,7 +319,7 @@ runtime 拿它改状态机。所以它需要**自己的钩子**，
 ### 3.1 嵌套的边界语义：子组件的产出怎么并进父组件
 
 **先说现状**：数据是**直通传递**的——下一跳吃的是上一跳的**整个产出**
-（`runtime/executor.py` 里 `op_input = dict(op_output)`）。
+（`runtime/execution/executor.py` 里 `op_input = dict(op_output)`）。
 **仓库里没有「统一上下文」这个东西**，别写「子组件的产出进的是上下文」——
 那是下一阶段递归组合才需要的机制，届时必须显式定义
 （谁建、装什么、子组件怎么读）。
@@ -573,7 +573,7 @@ core 校验每一次登记：参数模型给了吗、宿主约束写了吗、
 ```
 
 **执行器已按「一次调用 / 多次尝试」分层**（M6/M7 落地）：
-`runtime/executor.py` 的 `_run_leaf` 用 `around` + `per_call` 的 `before`/`after`
+`runtime/execution/executor.py` 的 `_run_leaf` 用 `around` + `per_call` 的 `before`/`after`
 包裹整次调用，内部的 `while True` 才是尝试循环。
 
 **这一拆分属于 M5，不属于 M2**：
@@ -637,7 +637,7 @@ decision / reason / triggered_rule / unusable_rules
 
 四项**一起**进 `policy_decision`。所以钩子必须返回**完整对象**，runtime 三件事都要做：
 
-- **校验决策词在词表里**（`runtime/models.py` 是唯一真源）
+- **校验决策词在词表里**（`runtime/execution/context.py` 是唯一真源）
   ——不认识的词 = 契约错误 = 中止，**不猜**
   ——**词表不能是空的**：空白词表不是「任何词都行」，
   是「这个词认不认识，**判不了**」（同一个坑：**没声明**被翻译成了**全允许**）
@@ -791,7 +791,7 @@ op.around（按声明顺序，先声明的在外层）
 两条路都**不会让履约继续**，区别只在**记录与归因**：
 读者看到的要么是「这一跳失败了」，要么是「这个能力没跑起来」。
 
-##### 第一个业务用户：看门狗（`runtime/watchdog.py`）
+##### 第一个业务用户：看门狗（`runtime/plugins/watchdog.py`）
 
 机制落完了，**总得有第一只盒子用它**——不然它就只是个没人用的形态。
 第一个用户是**看门狗**：挂在 `op.around` 上，量整跳耗时，
@@ -882,7 +882,7 @@ op.around（按声明顺序，先声明的在外层）
 | 层 | 装什么 | 不装什么 |
 | --- | --- | --- |
 | `core/` | 组件协议 / 插件协议 / 注册机制 / 校验规则 / 装配器 | **任何业务**（现状如此） |
-| `runtime/` | 执行作业组件、在扩展点上调用插件、管理状态、记录证据；**通用插件实现**（重试、审计这类）+ **扩展点钩子注册表** | 业务知识（`runtime/queen.py` 的纪律：runtime 不许出现业务词，有守卫盯着） |
+| `runtime/` | 执行作业组件、在扩展点上调用插件、管理状态、记录证据；**通用插件实现**（重试、审计这类）+ **扩展点钩子注册表** | 业务知识（`runtime/plugins/queen.py` 的纪律：runtime 不许出现业务词，有守卫盯着） |
 | `boxes/` | 业务组件（每盒的组件链 + schemas + handlers）、**业务插件类型与实现**、业务插件的取值 | 机制、校验 |
 | 接入面（编排层之上的门面） | 对外契约：投料、查履约、回答升级、**调用方身份与授权**、公共契约版本；适配器（CLI / HTTP / MCP） | 业务判据、盒子内部形状、机制 |
 
@@ -949,7 +949,7 @@ runtime 是**执行**（真的把它做出来）。通用重试、审计这类�
 | **M7.1** | **around 的第一个业务用户**：通用插件 `op_watchdog`（看门狗，整跳超时就算没成，**只对没有副作用的跳**）+ 视图加 `op`（宿主声明，插件自己看得见有没有副作用）+ 票据盒读图腿挂上（预算 300s / 看门狗 180s） | 新能力（票据盒在正常路径上零影响） | 票据盒逐字相同 + 全量回归 + 13 条新守卫 |
 | **M7.2** | **CR 十洞 + 同族一处**：around 的返回值比**快照**（就地改产出原来漏过去了）+ **逐层比类型**（`True`→`1` 漏过去了）+ **空白名单 = 一个都不许追加** + **缺插件上下文 fail closed**（声明的闸不许被悄悄跳过）+ 插件崩了/契约违反记 `plugin_failure` + **补丁合并后先过形状闸**（赶在下游副作用之前）+ 预算判在整次调用之后 + 看门狗拒绝后 op 记录写失败 + 有副作用的看门狗超限**留观测** + 视图加 `observe` + **决策钩子没声明词表 = 契约错误** | 行为变化（**闸开始真的执行**：没有上下文的运行一律中止） | 10 个反例在旧树上**全红**、新树上**全绿** + 16 只盒子归一后逐字相同 + 设计盒与票据盒逐字相同 + 11 条新守卫
 | **M7.3** | **第二轮 CR 四项**：`handler_succeeded`（**结论与事实分开**：handler 跑成了没有，单独记）+ 逐次准入的 `PluginFailure` 透传 + **只有真合并了补丁才校验形状** + `observe` 详情**深拷贝** | 行为变化（**残留判据改按 handler 事实判**） | 5 个新反例在旧树**全红**、新树**全绿** + 16 只盒子归一后逐字相同 + 5 条新守卫 |
-| **M8** | **递归组合**：一般复合组件（复合里装复合）+ 插件挂在任意节点 | 新能力 | ✅ M8-A（`core/internal/assembly.py`）/ M8-B（`runtime/executor.py`）已落地；M8-C（把某只真盒子拆成两层）待业务拍板（§14） |
+| **M8** | **递归组合**：一般复合组件（复合里装复合）+ 插件挂在任意节点 | 新能力 | ✅ M8-A（`core/internal/assembly.py`）/ M8-B（`runtime/execution/executor.py`）已落地；M8-C（把某只真盒子拆成两层）待业务拍板（§14） |
 
 **取消的两批**（原方案里的）：把每一跳的 `idempotency` / `leaves_artifact`
 双写成插件、再把它们退休——**不迁**（§3.3）。
@@ -963,7 +963,7 @@ runtime 是**执行**（真的把它做出来）。通用重试、审计这类�
 ### 7.1 收编 queen：范围比想象的小
 
 **收编前的查证结果**（2026-11-12 M3 落地前）：`QueenDef` 里 runtime 真正消费的只有
-`rules.exception_handling.escalation_rules` 一处（`runtime/queen.py` 里
+`rules.exception_handling.escalation_rules` 一处（`runtime/plugins/queen.py` 里
 `queen_rules.get("exception_handling")` → `escalation_rules`）。
 
 M3 落地后：该规则已搬到盒级插件 `queen_escalation` 的 `params.escalation_rules` 并成为唯一真源，
@@ -995,10 +995,10 @@ M3 落地后：该规则已搬到盒级插件 `queen_escalation` 的 `params.esc
 | queen 现状 | 在哪 |
 | --- | --- |
 | 挂在盒子上 | `BoxDeclaration.queen`（`core/beebox.py`） |
-| 盒子声明规则，runtime 做**通用求值** | `runtime/queen.py`（runtime 里不许出现业务词，有守卫盯着） |
-| 触发条件明确 | 验收失败 **且** 例外写 `escalate`（`runtime/acceptance.py`） |
-| 返回值明确 | **完整决策对象**（四项）；**没有决策函数时默认交给人**（`runtime/models.py` 是词表唯一真源） |
-| 决策**记进 task run**（`policy_decision`），可追溯 | |
+| 盒子声明规则，runtime 做**通用求值** | `runtime/plugins/queen.py`（runtime 里不许出现业务词，有守卫盯着） |
+| 触发条件明确 | 验收失败 **且** 例外写 `escalate`（`runtime/acceptance/evaluator.py`） |
+| 返回值明确 | **完整决策对象**（四项）；**没有决策函数时默认交给人**（`runtime/execution/context.py` 是词表唯一真源） |
+| 决策**记入执行上下文**（`policy_decision`），可追溯 | |
 | 行为已验证 | 已上线，已跑过真实履约 |
 
 **它缺的只是「叫它插件」**——形态已经是盒级插件了：
@@ -1091,7 +1091,7 @@ M3 落地后：该规则已搬到盒级插件 `queen_escalation` 的 `params.esc
 
 **必须逐项相同的关键项**（差分脚本逐项断言，不是整体哈希）：
 
-- 终态（`task_run.status`）
+- 终态（`ExecutionContext.status`）
 - 每跳的产出 payload
 - `policy_decision` 的四项（`decision` / `reason` / `triggered_rule` / `unusable_rules`）
 - 事件流（事件序列与条数）
@@ -1162,8 +1162,8 @@ M3 落地后：该规则已搬到盒级插件 `queen_escalation` 的 `params.esc
 | 插件协议 + **开放注册** | `core/internal/plugins.py` | 三张表（类型 / 扩展点 / 实现）+ 校验函数 + 冻结快照 |
 | 插件声明字段 | `core/beeline.py` / `core/beebox.py` | `Component.plugins` / `requires_plugins`、`BoxDeclaration.plugins` / `requires_plugins`、`Operation.plugins`、`BeeBoxDefinition.plugins` |
 | 装配期校验 | `core/internal/assembly.py` | I5–I13（类型 / 宿主 / 扩展点 / 参数 / 重复 / 决策钩子唯一 / 实现存在 / 必需插件 / 重复登记） |
-| 执行机制 | `runtime/plugins.py` | 钩子注册表 + 受限深拷贝视图 + 返回契约 + 失败按阶段落 + 失败落盘 |
-| 升级决策插件 | `runtime/queen.py` | `queen_escalation` 类型 + `queen.escalation` 实现（**通用型**，由 runtime 登记一次） |
+| 执行机制 | `runtime/plugins/engine.py` | 钩子注册表 + 受限深拷贝视图 + 返回契约 + 失败按阶段落 + 失败落盘 |
+| 升级决策插件 | `runtime/plugins/queen.py` | `queen_escalation` 类型 + `queen.escalation` 实现（**通用型**，由 runtime 登记一次） |
 | 触发器接线 | `kanban/trigger.py` | `PLUGIN_CONTEXT_REGISTRY`（每盒一份冻结快照）+ 决策走插件 + 插件失败即中止 |
 
 ### 12.2 实现与方案的三处偏差（都想清楚了）
@@ -1210,7 +1210,7 @@ Queen 是 runtime 提供的通用插件，**它证明不了这条路径**——�
 
 | 件 | 落在哪 | 它是什么 |
 | --- | --- | --- |
-| 盒级核验钩子 | `runtime/plugins.py`（`box.verify`） | runtime 留的钩子 + `verdict` 返回契约 |
+| 盒级核验钩子 | `runtime/plugins/engine.py`（`box.verify`） | runtime 留的钩子 + `verdict` 返回契约 |
 | 产出**形状闸** | `kanban/trigger.py` | **通用**：产出必须符合自己声明的 `result_schema` |
 | 业务插件 | `boxes/wms_design/plugins.py` | **类型 + 参数模型 + 实现全在业务侧**，core 不沾手 |
 
@@ -1248,7 +1248,7 @@ Queen 是 runtime 提供的通用插件，**它证明不了这条路径**——�
 | --- | --- | --- |
 | P1 | **快照并没有真冻结**——`PluginContext` 只是 `frozen=True`，里面的三个 dict 照样能改（`ctx.implementations[key] = x` 成功） | 改用 `MappingProxyType`：`frozen=True` 只冻结字段赋值，冻结不了内容 |
 | P1 | **M4 端到端测试依赖真实 LLM**——设计盒的 `design_generator` → `bind_requirements()` 真的会调模型，测试没申请 `stub_llm` 桩 | 测试**显式申请桩**（仓里的规矩：桩显式申请、不做 autouse）；测试从 8.6s 降到 0.65s |
-| P1/P2 | **两道闸绑在编排层**——换个入口跑履约，这两道闸就没了 | 两道闸下沉到 `runtime/finalize.py`（判「产出合不合格」是 runtime 的事，产出是 runtime 跑出来的）；编排层只负责调用 |
+| P1/P2 | **两道闸绑在编排层**——换个入口跑履约，这两道闸就没了 | 两道闸下沉到 `runtime/acceptance/finalize.py`（判「产出合不合格」是 runtime 的事，产出是 runtime 跑出来的）；编排层只负责调用 |
 | P2 | **缺插件上下文时静默跳过核验**——业务插件失效但履约继续成功 | **fail closed**：声明了核验插件却找不到装配快照 → 履约中止（升级决策那条路同样） |
 | P2 | **`verdict` 契约太松**——只查 `problems` 是列表，元素任意类型 | 只认 `{"problems": [非空字符串, ...]}`，**不许有多余的键** |
 
@@ -1286,8 +1286,8 @@ M4 用设计盒证明了「业务侧能贡献插件」，M5 证明它**能复用
 一边改了公式，另一边还在按旧的核对，而读者看到的是「核验过了」。
 
 **顺带修了一个测试上的坑**：票据盒的 runner 是
-`from runtime.llm import complete_json`（**直接绑定**），
-所以改 `runtime.llm.complete_json` **对它没用**——
+`from runtime.support.llm import complete_json`（**直接绑定**），
+所以改 `runtime.support.llm.complete_json` **对它没用**——
 桩必须打在它自己身上。这正是上一轮 CR 说的「测试依赖真实 LLM」的**同类**问题，
 我在新测试里又犯了一次（票据测试从 4.9s 降到 0.6s 才是真的走了桩）。
 
@@ -1298,9 +1298,9 @@ M4 用设计盒证明了「业务侧能贡献插件」，M5 证明它**能复用
 
 | 件 | 落在哪 | 它是什么 |
 | --- | --- | --- |
-| 调用 / 尝试拆开 | `runtime/executor.py` | **调用** = 一跳的一次执行 + 它的所有重试；**尝试** = 真正调了一次 handler |
-| `op.before` | `runtime/plugins.py` | 执行前的**准入**：看得到输入，可以拒绝执行这一跳 |
-| `op.after` | `runtime/plugins.py` | 执行后的**收尾**：看得到输入与输出，可以往产出里**追加** |
+| 调用 / 尝试拆开 | `runtime/execution/executor.py` | **调用** = 一跳的一次执行 + 它的所有重试；**尝试** = 真正调了一次 handler |
+| `op.before` | `runtime/plugins/engine.py` | 执行前的**准入**：看得到输入，可以拒绝执行这一跳 |
+| `op.after` | `runtime/plugins/engine.py` | 执行后的**收尾**：看得到输入与输出，可以往产出里**追加** |
 | 粒度 | `ExtensionPoint.granularity` | `per_call`（默认，一次调用只跑一遍）/ `per_attempt`（每试一次都跑） |
 | 补丁 | `PluginType.append_targets` | **只许往 list 尾部追加**，追加到哪些字段由插件类型自己声明 |
 | 业务插件 | `boxes/wms_design/plugins.py` | 「打包之前证据齐不齐」——**设计盒打包腿的准入闸** |
@@ -1325,12 +1325,12 @@ M7 把第三种形状补上，并给「这一跳最多花多久」一个答案�
 
 | 件 | 落在哪 | 它是什么 |
 | --- | --- | --- |
-| `op.around` | `runtime/plugins.py` | **包住**这一跳的执行；插件拿得到 `call()` |
-| 三条锁 | `runtime/plugins.py::_check_around_layer` | 至多调一次 `call()`、返回值必须等于 `call()` 的返回值、必须调过 |
+| `op.around` | `runtime/plugins/engine.py` | **包住**这一跳的执行；插件拿得到 `call()` |
+| 三条锁 | `runtime/plugins/engine.py::_check_around_layer` | 至多调一次 `call()`、返回值必须等于 `call()` 的返回值、必须调过 |
 | 嵌套顺序 | `call_around_plugins` | 声明顺序，**先声明的在外层**（中间件语义） |
-| 超时 | `core/beeline.py` + `runtime/executor.py` | `timeout_seconds` = 这一跳的**总预算**；「不再开新尝试」的闸 |
-| 宿主声明 | `runtime/executor.py::_host_view` | around 的视图里有 `op`——插件自己看得见「这一跳有没有副作用」 |
-| **第一个业务用户** | `runtime/watchdog.py` | **看门狗**：整跳超时就算这一跳没成（只对没有副作用的跳） |
+| 超时 | `core/beeline.py` + `runtime/execution/executor.py` | `timeout_seconds` = 这一跳的**总预算**；「不再开新尝试」的闸 |
+| 宿主声明 | `runtime/execution/executor.py::_host_view` | around 的视图里有 `op`——插件自己看得见「这一跳有没有副作用」 |
+| **第一个业务用户** | `runtime/plugins/watchdog.py` | **看门狗**：整跳超时就算这一跳没成（只对没有副作用的跳） |
 
 **三条锁为什么是三条**：around 一旦拿到 `call()`，
 最容易被用的就是「改一改产出」「自己再试一次」「干脆不执行」——
@@ -1397,17 +1397,17 @@ M7 把第三种形状补上，并给「这一跳最多花多久」一个答案�
 ### 12.14 分层：收口在 runtime，宣布交付在编排层
 
 ```
-投料闸 ─→ 执行（runtime/executor.py）
+投料闸 ─→ 执行（runtime/execution/executor.py）
               ↓
-         收口（runtime/finalize.py）   ← 形状闸 + 盒级核验
+         收口（runtime/acceptance/finalize.py）   ← 形状闸 + 盒级核验
               ↓
-         验收（runtime/acceptance.py）← 判据 + 升级决策
+         验收（runtime/acceptance/evaluator.py）← 判据 + 升级决策
               ↓
-         落盘（runtime/service.py 写五张表；投料口 kanban/trigger.py）← 唯一宣布交付的地方
+         落盘（RuntimeService 更新履约单与子项状态）← 唯一宣布交付的地方
 ```
 
 **`BeelineExecutor.execute()` 是机制（跑一条作业路线），不是履约入口**——
-直接调它拿到的是一条**没验收、没落盘**的 task_run，
+直接调用执行器得到的是**尚未验收、尚未持久化**的 `ExecutionContext`，
 它不是一次履约，也没有出现在看板上。
 **收口在 runtime，谁宣布交付在编排层**——两件事都在，但不混在一处。
 
@@ -1423,7 +1423,7 @@ M7 把第三种形状补上，并给「这一跳最多花多久」一个答案�
   2. **跨履约的去重台账**（§1.3.3 第 5 条说它「还没做」）——那是 `idempotency.mode=required` 兑现不了的原因，**接 agent 之前必须补上**，否则调用方一重试就重复写目标对象；
   3. **编排层的执行状态**（§12.14）——链的**结构**写在任务的 `task_item` 图里
      （`beebox_id` 指定承接盒子、`pre_item` 串起依赖、`input` 记录投料），
-     缺的是**状态**：每步的 `task_run_id`、状态、等待条件与推进责任。
+     缺的是**状态**：每步的 `order_id`、状态、等待条件与推进责任。
      只按业务对象归组的记录回答不了「下一步该做什么」——那由任务的
      `task_item` 图（`pre_item`）与就绪开单给出（见 `docs/agent-integration.md` D5）。
 
@@ -1451,23 +1451,23 @@ M7 把第三种形状补上，并给「这一跳最多花多久」一个答案�
 | 组件**没有**中文标签字段（`Component` 只有 op_id / type / input / output / next / bee_type / idempotency / leaves_artifact / timeout / plugins） | `core/beeline.py` |
 | 声明面：跳级插件绑定已编译进 `Operation.plugins`（可序列化，随作业路线落盘） | `core/beeline.py` |
 | 声明面：盒级插件绑定在 `BeeBoxDefinition.plugins` | `core/beebox.py` |
-| 扩展点共五个：`op.before` / `op.after` / `op.around`（跳级）+ `box.escalate` / `box.verify`（盒级） | `runtime/plugins.py:50-85` |
-| 跳级钩子有**两种粒度**（`per_call` / `per_attempt`，插件自己声明），粒度对不上就**不调** | `runtime/executor.py:390-425` |
-| `op.before` 有**两个调用点**：`per_call` 在重试循环**外**（准入），`per_attempt` 在**每次尝试内** | `runtime/executor.py:640-643, 684-687` |
-| `op.around` 包住**整跳**（含它内部的所有尝试）；它拿得到 `observe` 回调（只加事实，不改产出、不改状态） | `runtime/executor.py:427-470` |
-| 插件**崩了 / 契约违反** → `PluginFailure` → `abort_on_plugin_failure`：状态按阶段落（途中 → `partially_completed` / `failed`；走完 → `failed`）+ 事件流记一条 `plugin_failure` | `runtime/plugins.py:592-637` |
-| 准入**拒绝**（verdict 有问题）→ `PluginRejected` → 履约中止，**不进重试**（重试只会再拒一次） | `runtime/executor.py:407-425, 640-660` |
-| **事件流不落盘**：读模型从履约单的 `failure`（`order_ext_json`）与失败的过程记录推 `error_kind` / `error_reason` | `runtime/persistence/read_model.py:278-295` |
-| 读模型给出的 `op_trace` 只有 op_id / status / error / error_kind / started_at / finished_at | `runtime/persistence/read_model.py:266-276` |
-| 五张表**不记录插件轨迹**：执行事实留在运行期的 `TaskRun.plugin_trace`（平铺、每条带 `op_id`，`op_id=null` 为盒级）；读模型的记录里没有 `plugin_trace` 键 | `runtime/models.py:414`、`runtime/persistence/read_model.py:17` |
+| 扩展点共五个：`op.before` / `op.after` / `op.around`（跳级）+ `box.escalate` / `box.verify`（盒级） | `runtime/plugins/engine.py` |
+| 跳级钩子有**两种粒度**（`per_call` / `per_attempt`，插件自己声明），粒度对不上就**不调** | `runtime/execution/executor.py` |
+| `op.before` 有**两个调用点**：`per_call` 在重试循环**外**（准入），`per_attempt` 在**每次尝试内** | `runtime/execution/executor.py` |
+| `op.around` 包住**整跳**（含它内部的所有尝试）；它拿得到 `observe` 回调（只加事实，不改产出、不改状态） | `runtime/execution/executor.py` |
+| 插件**崩了 / 契约违反** → `PluginFailure` → `abort_on_plugin_failure`：状态按阶段落（途中 → `partially_completed` / `failed`；走完 → `failed`）+ 事件流记一条 `plugin_failure` | `runtime/plugins/engine.py` |
+| 准入**拒绝**（verdict 有问题）→ `PluginRejected` → 履约中止，**不进重试**（重试只会再拒一次） | `runtime/execution/executor.py` |
+| **事件流不落盘**：读模型从履约单的 `failure`（`order_ext_json`）与失败的过程记录推 `error_kind` / `error_reason` | `runtime/persistence/read_model.py` |
+| 读模型给出的 `op_trace` 只有 op_id / status / error / error_kind / started_at / finished_at | `runtime/persistence/read_model.py` |
+| 五张表**不记录插件轨迹**：执行事实留在运行期的 `ExecutionContext.plugin_trace`（平铺、每条带 `op_id`，`op_id=null` 为盒级）；读模型的记录里没有 `plugin_trace` 键 | `runtime/execution/context.py`、`runtime/persistence/read_model.py` |
 | 看板拿到的 `op_trails` 除 ops / declared_ops / subject_ref / subject_kind / has_trace 外，还返回 `components` / `plugins` / `has_plugin_trace` | `kanban/read_model.py:257-277` |
 | `declared_beeline_ops` 给的是**声明的 op 链**（一串 op_id），从盒子自己的 beeline 读，不从落盘轨迹反推 | `kanban/trigger.py:419-433` |
-| 生产代码里登记了 **5 个插件类型**（watchdog、queen、wms_design ×2、receipt ×1） | `runtime/watchdog.py:137`、`runtime/queen.py:262`、`boxes/wms_design/plugins.py:186,265`、`boxes/receipt/plugins.py:153` |
+| 生产代码里登记了 **5 个插件类型**（watchdog、queen、wms_design ×2、receipt ×1） | `runtime/plugins/watchdog.py`、`runtime/plugins/queen.py`、`boxes/wms_design/plugins.py:186,265`、`boxes/receipt/plugins.py:153` |
 | **8 只盒子声明了盒级插件**（共 10 条 `PluginSpec`：8 条 `queen_escalation` + 2 条 `box.verify`，后者在 wms_design 与 receipt） | `boxes/*/definition.py` |
 | **跳级插件只有 2 处**（receipt 的 watchdog → `op.around`；wms_design 的一个 → `op.after`） | `boxes/receipt/beeline.py:61`、`boxes/wms_design/beeline.py:159` |
-| 落盘纪律的老规矩：op_trace **只存事实，不存 output**（产出本体里已经有了，抄两份就是两份事实；过程记录行只有 `op_status` / `error_code` / `error_msg`，产出另走结果记录） | `runtime/persistence/read_model.py:266-276` |
-| **op 记录是在重试循环里创建的**，而 `per_call` 的准入闸跑在循环**外面** → **被闸拦下的那一跳压根没有 op 记录** | `runtime/executor.py:640`（闸）vs `:680`（建记录） |
-| 事件流里只有 `plugin_failure`（插件崩了），**「闸说不行」连事件都没有** | `runtime/plugins.py:612` |
+| 落盘纪律的老规矩：op_trace **只存事实，不存 output**（产出本体里已经有了，抄两份就是两份事实；过程记录行只有 `op_status` / `error_code` / `error_msg`，产出另走结果记录） | `runtime/persistence/read_model.py` |
+| **op 记录是在重试循环里创建的**，而 `per_call` 的准入闸跑在循环**外面** → **被闸拦下的那一跳压根没有 op 记录** | `runtime/execution/executor.py` |
+| 事件流里只有 `plugin_failure`（插件崩了），**「闸说不行」连事件都没有** | `runtime/plugins/engine.py` |
 
 ### 13.1 目标与这一批的边界
 
@@ -1649,7 +1649,7 @@ requirement  req_set_nl_432b9da8
 
 | 批 | 做什么 | 动哪 | 守卫（必须同时补） |
 | --- | --- | --- | --- |
-| **B1** | 插件执行事实（运行期，不落五张表） | `runtime/models.py`（`PluginExecution` + `TaskRun.plugin_trace`）+ `runtime/executor.py` / `runtime/plugins.py` / `runtime/finalize.py` / `kanban/trigger.py`（记事实）；旧 `runtime/store.py` 的落盘已随第 3 步删除 | ① 真跑一次带插件的履约，断言 `TaskRun.plugin_trace` 里有它<br>② **闸拦下的那一跳没有 op 记录，事实不许跟着丢**<br>③ `rejected` 与 `failed` 分得开<br>④ 同一插件调多次 → 一条事实、`calls` 累加、status 取最坏<br>⑤ 旧记录（没这字段）读起来不炸、不编造 |
+| **B1** | 插件执行事实（运行期，不落五张表） | `runtime/execution/context.py`（`PluginExecution` + `ExecutionContext.plugin_trace`）+ `runtime/execution/executor.py` / `runtime/plugins/engine.py` / `runtime/acceptance/finalize.py` / `kanban/trigger.py`（记事实） | ① 真跑一次带插件的履约，断言 `ExecutionContext.plugin_trace` 里有它<br>② **闸拦下的那一跳没有 op 记录，事实不许跟着丢**<br>③ `rejected` 与 `failed` 分得开<br>④ 同一插件调多次 → 一条事实、`calls` 累加、status 取最坏<br>⑤ 旧记录（没这字段）读起来不炸、不编造 |
 | **B3** | 组件层显式化（声明面） | `kanban/trigger.py`（组件清单）+ `kanban/web.py` | ① 声明链与执行链分得开（没跑到的组件显示「未执行」）<br>② 声明只从盒子自己的 beeline 读 |
 | **B2** | 看板三层展示 | `kanban/web.py`（右栏那张卡） | ① node 里真跑渲染函数，断言三层结构<br>② 插件层默认收起<br>③ 旧记录显示成「没挂插件」 |
 | **B4** | M8 之后：复合组件进这条链 | 另开一批 | —— |
@@ -1665,7 +1665,7 @@ requirement  req_set_nl_432b9da8
 
 **记事实的地方必须只有一处**：跳级的在执行器记，盒级的失败在
 `abort_on_plugin_failure` 记——两处要用**同一个形状**，
-所以放一个共用的小记录器（`runtime/plugins.py` 或独立模块），
+所以放一个共用的小记录器（`runtime/plugins/engine.py` 或独立模块），
 不要各写各的（两份形状迟早漂）。
 
 ### 13.6 不做的事
@@ -1848,7 +1848,7 @@ Runtime 尚未按键跨履约去重（§3.3）。
 
 #### 14.3.4 op_id 全树唯一
 
-`task_run.operations` 是一个**平铺的 dict**（按 op_id 索引），子链里的 op_id
+`ExecutionContext.operations` 是一个**平铺的 dict**（按 op_id 索引），子链里的 op_id
 与外层可能撞 → **op_id 全树唯一**，装配期查重。
 不用「路径化」的 op_id（`outer/inner`）：那会改掉 op 记录与 op_trace 的形状
 （下游、看板、导出都在读它），而这一批的目标是加能力，不是换记录格式。

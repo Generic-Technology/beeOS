@@ -83,17 +83,21 @@ python -m kanban.web
 
 ## 架构概览
 
-**BeeOS 提供基础设施，beeBox 承接业务责任，TaskRun 记录一次履约。**
+**任务描述要完成的工作，任务子项指定承接的 BeeBox，履约单记录一次履约。**
+Runtime 为就绪的子项开单，执行时用 `ExecutionContext` 保存进程内状态。控制台通过 `order_id` 查询该次履约。
 每个盒子包含输入与结果定义、作业路线、处理实现、验收和例外规则；盒子在任务编排层面是原子履约单元，流转由任务的 `task_item` 图决定。
 
 ```mermaid
 flowchart LR
-    Input[业务输入] --> Contract[输入契约校验]
+    Input[受理任务] --> Items[检查子项依赖]
+    Items --> Order[为就绪子项开履约单]
+    Order --> Contract[输入契约校验]
     Contract --> Run[执行盒内 beeline]
     Run --> Result[业务产物]
     Result --> Acceptance[验收与例外决策]
     Acceptance --> Record[记录产物与履约结论]
     Record --> Kanban[Kanban 运行看板]
+    Record -->|通过后检查后续子项| Items
     Definition[beeBox 声明] --> Contract
     Definition --> Acceptance
     Definition --> Workshop[Workshop 声明体检]
@@ -103,7 +107,7 @@ flowchart LR
 |---|---|
 | `core/` | 定义履约盒子（`BeeBox`）、契约（`Contract`）和作业路线（`Beeline`），提供装配入口 `assemble` |
 | `boxes/` | 业务定义、处理实现与指标计算 |
-| `runtime/` | 执行、验收、恢复与持久化 |
+| [`runtime/`](runtime/README.md) | 任务管理、履约调度、盒内执行与验收，管理持久化与恢复 |
 | `frontend/` | 控制台与体检台的 Web 界面，使用 React 和 TypeScript |
 | `kanban/` / `workshop/` | 运行观察、声明体检、JSON API 与静态文件托管 |
 
@@ -111,8 +115,8 @@ flowchart LR
 
 当前 Python 项目版本为 `0.1.0`，接口与声明仍在演进。盒子声明中的 `live` 是项目内部的成熟度标记，不代表生产认证或 SLA 承诺。
 
-- **可本地验证**：契约校验、盒内执行、验收、人工等待与恢复、盒间交接、PostgreSQL 五张持久化表（单盒直投、履约单生命周期、过程/结果记录、人工判定接回、故障接管、CAS 对象存储）、看板只读查询层（`/api/data`、`/api/runs/{id}`、`/api/boxes/{id}/artifacts` 与体检台指标读数）、CLI / Web 看板和只读体检台。
-- **生产接入仍需补齐**：Web 看板尚无认证；任务同步执行。新持久化入口在 `/api/tasks`（单盒直投或 `items` 拆解受理）与 `/api/orders/*`，支持 `task_item` 图（`pre_item` 依赖与 `handoff` 盒间接力）；看板只读接口读 PostgreSQL 五张表，控制台提交任务与人工判定走 `/api/tasks` 与 `/api/orders/{order_id}/decision`；旧 JSONL 路径（`runtime/store.py`、`runtime/resume.py` 等）及其 HTTP 接口（`/api/trigger`、`/api/structure`、`/api/runs/{id}/decision`）已删除，POST 这些路径返回 404。请仅在可信本地环境启动体验服务。
+- **可本地验证**：契约校验、盒内执行、验收、人工等待与恢复、盒间交接、PostgreSQL 五张持久化表（单盒直投、履约单生命周期、过程/结果记录、人工判定接回、故障接管、CAS 对象存储）、看板只读查询层（`/api/data`、`/api/orders/{order_id}/report`、`/api/boxes/{id}/artifacts` 与体检台指标读数）、CLI / Web 看板和只读体检台。
+- **生产接入仍需补齐**。控制台通过 `POST /api/tasks` 受理任务，通过 `POST /api/orders/{order_id}/decision` 提交人工判定。任务同步执行，Web 看板尚无认证，请仅在可信本地环境启动体验服务。
 - **尚未完成**：补偿反向操作、独立发布与版本实体、第三方盒子安装与隔离、盒子市场及商业认证体系。
 - **业务验证边界**：当前已注册一只业务盒子（`project_archive_box`），它依赖内网系统账号与发布工具链的环境配置；框架自检通过不代表生产环境已经接通。
 
@@ -128,7 +132,7 @@ export BEEOS_LLM_BASE_URL='https://api.minimaxi.com/v1'
 python -m kanban.web
 ```
 
-当前调用默认使用 MiniMax 模型。端点、默认模型与协议细节以 [LLM 客户端](runtime/llm.py) 为准，替换服务时需核对兼容性。
+当前调用默认使用 MiniMax 模型。端点、默认模型与协议细节以 [LLM 客户端](runtime/support/llm.py) 为准，替换服务时需核对兼容性。
 模型调用会把相关业务文本或图片发送给配置的服务，并产生该服务的调用费用。
 
 环境变量样板见 [`.env.example`](.env.example)。直接使用 `.env` 需要额外安装 `python-dotenv`；上面的 `export` 方式不依赖它。
@@ -212,29 +216,41 @@ Python 测试验证服务与数据契约，Playwright 测试使用构建后的�
 
   运行 `python scripts/new_box.py picking_box --apply` 可生成新盒子、注册到控制台并更新上表和打包清单。需要外部集成时加 `--integrations`。
 
-- **`runtime/`** — 执行运行时（**不含任何业务知识**）
-  - `__init__.py` — 运行时公开面（`create_task_run` / `BeelineExecutor` / `evaluate_acceptance`）
-  - `models.py` — TaskRun durable object + 9 状态机 + Acceptance 4 状态
-  - `executor.py` — BeelineExecutor（顺序 / 分支 + when 评估）
-  - `runner.py` — HandlerRunner：按 `op.type` 找到该跑的 handler（纯机制）
-  - `contract.py` — 投料结构契约闸（履约前第一道闸）
-  - `handoff.py` — 盒间接力：把上游产出接到下游投料的 `ref:` 字段上
-  - `acceptance.py` — Acceptance 评估器（4 状态转移）
-  - `queen.py` — Queen 升级决策（已收编成盒级插件 `queen_escalation`）
-  - `plugins.py` — 插件执行机制：扩展点钩子 + 受限视图调用 + 失败按阶段落状态
-  - `watchdog.py` — 通用插件「看门狗」（挂在 `op.around` 上：整跳超时就算这一跳没成，只对没有副作用的跳）
-  - `finalize.py` — 产出定案后的统一收口：形状闸 + 盒级核验（执行完、交出去之前必过）
-  - `images.py` — 图片格式归一（HEIC → JPEG，模型接口才收得下）
-  - `service.py` — 持久化 runtime 服务：单盒直投、拆解受理（`task_item` 图与就绪调度）、盒间接力、履约单执行、人工判定与接管
-  - `database.py` — PostgreSQL 连接、按版本迁移、履约单执行互斥锁
-  - `repository.py` — 五张持久化表的读写与乐观锁受控更新
-  - `read_model.py` — 五张表的看板只读查询层（履约记录 / 任务总览 / 盒子产出）
-  - `statuses.py` — 五张表的枚举与内置操作标识
-  - `errors.py` — 持久化层异常类型
-  - `cas.py` — 内容寻址对象存储（超过 64 KiB 的内容与二进制对象）
-  - `box_health.py` — 盒子体检台：接受声明作为入参，出每条检查的结论（三态）
-  - `llm.py` — LLM 客户端（只管传输与解析，业务提示词由调用方给）
-  - `README.md` — 运行时内部机制说明（状态机 / 恢复 / Queen 边界）
+- **`runtime/`** — 通用运行时，业务实现由注册的 BeeBox 提供
+  - `__init__.py` — 运行时公共接口
+  - `service.py` — `RuntimeService` 统一提供任务与履约单操作
+  - `task/intake.py` — 受理单盒直投或多子项任务
+  - `task/graph.py` — 校验子项依赖与就绪条件
+  - `task/handoff.py` — 将上游产出接入下游投料
+  - `task/lifecycle.py` — 任务状态管理与取消
+  - `fulfillment/order.py` — 锁定并确认版本，处理重新开单
+  - `fulfillment/scheduler.py` — 为就绪子项开单
+  - `fulfillment/lifecycle.py` — 互斥执行履约单、恢复进度并核验产出
+  - `fulfillment/outcome.py` — 按验收结论更新履约单、子项与任务状态
+  - `fulfillment/recovery.py` — 接管中断的履约单
+  - `fulfillment/decision.py` — 记录并应用人工判定
+  - `execution/context.py` — `ExecutionContext`、执行状态与操作记录
+  - `execution/executor.py` — 推进 Beeline，处理条件分支、递归与重试
+  - `execution/observer.py` — 将每次操作尝试写入过程记录
+  - `execution/runner.py` — 按 `op.type` 调用盒子提供的处理函数
+  - `acceptance/finalize.py` — 校验产出结构并执行盒级核验
+  - `acceptance/evaluator.py` — 按契约评估验收判据
+  - `acceptance/exceptions.py` — 求值例外条件并分类失败原因
+  - `plugins/engine.py` — 在扩展点调用插件
+  - `plugins/queen.py` — 盒级升级决策
+  - `plugins/watchdog.py` — 操作超时监控
+  - `support/resources.py` — 共享盒子解析器、仓储与产物存储
+  - `support/validation.py` — 校验实际投料是否符合契约
+  - `support/box_health.py` — 盒子声明体检
+  - `support/images.py` — 图片格式归一
+  - `support/llm.py` — 模型调用与响应解析
+  - `persistence/database.py` — PostgreSQL 连接、迁移、履约单执行互斥锁
+  - `persistence/repository.py` — 五张持久化表的读写与乐观锁更新
+  - `persistence/read_model.py` — 任务总览、履约报告与盒子产出
+  - `persistence/statuses.py` — 持久化状态与内置操作标识
+  - `persistence/errors.py` — 持久化层异常类型
+  - `persistence/cas.py` — 内容寻址对象存储
+  - `README.md` — 运行时职责、履约流程与本地示例
 
 - **`frontend/`** 是 Web 前端唯一的源码目录。控制台和体检台共用 React、TypeScript 和 Vite，浏览器测试位于 `frontend/tests/`。
 
@@ -255,7 +271,7 @@ Python 测试验证服务与数据契约，Playwright 测试使用构建后的�
   同一个服务、同一个端口，路径 `/workshop`）。第一版只做**体检台**：
   把一只盒子声明得对不对摊开给人看，只读。
   - `__init__.py` — 工作台包入口
-  - `views.py` — 汇总体检 API 数据，判定由 `runtime/box_health.py` 提供
+  - `views.py` — 汇总体检 API 数据，判定由 `runtime/support/box_health.py` 提供
   - [Workshop.tsx](frontend/src/Workshop.tsx) — React + TypeScript 体检台页面
   - `README.md` — 工作台说明（它和看板的区别 / 三态 / 现在没有什么）
 
@@ -268,7 +284,7 @@ Python 测试验证服务与数据契约，Playwright 测试使用构建后的�
 
 - **`tests/`** — 守卫（千条量级，以守卫为主）
   - 通用契约：`test_definition.py` / `test_beeline.py` / `test_runtime.py` /
-    `test_runtime_reliability.py` / `test_taskrun_states.py` /
+    `test_runtime_reliability.py` / `test_execution_states.py` /
     `test_box_standard.py` / `test_box_refs.py` / `test_box_naming.py` /
     `test_layering.py` / `test_intake_contract.py` / `test_metrics.py` /
     `test_scaffold.py`（装配器协议的守卫）/

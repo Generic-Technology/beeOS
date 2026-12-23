@@ -4,7 +4,7 @@ tests.test_queen_decision - Queen 决策层的守卫
 **这一组守卫盯的是「自治边界从声明变成能力」的那一步**（2026-11-01）：
 
 Queen 层以前是个摆设：
-- `runtime/queen.py` 里**写死了 `refund_amount >`**（一个业务词躺在内核里），
+- `runtime/plugins/queen.py` 里**写死了 `refund_amount >`**（一个业务词躺在内核里），
   于是六只盒子声明的升级规则**一条都没被求值过**；
 - **没有任何地方传过 `queen_decision_fn`** → escalate 永远落 `rejected`
   → **`waiting_external` 一次都没被走到过**（88 次真实履约，0 次）；
@@ -18,7 +18,7 @@ Queen 层以前是个摆设：
 1. **runtime 里不许有业务词**（分层红线）；
 2. **盒子的规则真能触发**（不是摆设）；
 3. **用不上的规则不许静默**（声明了却拿不到 = 看得见）；
-4. **决策可追溯**（落进 task run 和记录）。
+4. **决策可追溯**（落进 execution 和记录）。
 """
 
 from __future__ import annotations
@@ -30,9 +30,9 @@ from typing import Any
 
 import pytest
 
-from runtime.acceptance import evaluate_condition
-from runtime.models import TaskRunStatus, create_task_run
-from runtime.queen import (
+from runtime.acceptance.exceptions import evaluate_condition
+from runtime.execution.context import ExecutionStatus, create_execution_context
+from runtime.plugins.queen import (
     ALL_DECISIONS,
     DECISION_AUTO_RESOLVE,
     DECISION_HUMAN_REVIEW,
@@ -97,7 +97,7 @@ def _code_tokens(path: Path) -> tuple[list[str], list[str]]:
 
 
 @pytest.mark.parametrize(
-    "path", sorted(RUNTIME_DIR.glob("*.py")), ids=lambda p: p.name,
+    "path", sorted(RUNTIME_DIR.rglob("*.py")), ids=lambda p: str(p.relative_to(RUNTIME_DIR)),
 )
 def test_the_runtime_layer_knows_no_domain_word(path: Path):
     """**runtime 里不许出现业务词**——业务知识归盒子
@@ -132,7 +132,7 @@ def test_escalate_without_a_queen_function_still_goes_to_a_human():
     这条路是**兜底**：调用方没接决策函数时，升级也不能悄悄变成拒绝。
     """
     from core.models import AcceptanceRule, ExceptionRule, ResultDef
-    from runtime.acceptance import apply_acceptance_to_run, evaluate_acceptance
+    from runtime.acceptance.evaluator import apply_acceptance, evaluate_acceptance
 
     contract = ResultDef(
         type="x_resolved",
@@ -140,16 +140,16 @@ def test_escalate_without_a_queen_function_still_goes_to_a_human():
         acceptance=[AcceptanceRule(metric="ok", op="eq", value=True)],
         exceptions=[ExceptionRule(condition="ok == false", action="escalate")],
     )
-    task_run = create_task_run("o", "i", "c", "r", "b", 1, "rt", "in")
-    task_run.transition_to(TaskRunStatus.RUNNING, reason="x")
-    task_run.transition_to(TaskRunStatus.COMPLETED, reason="x")
-    task_run.result = {"ok": False}
+    execution = create_execution_context("o", "i", "c", "r", "b", 1, "rt", "in")
+    execution.transition_to(ExecutionStatus.RUNNING, reason="x")
+    execution.transition_to(ExecutionStatus.COMPLETED, reason="x")
+    execution.result = {"ok": False}
 
     # **故意不传 queen_decision_fn**
-    evaluation = evaluate_acceptance(task_run, contract)
+    evaluation = evaluate_acceptance(execution, contract)
     assert evaluation.queen_decision == DECISION_HUMAN_REVIEW
-    apply_acceptance_to_run(task_run, evaluation)
-    assert task_run.status == TaskRunStatus.WAITING_EXTERNAL
+    apply_acceptance(execution, evaluation)
+    assert execution.status == ExecutionStatus.WAITING_EXTERNAL
 
 
 def test_the_decision_words_come_from_one_place():
@@ -159,11 +159,12 @@ def test_the_decision_words_come_from_one_place():
     验收层认 `human_review` → 三套词对不上，
     决策就传不到履约层 → **`waiting_external` 一次都没被走到过**。
 
-    现在：词表的**唯一真源**在 `runtime/models.py`，两层都从那儿取。
+    现在：词表的**唯一真源**在 `runtime/execution/context.py`，两层都从那儿取。
     这条守卫盯的就是「别又各自写一个字符串」。
     """
-    from runtime import acceptance, queen
-    from runtime.models import ALL_DECISIONS as FROM_MODELS
+    from runtime.acceptance import evaluator as acceptance
+    from runtime.plugins import queen
+    from runtime.execution.context import ALL_DECISIONS as FROM_MODELS
 
     assert queen.ALL_DECISIONS == FROM_MODELS
     assert acceptance.DECISION_HUMAN_REVIEW == DECISION_HUMAN_REVIEW
@@ -171,7 +172,7 @@ def test_the_decision_words_come_from_one_place():
     # 所以字面量本身要被钉住——改名就等于把存量记录和界面一起改坏。
     assert FROM_MODELS == ("human_review", "auto_resolve", "observe_only")
     # **验收层不许在代码里写死这个词**——写死就等于又多了一份真源
-    _ids, strings = _code_tokens(RUNTIME_DIR / "acceptance.py")
+    _ids, strings = _code_tokens(RUNTIME_DIR / "acceptance/evaluator.py")
     assert "human_review" not in strings, (
         f"验收层里写死了决策词：{[s for s in strings if 'human_review' in s]}"
     )
@@ -183,15 +184,15 @@ def test_the_decision_words_come_from_one_place():
 
 
 def _run_with_result(result: dict[str, Any]):
-    task_run = create_task_run("o", "i", "c", "r", "b", 1, "rt", "in")
-    task_run.result = result
-    return task_run
+    execution = create_execution_context("o", "i", "c", "r", "b", 1, "rt", "in")
+    execution.result = result
+    return execution
 
 
 def test_a_matching_rule_drives_the_decision():
     """条件成立 → 按盒子的 action 映射到 runtime 的决策词"""
-    task_run = _run_with_result({"build_failed": True})
-    decision = decide_escalation(task_run.result or {}, [], [
+    execution = _run_with_result({"build_failed": True})
+    decision = decide_escalation(execution.result or {}, [], [
             {"trigger": "build_failed == true", "action": "escalate_to_human"},
     ])
     assert decision.decision == DECISION_HUMAN_REVIEW
@@ -205,8 +206,8 @@ def test_a_non_matching_rule_leaves_it_to_the_human():
     「升级」的意思就是交给人看。Queen 只能按盒子明说的降级，
     不许自己决定「这事不用人看」——没人看的拒绝比多问一句更糟。
     """
-    task_run = _run_with_result({"build_failed": False})
-    decision = decide_escalation(task_run.result or {}, [], [
+    execution = _run_with_result({"build_failed": False})
+    decision = decide_escalation(execution.result or {}, [], [
             {"trigger": "build_failed == true", "action": "escalate_to_human"},
     ])
     assert decision.decision == DECISION_HUMAN_REVIEW
@@ -215,8 +216,8 @@ def test_a_non_matching_rule_leaves_it_to_the_human():
 
 def test_the_box_may_say_it_resolves_itself():
     """**盒子明说「这个我自动解决」→ 才不升级**"""
-    task_run = _run_with_result({"amount": 1})
-    decision = decide_escalation(task_run.result or {}, [], [
+    execution = _run_with_result({"amount": 1})
+    decision = decide_escalation(execution.result or {}, [], [
             {"trigger": "amount < 10", "action": "auto_resolve"},
     ])
     assert decision.decision == DECISION_AUTO_RESOLVE
@@ -227,8 +228,8 @@ def test_an_unknown_action_is_not_guessed():
 
     猜成 auto_resolve = 一次没人看的拒绝；猜成 human_review = 多问一句。
     """
-    task_run = _run_with_result({"amount": 99})
-    decision = decide_escalation(task_run.result or {}, [], [
+    execution = _run_with_result({"amount": 99})
+    decision = decide_escalation(execution.result or {}, [], [
             {"trigger": "amount > 1", "action": "ask_the_boss"},
     ])
     assert decision.decision == DECISION_HUMAN_REVIEW
@@ -237,13 +238,13 @@ def test_an_unknown_action_is_not_guessed():
 
 def test_the_decision_is_always_one_of_the_three_words():
     """决策词表是**封闭**的——履约层只认这三个"""
-    task_run = _run_with_result({"amount": 1})
+    execution = _run_with_result({"amount": 1})
     for rules in (
         [],
         [{"trigger": "amount > 0", "action": "escalate_to_human"}],
         [{"trigger": "amount > 999", "action": "escalate_to_human"}],
     ):
-        decision = decide_escalation(task_run.result or {}, [], rules)
+        decision = decide_escalation(execution.result or {}, [], rules)
         assert decision.decision in ALL_DECISIONS, decision.decision
 
 
@@ -258,8 +259,8 @@ def test_a_rule_pointing_at_a_missing_field_is_reported():
     「声明了却拿不到」= 一句空承诺。读者以为规则在守着，
     其实它一次都没触发过——**不许静默**。
     """
-    task_run = _run_with_result({"amount": 1})
-    decision = decide_escalation(task_run.result or {}, [], [
+    execution = _run_with_result({"amount": 1})
+    decision = decide_escalation(execution.result or {}, [], [
             {"trigger": "no_such_metric > 3", "action": "escalate_to_human"},
     ])
     assert decision.unusable_rules, "用不上的规则被吞了"
@@ -270,8 +271,8 @@ def test_a_rule_pointing_at_a_missing_field_is_reported():
 
 def test_a_rule_comparing_the_wrong_type_is_reported():
     """拿数组跟数字比 → 也算「用不上」，不是「不成立」"""
-    task_run = _run_with_result({"items": ["a", "b"]})
-    decision = decide_escalation(task_run.result or {}, [], [
+    execution = _run_with_result({"items": ["a", "b"]})
+    decision = decide_escalation(execution.result or {}, [], [
             {"trigger": "items > 3", "action": "escalate_to_human"},
     ])
     assert decision.unusable_rules, "类型对不上被吞了"
@@ -304,10 +305,10 @@ def test_a_decision_object_can_be_written_and_read_back():
 
 def test_the_terminal_statuses_are_still_terminal():
     """等判定**不是终态**——它还能被人接回去（终态就接不回去了）"""
-    from runtime.models import TERMINAL_STATUSES
+    from runtime.execution.context import TERMINAL_STATUSES
 
-    assert TaskRunStatus.WAITING_EXTERNAL not in TERMINAL_STATUSES
-    assert TaskRunStatus.REJECTED in TERMINAL_STATUSES
+    assert ExecutionStatus.WAITING_EXTERNAL not in TERMINAL_STATUSES
+    assert ExecutionStatus.REJECTED in TERMINAL_STATUSES
 
 
 # ============================================================

@@ -1,6 +1,6 @@
 """BeeBox 的履约契约，涵盖任务入口、输入结构、交付结果、验收判据和例外条款。
 
-声明间的结构兼容性在这里判定。运行中的实际数据由 runtime.contract 校验。
+声明间的结构兼容性在这里判定。运行中的实际数据由 runtime.support.validation 校验。
 """
 
 from __future__ import annotations

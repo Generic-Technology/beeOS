@@ -1,7 +1,7 @@
 """BeeOS Workshop 的只读数据。
 
 体检台通过 GET /api/workshop 读取声明、作业路线、近期指标和体检结论。
-前端在 frontend/src/Workshop.tsx，体检规则和守卫共用 runtime/box_health.py。
+前端在 frontend/src/Workshop.tsx，体检规则和守卫共用 runtime/support/box_health.py。
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from typing import Any
 
 from kanban.catalog import box_inspection, catalog_inspections
 from kanban.trigger import box_metrics_readings
-from runtime.box_health import BoxInspection, inspect_box
+from runtime.support.box_health import BoxInspection, inspect_box
 
 
 def _box_payload(inspection: BoxInspection, records: list[dict[str, Any]]) -> dict[str, Any]:
@@ -62,10 +62,10 @@ def _box_payload(inspection: BoxInspection, records: list[dict[str, Any]]) -> di
 
 
 def _recent_records(source: Any, box_id: str) -> list[dict[str, Any]]:
-    """每只盒子最近 20 条履约记录（五张表只读层的 `list_run_records`）"""
+    """每只盒子最近 20 条履约记录（五张表只读层的 `list_order_records`）"""
     if source is None:
         return []
-    return source.list_run_records(box_id=box_id, limit=20)
+    return source.list_order_records(box_id=box_id, limit=20)
 
 
 def workshop_payload(source: Any = None) -> dict[str, Any]:

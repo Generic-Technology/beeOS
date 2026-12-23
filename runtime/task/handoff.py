@@ -1,30 +1,11 @@
-"""
-runtime.handoff - 盒间接力：把上游盒子的产出接到下游盒子的投料里
-
-**为什么要有这个**：盒子之间**没有任何数据通道**——
-看板上的交接边只是箭头，投料要人手工把上一只盒子的产出 copy 进
-下一只盒的 payload。于是「一条任务走完多个子项」只能靠人操作，
-而且每次手工 copy 的形状可能不一样（少拷一个字段、下游照样收）。
-
-**它做什么**：`handoff` 声明「目标投料的哪个字段 ← 上游哪份产出」，
-本模块按目标盒子**自己声明的** schema 把上游产出校验一遍再接上。
-在五张表的持久化路径里，来源是同一任务下 `pre_item` 指向的上游子项的
-已验收产出（见 `runtime/service.py`）；旧的 JSONL 路径传的是上游
-`task_run_id`。两种来源在 `get_run` 钩子之后是同一个形状：
-`{"status": ..., "artifact": ...}`。
-
-**形状由消费者声明**：目标盒的投料 schema 里 `ref:<schema_id>` 指向
-哪个 schema，就用哪个 schema 校验上游产出。
-
-**本模块不含业务知识**：形状从参数进来，产出从调用方解析后的记录进来。
-"""
+"""按目标投料 schema 校验接力声明，用已验收的上游子项产出组装投料。"""
 
 from __future__ import annotations
 
 from typing import Any, Callable, Optional
 
 from core.contract import SchemaDef
-from runtime.contract import validate_payload
+from runtime.support.validation import validate_payload
 
 
 class HandoffError(ValueError):
@@ -76,16 +57,16 @@ def assemble_handoff(
     *,
     task_schema: SchemaDef,
     schemas: Any,
-    get_run: Callable[[str], Optional[dict[str, Any]]],
+    get_output: Callable[[str], Optional[dict[str, Any]]],
 ) -> dict[str, Any]:
     """按 handoff 声明组装投料
 
     Args:
         payload: 手工投的料（会被复制一份，不改原对象）
-        handoff: {目标投料字段名: 上游 task_run_id}
+        handoff: {目标投料字段名: 上游 item_key}
         task_schema: 目标盒子的投料 schema
         schemas: 目标盒子的全部 schemas（用来解析 ref:）
-        get_run: 取上游履约记录的函数（返回 {status, artifact}）
+        get_output: 取上游履约记录的函数（返回 {status, artifact}）
 
     Returns:
         新的投料 dict
@@ -99,7 +80,7 @@ def assemble_handoff(
     fields = {f.name: f for f in task_schema.fields}
     out = dict(payload)
 
-    for field_name, run_id in handoff.items():
+    for field_name, item_key in handoff.items():
         if field_name not in fields:
             raise HandoffError(
                 f"handoff 指向的字段 {field_name!r} 不在 task_schema "
@@ -118,10 +99,10 @@ def assemble_handoff(
                 f"一个字段两个来源 = 说不清哪个是真的。要交接就别手填"
             )
 
-        record = get_run(str(run_id))
+        record = get_output(str(item_key))
         if record is None:
             raise HandoffError(
-                f"handoff {field_name!r} 指向的上游履约 {run_id!r} 找不到"
+                f"handoff {field_name!r} 指向的上游履约 {item_key!r} 找不到"
             )
         # **上游必须跑完了，接过来的产出才作数**（2026-11-01 补齐）。
         #
@@ -150,16 +131,16 @@ def assemble_handoff(
                 "running": "还在跑",
             }.get(upstream_status, f"状态是 {upstream_status!r}")
             raise HandoffError(
-                f"handoff {field_name!r} 指向的上游履约 {run_id!r} {why}{detail}，"
+                f"handoff {field_name!r} 指向的上游履约 {item_key!r} {why}{detail}，"
                 f"接过来的产出不可信"
             )
         artifact = record.get("artifact")
         if not artifact:
             raise HandoffError(
-                f"handoff {field_name!r} 指向的上游履约 {run_id!r} 没有产出"
+                f"handoff {field_name!r} 指向的上游履约 {item_key!r} 没有产出"
             )
 
-        target_id = field.type[len("ref:"):]
+        target_id = field.type[len("ref:") :]
         target = _resolve_ref(target_id, schemas)
         if target is None:
             raise HandoffError(
@@ -171,9 +152,8 @@ def assemble_handoff(
         errors = validate_payload(artifact, target, schemas=schemas)
         if errors:
             raise HandoffError(
-                f"上游履约 {run_id!r} 的产出不符合 {task_schema.id!r} 里 "
-                f"{field_name!r} 声明的形状 {target_id!r}："
-                + "; ".join(errors[:5])
+                f"上游履约 {item_key!r} 的产出不符合 {task_schema.id!r} 里 "
+                f"{field_name!r} 声明的形状 {target_id!r}：" + "; ".join(errors[:5])
             )
 
         out[field_name] = artifact

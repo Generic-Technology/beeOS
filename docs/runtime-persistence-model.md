@@ -1,18 +1,10 @@
 # Runtime 持久化模型设计
 
-> **第一阶段已实现（2026-12-20）**：PostgreSQL 迁移与仓储、单盒直投、履约单生命周期、
-> 过程/结果记录、人工判定接回、CAS 对象存储落在
-> `runtime/persistence/` 与 `runtime/service.py`（见 §4.4）。
-> 2026-12-21 补齐看板只读查询层：`/api/data`、`/api/runs/{id}`、`/api/boxes/{id}/artifacts`
-> 与体检台指标读数改从五张表读取，记录形状与旧看板兼容（见 §4.4）。
-> 2026-12-21 第 3 步：旧 JSONL 代码路径（`runtime/store.py`、`runtime/resume.py`、
-> `runtime/persistence/legacy.py`、`scripts/_merge_run_history.py`）与旧接口
-> （`/api/trigger`、`/api/structure`、`/api/runs/{id}/decision`）已删除；
-> 五张表是唯一持久化。
-> 初稿 2026-12-03，本次修订 2026-12-19：补齐开工前必须确定的实现口径
-> （PostgreSQL、履约单状态机、执行互斥与恢复、过程记录字段、入口契约与对象存储）。
-> 本稿沿用任务管理与履约执行两层，描述 Runtime 的五张持久化表：字段、关系、约束与状态流转。
-> 数据库已选定 PostgreSQL 11；物理 DDL 与迁移脚本在实现阶段编写。
+> 任务、子项、履约单、过程记录、结果记录保存在 PostgreSQL 五张表中。
+> `RuntimeService` 提供统一入口，持久化层负责迁移、事务、互斥与查询。
+> `ExecutionContext` 只在执行期间存在。接管同一张履约单时，Runtime 根据 `order_id` 和已持久化的记录恢复执行。
+> `GET /api/orders/{order_id}` 返回原始状态与记录，`GET /api/orders/{order_id}/report` 返回聚合后的履约报告。
+> [运行时说明](../runtime/README.md) 介绍各模块如何使用这些数据。
 
 本稿与[Agent 接入设计](./agent-integration.md)、
 [组件与插件](./component-plugin-model.md)配套阅读。
@@ -54,7 +46,7 @@
 | 迁移前的缺口 | 对恢复的影响 |
 | --- | --- |
 | 旧触发入口在内存中创建运行对象，执行和验收后才调用存储 | 进程提前退出，可能找不到已开始的履约 |
-| [执行器](../runtime/executor.py) 在内存中维护当前操作、尝试次数、事件和中间输出 | 下一步依赖上一步的实际输出，重新调用模型可能得到不同结果 |
+| [执行器](../runtime/execution/executor.py) 在内存中维护当前操作、尝试次数、事件和中间输出 | 下一步依赖上一步的实际输出，重新调用模型可能得到不同结果 |
 | 旧存储追加 JSONL 摘要，未完整保留投料与事件流，超限产物只留截断说明 | 历史摘要可以展示，不能保证恢复和交接所需数据齐全 |
 | 旧人工判定先查询等待状态，再追加同一运行号的新记录 | 并发判定缺少原子条件，按日志行统计会重复计算同一履约 |
 | 旧看板依据链或业务对象归组并推断标题 | 没有业务对象编号的投料可能缺席，无法知道哪些子项尚未开始 |
@@ -446,19 +438,19 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 
 | 阶段 | 范围 |
 | --- | --- |
-| 第一阶段（已实现） | PostgreSQL 迁移与仓储层（事务、乐观锁、advisory lock 互斥接管）、单盒直投与多子项拆解受理（任务+子项+履约单、按业务申请号幂等受理）、`task_item` 图就绪调度与盒间接力、履约单生命周期、过程/结果记录、人工判定接回、取消与重新履约、对象存储（§7.1）、看板只读查询层（`/api/data`、`/api/runs/{id}`、`/api/boxes/{id}/artifacts`、`/api/workshop` 指标读数改读五张表）、控制台投料与人工判定接线（Composer → `POST /api/tasks`，判定 → `POST /api/orders/{order_id}/decision`）；旧 JSONL 路径与旧接口已于第 3 步删除 |
+| 第一阶段（已实现） | PostgreSQL 迁移与仓储层（事务、乐观锁、advisory lock 互斥接管）、单盒直投与多子项拆解受理（任务+子项+履约单、按业务申请号幂等受理）、`task_item` 图就绪调度与盒间接力、履约单生命周期、过程/结果记录、人工判定接回、取消与重新履约、对象存储（§7.1）、看板只读查询层（`/api/data`、`/api/orders/{order_id}/report`、`/api/boxes/{id}/artifacts`、`/api/workshop` 指标读数改读五张表）、控制台投料与人工判定接线（Composer → `POST /api/tasks`，判定 → `POST /api/orders/{order_id}/decision`）；旧 JSONL 路径与旧接口已于第 3 步删除 |
 | 第二阶段（待实现） | 任务暂停/恢复、任务级评测流程、子项改派、逻辑删除保留策略、旧 JSONL 数据导入 |
 
-### 4.4 第一阶段实现落点（2026-12-20）
+### 4.4 第一阶段实现落点
 
 | 能力 | 实现 | 测试 |
 | --- | --- | --- |
 | 五张表迁移与仓储（事务、乐观锁、执行互斥锁） | [runtime/persistence/](../runtime/persistence/) | [tests/test_runtime_persistence.py](../tests/test_runtime_persistence.py) |
-| 单盒直投、履约单生命周期、过程/结果记录、人工判定接回、接管恢复、取消与重新履约 | [runtime/service.py](../runtime/service.py) | [tests/test_runtime_service.py](../tests/test_runtime_service.py) |
-| `task_item` 图：拆解受理、就绪开单与依赖闸、上游完成后自动开下游单、盒间接力（`handoff` → `assemble_handoff()`） | [runtime/service.py](../runtime/service.py)、[runtime/handoff.py](../runtime/handoff.py) | [tests/test_task_graph.py](../tests/test_task_graph.py) |
-| 入口接线（看板 HTTP：`POST /api/tasks`（直投或 `items` 拆解）、`GET /api/tasks/{id}`、`POST /api/tasks/{id}/advance`、`GET /api/orders/{id}`、`POST /api/orders/{id}/execute`、`POST /api/orders/{id}/decision`、`POST /api/tasks/{id}/cancel`；旧 `POST /api/trigger`、`POST /api/structure`、`POST /api/runs/{id}/decision` 已删除） | [kanban/trigger.py](../kanban/trigger.py)、[kanban/web.py](../kanban/web.py) | [tests/test_runtime_service.py](../tests/test_runtime_service.py)、[tests/test_task_graph.py](../tests/test_task_graph.py) |
-| 看板只读查询层（履约记录 / 任务总览 / 盒子产出）与只读接口切换（`/api/data`、`/api/runs/{id}`、`/api/boxes/{id}/artifacts`、`/api/workshop` 指标读数） | [runtime/persistence/read_model.py](../runtime/persistence/read_model.py)、[kanban/read_model.py](../kanban/read_model.py)、[kanban/web.py](../kanban/web.py)、[workshop/views.py](../workshop/views.py) | [tests/test_read_model.py](../tests/test_read_model.py)、[tests/test_web_kanban.py](../tests/test_web_kanban.py)、[tests/test_workshop.py](../tests/test_workshop.py) |
-| 控制台投料与人工判定接线（Composer → `POST /api/tasks` → `GET /api/runs/{order_id}`；人工判定 → `POST /api/orders/{order_id}/decision`） | [frontend/src/Composer.tsx](../frontend/src/Composer.tsx)、[frontend/src/Evaluation.tsx](../frontend/src/Evaluation.tsx) | 浏览器测试 `artifacts.spec.ts`、`evaluation.spec.ts`（`frontend` 目录）；[tests/test_runtime_service.py](../tests/test_runtime_service.py) |
+| 单盒直投、履约单生命周期、过程/结果记录、人工判定接回、接管恢复、取消与重新履约 | [服务入口](../runtime/service.py)、[任务管理](../runtime/task/)、[履约管理](../runtime/fulfillment/)、[执行](../runtime/execution/)、[验收](../runtime/acceptance/) | [tests/test_runtime_service.py](../tests/test_runtime_service.py) |
+| `task_item` 图：拆解受理、就绪开单与依赖闸、上游完成后自动开下游单、盒间接力（`handoff` → `assemble_handoff()`） | [依赖图](../runtime/task/graph.py)、[就绪调度](../runtime/fulfillment/scheduler.py)、[盒间接力](../runtime/task/handoff.py) | [tests/test_task_graph.py](../tests/test_task_graph.py) |
+| 入口接线（看板 HTTP：`POST /api/tasks`（直投或 `items` 拆解）、`GET /api/tasks/{id}`、`POST /api/tasks/{id}/advance`、`GET /api/orders/{id}`、`POST /api/orders/{id}/execute`、`POST /api/orders/{id}/decision`、`POST /api/tasks/{id}/cancel`） | [kanban/trigger.py](../kanban/trigger.py)、[kanban/web.py](../kanban/web.py) | [tests/test_runtime_service.py](../tests/test_runtime_service.py)、[tests/test_task_graph.py](../tests/test_task_graph.py) |
+| 看板只读查询层（履约记录 / 任务总览 / 盒子产出）与只读接口切换（`/api/data`、`/api/orders/{order_id}/report`、`/api/boxes/{id}/artifacts`、`/api/workshop` 指标读数） | [runtime/persistence/read_model.py](../runtime/persistence/read_model.py)、[kanban/read_model.py](../kanban/read_model.py)、[kanban/web.py](../kanban/web.py)、[workshop/views.py](../workshop/views.py) | [tests/test_read_model.py](../tests/test_read_model.py)、[tests/test_web_kanban.py](../tests/test_web_kanban.py)、[tests/test_workshop.py](../tests/test_workshop.py) |
+| 控制台投料与人工判定接线（Composer → `POST /api/tasks` → `GET /api/orders/{order_id}/report`；人工判定 → `POST /api/orders/{order_id}/decision`） | [frontend/src/Composer.tsx](../frontend/src/Composer.tsx)、[frontend/src/Evaluation.tsx](../frontend/src/Evaluation.tsx) | 浏览器测试 `artifacts.spec.ts`、`evaluation.spec.ts`（`frontend` 目录）；[tests/test_runtime_service.py](../tests/test_runtime_service.py) |
 
 测试库通过环境变量 `BEEOS_TEST_DATABASE_URL` 指定；未配置时 PostgreSQL 相关测试整组 skip。
 对象存储根目录通过 `BEEOS_ARTIFACT_DIR` 指定。
@@ -496,7 +488,7 @@ R1 可供有权限的判定人查看，O1 放行前不允许交接。放行复�
 | `beeos_task_fulfill_order_process`、`beeos_task_fulfill_trace` | 合入过程记录，按 op 尝试与内置操作区分操作、核验与判定 |
 | `beeos_task_fulfill_order_result` | 从单份产物扩展为多条有来源的资产结果 |
 
-**边界（已定）**：新 runtime **只写 PostgreSQL**，不再写 JSONL；旧 JSONL 代码路径与只读历史视图已删除（2026-12-21），线上遗留的 `logs/task_runs.jsonl` 不再被读取或同步，不反向约束新表结构与新状态机。不做双写，旧运行记录不会自动重放。
+**边界（已定）**：新 runtime **只写 PostgreSQL**，不再写 JSONL；旧 JSONL 代码路径与只读历史视图已删除（2026-12-21），遗留文件不再被读取或同步，不反向约束新表结构与新状态机。不做双写，旧运行记录不会自动重放。
 
 若后续需要把旧 JSONL 导入新库（可选，不属于当前阶段），遵守以下条件：
 

@@ -34,9 +34,9 @@ from core.scaffold import (
     CompositeComponent,
     assemble,
 )
-from runtime.executor import BeelineExecutor
-from runtime.models import TaskRunStatus, create_task_run
-from runtime.runner import HandlerRunner
+from runtime.execution.executor import BeelineExecutor
+from runtime.execution.context import ExecutionStatus, create_execution_context
+from runtime.execution.runner import HandlerRunner
 
 
 # ============================================================
@@ -483,32 +483,32 @@ def _run(beeline: Beeline, *, fail_on: str = ""):
     runner = HandlerRunner(
         {"work": make("work"), "finish": make("finish")}, owner="t"
     )
-    task_run = create_task_run("t", "i", "c", "r", "beeline_recursive_v1", 1, "rt", "in")
-    BeelineExecutor(runner).execute(task_run, beeline, {"text": "x"})
-    return task_run, calls
+    execution = create_execution_context("t", "i", "c", "r", "beeline_recursive_v1", 1, "rt", "in")
+    BeelineExecutor(runner).execute(execution, beeline, {"text": "x"})
+    return execution, calls
 
 
 class TestTheExecutorRunsTheTree:
     def test_the_children_actually_run(self):
         """复合节点里的叶子**真的跑了**"""
-        task_run, calls = _run(_beeline_with_composite())
+        execution, calls = _run(_beeline_with_composite())
         assert calls == ["work", "finish"], calls
-        assert task_run.status == TaskRunStatus.COMPLETED, task_run.status
+        assert execution.status == ExecutionStatus.COMPLETED, execution.status
 
     def test_the_composite_node_has_its_own_record(self):
         """复合节点**自己也有记录**（读者要看得见这一段）"""
-        task_run, _calls = _run(_beeline_with_composite())
-        rec = task_run.operations.get("stage")
+        execution, _calls = _run(_beeline_with_composite())
+        rec = execution.operations.get("stage")
         assert rec is not None, "复合节点没有记录"
         assert rec.status == "completed", rec
         assert rec.output is not None
 
     def test_the_event_log_shows_the_nesting(self):
         """事件流里能看到嵌套：op_start(stage) → op_start(work) → …"""
-        task_run, _calls = _run(_beeline_with_composite())
+        execution, _calls = _run(_beeline_with_composite())
         events = [
             (e.event, e.op_id)
-            for e in task_run.event_log.entries
+            for e in execution.event_log.entries
             if e.event in ("op_start", "op_finish")
         ]
         assert events[0] == ("op_start", "stage"), events
@@ -520,13 +520,13 @@ class TestTheExecutorRunsTheTree:
 
     def test_a_failing_child_fails_the_whole_run(self):
         """子链里任何一跳失败 → 履约失败（状态只由最外层落）"""
-        task_run, _calls = _run(_beeline_with_composite(), fail_on="finish")
-        assert task_run.status in (
-            TaskRunStatus.FAILED, TaskRunStatus.PARTIALLY_COMPLETED,
-        ), task_run.status
+        execution, _calls = _run(_beeline_with_composite(), fail_on="finish")
+        assert execution.status in (
+            ExecutionStatus.FAILED, ExecutionStatus.PARTIALLY_COMPLETED,
+        ), execution.status
         # 失败原因要带出是哪一跳
         reason = " ".join(
-            e.detail.get("reason", "") for e in task_run.event_log.entries
+            e.detail.get("reason", "") for e in execution.event_log.entries
             if e.detail
         )
         assert "finish" in reason, reason
@@ -541,7 +541,7 @@ class TestAPluginCanHangOnAComposite:
     def test_the_watchdog_may_guards_a_composite(self):
         """看门狗可以挂在**复合组件**上（它盯的是「这一段花了多久」）"""
         from core.plugins import PLUGIN_TYPES
-        from runtime.watchdog import WATCHDOG_TYPE_ID
+        from runtime.plugins.watchdog import WATCHDOG_TYPE_ID
 
         ptype = PLUGIN_TYPES.get(WATCHDOG_TYPE_ID)
         assert ptype is not None
@@ -557,8 +557,8 @@ class TestAPluginCanHangOnAComposite:
         import time
 
         from core.plugins import PluginBinding, PluginContext, freeze_plugin_context
-        from runtime.plugins import EXTENSION_OP_AROUND
-        from runtime.watchdog import (
+        from runtime.plugins.engine import EXTENSION_OP_AROUND
+        from runtime.plugins.watchdog import (
             WATCHDOG_IMPLEMENTATION_KEY,
             WATCHDOG_TYPE_ID,
         )
@@ -590,16 +590,16 @@ class TestAPluginCanHangOnAComposite:
             return {"ok": True, "count": 1}
 
         runner = HandlerRunner({"slow": slow}, owner="t")
-        task_run = create_task_run("t", "i", "c", "r", "beeline_watchdog_v1", 1, "rt", "in")
+        execution = create_execution_context("t", "i", "c", "r", "beeline_watchdog_v1", 1, "rt", "in")
         ctx: PluginContext = freeze_plugin_context()
         BeelineExecutor(runner, plugin_context=ctx).execute(
-            task_run, beeline, {"text": "x"},
+            execution, beeline, {"text": "x"},
         )
-        assert task_run.status != TaskRunStatus.COMPLETED, (
+        assert execution.status != ExecutionStatus.COMPLETED, (
             "复合组件超时了，履约却报完成——看门狗没看住这一段"
         )
         reason = " ".join(
-            e.detail.get("reason", "") for e in task_run.event_log.entries if e.detail
+            e.detail.get("reason", "") for e in execution.event_log.entries if e.detail
         )
         assert "stage" in reason or "超时" in reason, reason
 
@@ -623,13 +623,13 @@ class TestAttemptObserverOnComposite:
         runner = HandlerRunner(
             {"work": _handler, "finish": _handler}, owner="t"
         )
-        task_run = create_task_run(
+        execution = create_execution_context(
             "t", "i", "c", "r", "beeline_recursive_v1", 1, "rt", "in"
         )
         BeelineExecutor(runner, attempt_observer=observer).execute(
-            task_run, _beeline_with_composite(), {"text": "x"}
+            execution, _beeline_with_composite(), {"text": "x"}
         )
-        assert task_run.status == TaskRunStatus.COMPLETED
+        assert execution.status == ExecutionStatus.COMPLETED
         assert observer.started[0] == "stage"
         assert set(observer.started) == {"stage", "inner", "work", "finish"}
         assert all(outcome == "succeeded" for _, outcome in observer.finished)
@@ -654,15 +654,15 @@ class TestAttemptObserverOnComposite:
             return {"ok": True, "count": 1}
 
         runner = HandlerRunner({"work": handler, "finish": handler}, owner="t")
-        task_run = create_task_run(
+        execution = create_execution_context(
             "t", "i", "c", "r", "beeline_recursive_v1", 1, "rt", "in"
         )
         BeelineExecutor(runner, attempt_observer=observer).execute(
-            task_run,
+            execution,
             _beeline_with_composite(),
             {"text": "x"},
             resume_outputs={"stage": {"ok": True, "count": 1}},
         )
-        assert task_run.status == TaskRunStatus.COMPLETED
+        assert execution.status == ExecutionStatus.COMPLETED
         assert calls == []
         assert observer.started == []

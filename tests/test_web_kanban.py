@@ -84,7 +84,7 @@ def pg_service(clean_db, sample_box_registered, tmp_path):
     )
 
 
-def _direct_run(service, biz_id: str, sample_id: str = "s_001"):
+def _direct_order(service, biz_id: str, sample_id: str = "s_001"):
     from kanban.trigger import trigger_task_direct
 
     return trigger_task_direct(
@@ -103,7 +103,7 @@ def _direct_run(service, biz_id: str, sample_id: str = "s_001"):
 
 
 def _unnotified_runner():
-    from runtime.runner import HandlerRunner
+    from runtime.execution.runner import HandlerRunner
     from tests.fixtures.sample_box.runner import SAMPLE_HANDLERS
 
     def _notify(input_data):
@@ -122,8 +122,8 @@ def _unnotified_runner():
 @pytest.fixture
 def pg_server_url(pg_service, tmp_path: Path, monkeypatch):
     """PG 只读接口的临时 server：夹具盒跑出 2 条 accepted 履约"""
-    _direct_run(pg_service, "NET-1", "s_001")
-    _direct_run(pg_service, "NET-2", "s_002")
+    _direct_order(pg_service, "NET-1", "s_001")
+    _direct_order(pg_service, "NET-2", "s_002")
     monkeypatch.setattr(
         KanbanRequestHandler, "runtime_service", pg_service, raising=False
     )
@@ -167,8 +167,8 @@ class TestDashboardData:
 
     def test_box_filter_applied(self, pg_service):
         mod_def = get_sample_def()
-        _direct_run(pg_service, "FLT-1", "s_1")
-        _direct_run(pg_service, "FLT-2", "s_2")
+        _direct_order(pg_service, "FLT-1", "s_1")
+        _direct_order(pg_service, "FLT-2", "s_2")
         read_model = _read_model(pg_service)
 
         # 无 filter：名单是注册表，运行记录只影响计数。
@@ -192,12 +192,12 @@ class TestDashboardData:
         from tests.fixtures.sample_box.runner import RUNNER
 
         mod_def = get_sample_def()
-        _direct_run(pg_service, "STAT-OK", "s_1")
+        _direct_order(pg_service, "STAT-OK", "s_1")
         monkeypatch.setitem(
             trigger_mod.RUNNER_REGISTRY, "sample_box", _unnotified_runner()
         )
         try:
-            _direct_run(pg_service, "STAT-REJ", "s_2")
+            _direct_order(pg_service, "STAT-REJ", "s_2")
         finally:
             monkeypatch.setitem(trigger_mod.RUNNER_REGISTRY, "sample_box", RUNNER)
 
@@ -218,7 +218,7 @@ class TestDashboardData:
 
     def test_task_entries_in_dashboard_data(self, pg_service):
         """看板 box_stats 带 task 入口（task_type + 示例 payload）"""
-        _direct_run(pg_service, "ENTRY-1", "s_1")
+        _direct_order(pg_service, "ENTRY-1", "s_1")
 
         stats = build_dashboard(
             _read_model(pg_service), box_filter="sample_box"
@@ -344,7 +344,7 @@ class TestKanbanServer:
 
     def test_llm_error_keeps_the_actual_cause(self):
         """降级原因要能读：traceback 头部全是路径，答案在最后一两行。"""
-        from runtime.llm import _readable_error
+        from runtime.support.llm import _readable_error
 
         tb = (
             "Traceback (most recent call last):\n"
@@ -455,8 +455,8 @@ class TestABoxIsAQueryableUnit:
     @requires_pg
     def test_the_produced_artifact_survives_the_response(self, pg_service):
         """产出必须落盘——不然「引用一次产出」根本无从谈起"""
-        result = _direct_run(pg_service, "ART-SURVIVE", "s_001")
-        rec = _read_model(pg_service).get_run_record(result["order"]["order_id"])
+        result = _direct_order(pg_service, "ART-SURVIVE", "s_001")
+        rec = _read_model(pg_service).get_order_record(result["order"]["order_id"])
         assert rec["artifact"]["sample_id"] == "s_001", f"产出没落盘：{rec}"
         assert rec["artifact"]["sample_state"] == "resolved"
         assert rec["artifact"]["notified"] is True
@@ -489,13 +489,13 @@ class TestABoxIsAQueryableUnit:
         from kanban import trigger as trigger_mod
         from tests.fixtures.sample_box.runner import RUNNER
 
-        _direct_run(pg_service, "ART-ACC", "s_1")
+        _direct_order(pg_service, "ART-ACC", "s_1")
         time.sleep(0.01)
         monkeypatch.setitem(
             trigger_mod.RUNNER_REGISTRY, "sample_box", _unnotified_runner()
         )
         try:
-            _direct_run(pg_service, "ART-REJ", "s_2")
+            _direct_order(pg_service, "ART-REJ", "s_2")
         finally:
             monkeypatch.setitem(trigger_mod.RUNNER_REGISTRY, "sample_box", RUNNER)
 
@@ -513,24 +513,32 @@ class TestABoxIsAQueryableUnit:
                 "rejected", "accepted",
             ], body["artifacts"]
             for a in body["artifacts"]:
-                assert a["task_run_id"], "产出必须可追溯到某一次履约"
+                assert a["order_id"], "产出必须可追溯到某一次履约"
         finally:
             server.shutdown()
             server.server_close()
 
     @requires_pg
-    def test_a_single_run_is_retrievable_by_id(self, pg_service, monkeypatch):
-        result = _direct_run(pg_service, "RUN-1", "s_001")
-        rid = str(result["order"]["order_id"])
+    def test_order_report_is_retrievable_by_id(self, pg_service, monkeypatch):
+        result = _direct_order(pg_service, "ORDER-1", "s_001")
+        order_id = str(result["order"]["order_id"])
         server = self._pg_api(monkeypatch, pg_service)
         try:
-            status, body = self._get_from(server, f"/api/runs/{rid}")
+            status, body = self._get_from(server, f"/api/orders/{order_id}/report")
             assert status == 200, body
-            assert body["task_run_id"] == rid
+            assert body["order_id"] == order_id
             assert body["artifact"]["sample_id"] == "s_001"
 
-            status, _ = self._get_from(server, "/api/runs/does-not-exist")
-            assert status == 404, "不存在的 run 必须 404，不能静默返空"
+            status, _ = self._get_from(server, "/api/orders/does-not-exist/report")
+            assert status == 404, "不存在的履约单必须返回 404"
+
+            # 用有效单号验证旧路由已下线，防止查无此单的 404 掩盖问题。
+            conn = HTTPConnection(*server.server_address, timeout=10)
+            try:
+                conn.request("GET", f"/api/runs/{order_id}")
+                assert conn.getresponse().status == 404
+            finally:
+                conn.close()
         finally:
             server.shutdown()
             server.server_close()
@@ -571,7 +579,7 @@ class TestABoxIsAQueryableUnit:
     ):
         """接口本身也要真的按 limit 截断——夹取在两层都得成立"""
         for i in range(5):
-            _direct_run(pg_service, f"LIM-{i}", f"s_{i}")
+            _direct_order(pg_service, f"LIM-{i}", f"s_{i}")
         box = get_sample_def()
         server = self._pg_api(monkeypatch, pg_service)
         try:

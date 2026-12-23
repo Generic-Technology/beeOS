@@ -22,11 +22,11 @@ from pydantic import ValidationError
 
 from core.beeline_models import Bee, Beeline, NextRef, Operation
 from core.plugins import PluginBinding, PluginContext, PluginType
-from runtime.executor import BeelineExecutor
-from runtime.models import TaskRunStatus, create_task_run
-from runtime.plugins import EXTENSION_OP_AROUND
-from runtime.runner import HandlerRunner
-from runtime.watchdog import (
+from runtime.execution.executor import BeelineExecutor
+from runtime.execution.context import ExecutionStatus, create_execution_context
+from runtime.plugins.engine import EXTENSION_OP_AROUND
+from runtime.execution.runner import HandlerRunner
+from runtime.plugins.watchdog import (
     WATCHDOG_TYPE_ID,
     WatchdogParams,
     watchdog_spec,
@@ -60,14 +60,14 @@ def _beeline(*, plugins=None, leaves_artifact=False, idempotency=None) -> Beelin
     )
 
 
-def _task_run():
-    return create_task_run("t", "i", "c", "r", "b_watchdog", 1, "rt", "in")
+def _execution():
+    return create_execution_context("t", "i", "c", "r", "b_watchdog", 1, "rt", "in")
 
 
 def _context() -> PluginContext:
-    """装配快照（看门狗的类型在 runtime/watchdog.py 登记时就在表里了）"""
+    """装配快照（看门狗的类型在 runtime/plugins/watchdog.py 登记时就在表里了）"""
     from core import plugins as plugins_mod
-    import runtime.watchdog  # noqa: F401  （确保登记发生）
+    import runtime.plugins.watchdog  # noqa: F401  （确保登记发生）
 
     return plugins_mod.freeze_plugin_context()
 
@@ -100,29 +100,29 @@ def _reason(run) -> str:
 class TestWatchdogFailsASlowOp:
     def test_a_slow_op_fails(self):
         """**整跳超时 → 这一跳没成**"""
-        run = _task_run()
+        run = _execution()
         BeelineExecutor(
             HandlerRunner({"w": lambda p: (time.sleep(0.05), {"ok": True})[1]}, owner="t"),
             plugin_context=_context(),
         ).execute(run, _beeline(plugins=[_binding(0.01)]), {"x": 1})
 
-        assert run.status == TaskRunStatus.FAILED
+        assert run.status == ExecutionStatus.FAILED
         assert "看门狗" in _reason(run)
 
     def test_a_fast_op_is_untouched(self):
         """**没超上限 → 产出原样**"""
-        run = _task_run()
+        run = _execution()
         BeelineExecutor(
             HandlerRunner({"w": lambda p: {"ok": True}}, owner="t"),
             plugin_context=_context(),
         ).execute(run, _beeline(plugins=[_binding(60)]), {"x": 1})
 
-        assert run.status == TaskRunStatus.COMPLETED
+        assert run.status == ExecutionStatus.COMPLETED
         assert run.result == {"ok": True}
 
     def test_the_watchdog_does_not_change_the_output(self):
         """**看门狗不许改产出**（它只是量时间 + 判失败）"""
-        run = _task_run()
+        run = _execution()
         BeelineExecutor(
             HandlerRunner({"w": lambda p: {"ok": True}}, owner="t"),
             plugin_context=_context(),
@@ -139,19 +139,19 @@ class TestWatchdogFailsASlowOp:
         （履约说这一跳没成，记录说它成了）。
         """
         clock = [0.0]
-        monkeypatch.setattr("runtime.watchdog.time.monotonic", lambda: clock[0])
+        monkeypatch.setattr("runtime.plugins.watchdog.time.monotonic", lambda: clock[0])
 
         def handler(payload):
             clock[0] = 2.0
             return {"ok": True}
 
-        run = _task_run()
+        run = _execution()
         BeelineExecutor(
             HandlerRunner({"w": handler}, owner="t"),
             plugin_context=_context(),
         ).execute(run, _beeline(plugins=[_binding(1.0)]), {"x": 1})
 
-        assert run.status == TaskRunStatus.FAILED
+        assert run.status == ExecutionStatus.FAILED
         record = run.operations["op1"]
         assert record.status == "failed", (record.status, record.error)
         assert record.error, "失败却没有写原因"
@@ -172,7 +172,7 @@ class TestWatchdogNeverFailsASideEffectingOp:
 
         说它「没成」而实际上它成了 → 下游重跑 → **副作用做两遍**。
         """
-        run = _task_run()
+        run = _execution()
         BeelineExecutor(
             HandlerRunner({"w": lambda p: (time.sleep(0.05), {"ok": True})[1]}, owner="t"),
             plugin_context=_context(),
@@ -182,14 +182,14 @@ class TestWatchdogNeverFailsASideEffectingOp:
             {"x": 1},
         )
 
-        assert run.status == TaskRunStatus.COMPLETED
+        assert run.status == ExecutionStatus.COMPLETED
         assert run.result == {"ok": True}
 
     def test_an_op_that_may_not_be_replayed_is_not_failed(self):
         """**声明了「不许重放」的跳：超了也不判失败**"""
         from core.beeline_models import Idempotency
 
-        run = _task_run()
+        run = _execution()
         BeelineExecutor(
             HandlerRunner({"w": lambda p: (time.sleep(0.05), {"ok": True})[1]}, owner="t"),
             plugin_context=_context(),
@@ -202,7 +202,7 @@ class TestWatchdogNeverFailsASideEffectingOp:
             {"x": 1},
         )
 
-        assert run.status == TaskRunStatus.COMPLETED
+        assert run.status == ExecutionStatus.COMPLETED
         assert run.result == {"ok": True}
 
     def test_an_overrun_on_a_side_effecting_op_is_still_observed(self, monkeypatch):
@@ -213,13 +213,13 @@ class TestWatchdogNeverFailsASideEffectingOp:
         不留痕 = 「算了却看不见」。
         """
         clock = [0.0]
-        monkeypatch.setattr("runtime.watchdog.time.monotonic", lambda: clock[0])
+        monkeypatch.setattr("runtime.plugins.watchdog.time.monotonic", lambda: clock[0])
 
         def handler(payload):
             clock[0] = 2.0
             return {"ok": True}
 
-        run = _task_run()
+        run = _execution()
         BeelineExecutor(
             HandlerRunner({"w": handler}, owner="t"),
             plugin_context=_context(),
@@ -229,7 +229,7 @@ class TestWatchdogNeverFailsASideEffectingOp:
             {"x": 1},
         )
 
-        assert run.status == TaskRunStatus.COMPLETED
+        assert run.status == ExecutionStatus.COMPLETED
         over = _events(run, "op_budget_exceeded")
         assert over, [(e.event, e.detail) for e in run.event_log.entries]
         assert (over[0].detail or {}).get("source") == "watchdog", over[0].detail

@@ -19,6 +19,7 @@ from runtime.persistence import (
     IntakeError,
     StateConflict,
 )
+from runtime.persistence.cas import unpack_json_value
 from runtime.service import RuntimeService
 from tests.pg_support import clean_db, pg_database, requires_pg  # noqa: F401
 
@@ -36,7 +37,7 @@ SAMPLE_PAYLOAD = {"sample_id": "S1", "kind": "generic"}
 
 
 def _runner_with(overrides: dict[str, object]):
-    from runtime.runner import HandlerRunner
+    from runtime.execution.runner import HandlerRunner
     from tests.fixtures.sample_box.runner import SAMPLE_HANDLERS
 
     return HandlerRunner({**SAMPLE_HANDLERS, **overrides}, owner="sample_box")
@@ -62,7 +63,7 @@ def _escalating_resolver():
 
 def _failing_resolver():
     """第一跳就抛 LLMError → 履约失败、不得有产出的那条路"""
-    from runtime import llm
+    from runtime.support import llm
 
     def _boom(input_data):
         raise llm.LLMError("executor unavailable")
@@ -147,7 +148,7 @@ def test_large_payload_goes_to_cas_and_restores_before_execution(service):
     )
     stored = result["item"]["input"]
     assert stored["kind"] == "cas"
-    assert service._unpack(stored)["sample_id"] == large_value
+    assert unpack_json_value(stored, service.artifact_store)["sample_id"] == large_value
 
     state = service.execute_order(result["order"]["order_id"])
     assert state["order"]["order_status"] == "completed"
@@ -375,10 +376,19 @@ class _CrashOnResolveRunner:
 
 
 def test_recover_running_order_interrupts_leftover_and_resumes(
-    clean_db, sample_box_registered, tmp_path
+    clean_db, sample_box_registered, tmp_path, monkeypatch
 ):
+    from runtime import BeelineExecutor
     from tests.fixtures.sample_box.runner import RUNNER as SAMPLE_RUNNER
 
+    contexts = []
+    execute = BeelineExecutor.execute
+
+    def capture_execution(self, execution, *args, **kwargs):
+        contexts.append(execution)
+        return execute(self, execution, *args, **kwargs)
+
+    monkeypatch.setattr(BeelineExecutor, "execute", capture_execution)
     crash_runner = _CrashOnResolveRunner(SAMPLE_RUNNER)
 
     def crashing_resolver(box_id: str, box_task: str):
@@ -408,6 +418,9 @@ def test_recover_running_order_interrupts_leftover_and_resumes(
     assert results == [
         {"order_id": str(order_id), "status": "recovered", "order_status": "completed"}
     ]
+    # 接管时重建内存现场，但沿用原履约单，避免重复创建业务记录。
+    assert [context.order_id for context in contexts] == [str(order_id)] * 2
+    assert contexts[0] is not contexts[1]
     recovered = healthy.get_state(order_id)
     assert recovered["order"]["order_status"] == "completed"
     records = [
@@ -422,6 +435,35 @@ def test_recover_running_order_interrupts_leftover_and_resumes(
     ]
     # 恢复复用 sample_classify 的已成功输出，不再重跑第一跳
     assert crash_runner.calls.count("sample_classify") == 1
+
+
+def test_recover_after_output_commit_only_resumes_acceptance(service, monkeypatch):
+    from runtime.fulfillment import lifecycle
+
+    order_id = _intake(service, "B-before-acceptance")["order"]["order_id"]
+
+    def crash(*args, **kwargs):
+        raise KeyboardInterrupt("worker stopped before acceptance")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(lifecycle, "run_acceptance", crash)
+        with pytest.raises(KeyboardInterrupt):
+            service.execute_order(order_id)
+
+    before = service.get_state(order_id)
+    assert before["order"]["order_status"] == "running"
+    assert len(before["result_records"]) == 1
+    assert before["process_records"][-1]["op_id"] == "@finalize_output"
+
+    assert service.recover_running_orders() == [
+        {"order_id": str(order_id), "status": "recovered", "order_status": "completed"}
+    ]
+    after = service.get_state(order_id)
+    assert after["result_records"] == before["result_records"]
+    assert after["process_records"][:-1] == before["process_records"]
+    assert after["process_records"][-1]["op_id"] == "@acceptance"
+    assert after["process_records"][-1]["op_status"] == "succeeded"
+    assert service.recover_running_orders() == []
 
 
 def test_recover_skips_orders_held_by_another_executor(service):
@@ -590,11 +632,11 @@ def test_http_tasks_and_decision_routes(
         assert state["order"]["order_status"] == "waiting_external"
 
         # 控制台提交任务后按 order_id 回读完整记录（Composer 的同一路径）
-        conn.request("GET", f"/api/runs/{order_id}")
+        conn.request("GET", f"/api/orders/{order_id}/report")
         response = conn.getresponse()
         record = json.loads(response.read())
         assert response.status == 200
-        assert record["task_run_id"] == order_id
+        assert record["order_id"] == order_id
         assert record["box_id"] == BOX_ID
         assert record["subject_ref"] == "B-http"
         assert record["subject_kind"] == "sample_request"
@@ -614,7 +656,7 @@ def test_http_tasks_and_decision_routes(
         assert decided["order"]["order_status"] == "completed"
         assert decided["task"]["task_status"] == "completed"
 
-        conn.request("GET", f"/api/runs/{order_id}")
+        conn.request("GET", f"/api/orders/{order_id}/report")
         response = conn.getresponse()
         record = json.loads(response.read())
         assert response.status == 200

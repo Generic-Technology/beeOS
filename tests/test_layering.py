@@ -253,7 +253,7 @@ class TestBoxIsSelfContained:
         它兜底过，那张表塞满三只盒子的实现。兜底的代价是
         加盒子必须改内核，且盒子带不走自己的实现。
         """
-        from runtime.executor import BeelineExecutor
+        from runtime.execution.executor import BeelineExecutor
 
         with pytest.raises(ValueError, match="requires a runner from the box"):
             BeelineExecutor(None)

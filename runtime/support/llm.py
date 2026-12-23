@@ -1,5 +1,5 @@
 """
-runtime.llm - LLM 调用客户端（最小可替换实现）
+runtime.support.llm - LLM 调用客户端（最小可替换实现）
 
 定位：
 - 这是 BeeOS 的基础设施，不是业务语义——runtime 只知道"调一个模型"，

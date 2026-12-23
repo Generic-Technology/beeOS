@@ -2,7 +2,7 @@
 
 按 [beebox-design.md §4.2] 实现：
 - 只读 + 运维操作
-- 显示 runtime / instance / task run / operation / 异常 / 指标
+- 显示 runtime / instance / execution / operation / 异常 / 指标
 - 实时性 + 历史回溯
 
 入口：

@@ -1,5 +1,5 @@
 """
-runtime.queen - Queen 决策（bounded autonomy）
+runtime.plugins.queen - Queen 决策（bounded autonomy）
 
 **Queen 的权力来自盒子自己的声明，runtime 只做通用求值**（2026-11-01 实测撞出来的）：
 
@@ -16,7 +16,7 @@ runtime.queen - Queen 决策（bounded autonomy）
 
 1. 用**条件求值器**（和验收例外同一套，不另写一份）求值；
 2. 把盒子的 action 映射到 runtime 自己的**决策词表**；
-3. 把决策**记进 task run**（`policy_decision`），可追溯、可复盘
+3. 把决策**记进 execution**（`policy_decision`），可追溯、可复盘
    （设计文档 §3.4.7 要求「Queen 每次决策都记录」）。
 
 **「升级」默认就是交给人**（2026-11-01 定）：
@@ -48,17 +48,17 @@ from core.internal.plugins import (
     register_implementation,
     register_plugin_type,
 )
-from runtime.acceptance import evaluate_condition
-from runtime.models import (
+from runtime.acceptance.exceptions import evaluate_condition
+from runtime.execution.context import (
     ALL_DECISIONS,
     DECISION_AUTO_RESOLVE,
     DECISION_HUMAN_REVIEW,
     DECISION_OBSERVE_ONLY,
 )
-from runtime.plugins import EXTENSION_ESCALATE
+from runtime.plugins.engine import EXTENSION_ESCALATE
 
 
-# **决策词表在 runtime/models.py**（唯一的真源，两层共用）：
+# **决策词表在 runtime/execution/context.py**（唯一的真源，两层共用）：
 # 以前这里自己定义了一份、验收层又写死了一个字符串 → 三套词各说各话
 # → 决策传不到履约层 → 等判定永远走不到。
 
@@ -117,7 +117,7 @@ def decide_escalation(
     Returns:
         QueenDecision（`decision` ∈ 三个决策词之一）
 
-    **为什么不再收 `task_run` 和 `queen_rules`**：
+    **为什么不再收 `execution` 和 `queen_rules`**：
     这两样现在分别由**插件的受限视图**（`result`）和**插件自己的参数**
     （`rules`）提供——升级决策已经收编成盒级插件，
     规则的唯一真源是插件参数，不再住在 `queen.rules` 里。
@@ -179,7 +179,7 @@ def decide_escalation(
 # **升级决策已经收编成盒级插件**（2026-11-12）。
 #
 # **为什么收编**：它本来就是「挂在盒子上、盒子声明规则、runtime 通用求值、
-# 决策落进 task run 可追溯」的横切能力——**形态已经是插件了**，只是没人叫它插件。
+# 决策落进 execution 可追溯」的横切能力——**形态已经是插件了**，只是没人叫它插件。
 # 而且它证明「盒级插件 + 条件触发扩展点 + 公共层实现 + 记录证据」这条路走得通。
 #
 # **收编后规则住哪**：升级规则的唯一真源是**插件参数**

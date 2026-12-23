@@ -29,8 +29,8 @@ from core.plugins import (
     register_implementation,
     register_plugin_type,
 )
-from runtime.models import TaskRunStatus, create_task_run
-from runtime.plugins import (
+from runtime.execution.context import ExecutionStatus, create_execution_context
+from runtime.plugins.engine import (
     EXTENSION_ESCALATE,
     PluginContractError,
     PluginFailure,
@@ -116,8 +116,8 @@ def _binding(**overrides) -> PluginBinding:
     return PluginBinding(**base)
 
 
-def _task_run() -> "object":
-    return create_task_run(
+def _execution() -> "object":
+    return create_execution_context(
         originator="tester",
         intent="verify_plugin_mechanism",
         contract_ref="c",
@@ -365,12 +365,12 @@ class TestFailureLands:
         ctx = _context(plugin_registry, impl=impl)
         failure = PluginFailure("test_plugin", "test.point", RuntimeError("升级决策插件炸了"))
 
-        run = _task_run()
-        run.transition_to(TaskRunStatus.RUNNING)
-        run.transition_to(TaskRunStatus.COMPLETED)
+        run = _execution()
+        run.transition_to(ExecutionStatus.RUNNING)
+        run.transition_to(ExecutionStatus.COMPLETED)
 
         abort_on_plugin_failure(run, failure)
-        assert run.status == TaskRunStatus.FAILED
+        assert run.status == ExecutionStatus.FAILED
         entry = _plugin_failure_entry(run)
         assert "升级决策插件炸了" in (entry.detail or {}).get("error", "")
 
@@ -382,8 +382,8 @@ class TestFailureLands:
         ctx = _context(plugin_registry, impl=impl)
         failure = PluginFailure("test_plugin", "test.point", RuntimeError("x"))
 
-        run = _task_run()
-        run.transition_to(TaskRunStatus.RUNNING)
+        run = _execution()
+        run.transition_to(ExecutionStatus.RUNNING)
         abort_on_plugin_failure(run, failure)
 
         events = [e.event for e in run.event_log.entries]
@@ -400,10 +400,10 @@ class TestFailureLands:
         ctx = _context(plugin_registry, impl=impl)
         failure = PluginFailure("test_plugin", "test.point", RuntimeError("x"))
 
-        run = _task_run()
-        run.transition_to(TaskRunStatus.RUNNING)
+        run = _execution()
+        run.transition_to(ExecutionStatus.RUNNING)
         abort_on_plugin_failure(run, failure, leaves_artifact=True)
-        assert run.status == TaskRunStatus.PARTIALLY_COMPLETED
+        assert run.status == ExecutionStatus.PARTIALLY_COMPLETED
 
     def test_a_failure_mid_chain_without_residue_becomes_failed(self, plugin_registry):
         """链途中失败 + 无残留 → `failed`"""
@@ -413,10 +413,10 @@ class TestFailureLands:
         ctx = _context(plugin_registry, impl=impl)
         failure = PluginFailure("test_plugin", "test.point", RuntimeError("x"))
 
-        run = _task_run()
-        run.transition_to(TaskRunStatus.RUNNING)
+        run = _execution()
+        run.transition_to(ExecutionStatus.RUNNING)
         abort_on_plugin_failure(run, failure, leaves_artifact=False)
-        assert run.status == TaskRunStatus.FAILED
+        assert run.status == ExecutionStatus.FAILED
 
     def test_an_illegal_transition_is_not_forced(self, plugin_registry):
         """状态机不允许的状态**不硬改**——硬转会抛异常
@@ -429,13 +429,13 @@ class TestFailureLands:
         ctx = _context(plugin_registry, impl=impl)
         failure = PluginFailure("test_plugin", "test.point", RuntimeError("x"))
 
-        run = _task_run()
-        run.transition_to(TaskRunStatus.RUNNING)
-        run.transition_to(TaskRunStatus.COMPLETED)
-        run.transition_to(TaskRunStatus.FAILED)  # 终态
+        run = _execution()
+        run.transition_to(ExecutionStatus.RUNNING)
+        run.transition_to(ExecutionStatus.COMPLETED)
+        run.transition_to(ExecutionStatus.FAILED)  # 终态
 
         abort_on_plugin_failure(run, failure)  # 不许抛
-        assert run.status == TaskRunStatus.FAILED
+        assert run.status == ExecutionStatus.FAILED
         assert "plugin_failure" in [e.event for e in run.event_log.entries]
 
 

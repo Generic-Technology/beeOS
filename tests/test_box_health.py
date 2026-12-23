@@ -38,7 +38,7 @@ from core.models import (
     SchemaDef,
     TaskDef,
 )
-from runtime.box_health import (
+from runtime.support.box_health import (
     STATUS_FAIL,
     STATUS_PASS,
     STATUS_UNKNOWN,
@@ -367,7 +367,7 @@ class TestCheckerStaysGeneric:
         它要是自己认 box_id 字面量，就把某一只盒子的知识写进了内核。
         """
         offenders = []
-        for path in sorted(RUNTIME_DIR.glob("*.py")):
+        for path in sorted(RUNTIME_DIR.rglob("*.py")):
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
             for node in ast.walk(tree):
                 if isinstance(node, ast.Import):
@@ -391,7 +391,7 @@ class TestCheckerStaysGeneric:
         from kanban.trigger import BOX_REGISTRY
 
         offenders = []
-        for path in sorted(RUNTIME_DIR.glob("*.py")):
+        for path in sorted(RUNTIME_DIR.rglob("*.py")):
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
             docstrings = set()
             for node in ast.walk(tree):

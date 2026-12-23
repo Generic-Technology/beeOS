@@ -4,7 +4,7 @@
 1. 履约单 → 看板记录：状态、验收结论、产出、操作轨迹都从五张表还原；
 2. 看板载荷（/api/data）：任务来自 `beeos_task`，每盒统计来自履约单，
    按任务 / 盒子过滤与骨架盒排除规则保持原口径；
-3. 只读 HTTP 接口（/api/data、/api/runs/{id}、/api/boxes/{id}/artifacts）
+3. 只读 HTTP 接口（/api/data、/api/orders/{order_id}/report、/api/boxes/{id}/artifacts）
    与体检台指标读数（/api/workshop）改从五张表读；
 4. 没配数据库时明确 503，不静默退回旧 JSONL 或空看板。
 """
@@ -98,7 +98,7 @@ def _intake(
 
 
 def _runner_with_notified(value: bool):
-    from runtime.runner import HandlerRunner
+    from runtime.execution.runner import HandlerRunner
     from tests.fixtures.sample_box.runner import SAMPLE_HANDLERS
 
     def _notify(input_data):
@@ -181,9 +181,9 @@ def test_order_record_is_reconstructed_from_the_five_tables(service, read_model)
     result = _intake(service, "RM-1", sample_id="S1")
     order_id = result["order"]["order_id"]
 
-    record = read_model.get_run_record(order_id)
+    record = read_model.get_order_record(order_id)
     assert record is not None
-    assert record["task_run_id"] == str(order_id)
+    assert record["order_id"] == str(order_id)
     assert record["box_id"] == BOX_ID
     assert record["status"] == "completed"
     assert record["acceptance_status"] == "accepted"
@@ -221,7 +221,7 @@ def test_order_record_is_reconstructed_from_the_five_tables(service, read_model)
 
 def test_rejected_order_keeps_rejection_evidence(service, read_model, monkeypatch):
     result = _rejected_intake(service, monkeypatch, "RM-REJ", "S-REJ")
-    record = read_model.get_run_record(result["order"]["order_id"])
+    record = read_model.get_order_record(result["order"]["order_id"])
     assert record is not None
     assert record["status"] == "rejected"
     assert record["acceptance_status"] == "rejected"
@@ -242,14 +242,14 @@ def test_artifacts_listing_and_accepted_only(service, read_model, monkeypatch):
     rejected = _rejected_intake(service, monkeypatch, "RM-A2", "S-A2")
 
     rows = read_model.list_artifacts(BOX_ID, limit=10)
-    assert [r["task_run_id"] for r in rows] == [
+    assert [r["order_id"] for r in rows] == [
         str(rejected["order"]["order_id"]),
         str(accepted["order"]["order_id"]),
     ], "最近的在前面"
     assert [r["acceptance_status"] for r in rows] == ["rejected", "accepted"]
 
     only_accepted = read_model.list_artifacts(BOX_ID, limit=10, accepted_only=True)
-    assert [r["task_run_id"] for r in only_accepted] == [
+    assert [r["order_id"] for r in only_accepted] == [
         str(accepted["order"]["order_id"])
     ]
     assert len(read_model.list_artifacts(BOX_ID, limit=1)) == 1
@@ -283,13 +283,13 @@ def test_dashboard_tasks_and_box_stats_come_from_the_five_tables(
     assert decomposed["kind"] == "sample_graph"
     assert decomposed["label"] == "拆解任务 RM-T1"
     assert decomposed["state"] == "done"
-    assert decomposed["runs"] == 2
+    assert decomposed["order_count"] == 2
     assert len(decomposed["boxes"]) == 1
     box_row = decomposed["boxes"][0]
     assert box_row["box_id"] == BOX_ID
     assert box_row["status"] == "completed"
     assert box_row["acceptance_status"] == "accepted"
-    assert box_row["runs"] == 2
+    assert box_row["order_count"] == 2
     assert [i["item_key"] for i in decomposed["items"]] == ["up", "down"]
 
     pending = tasks_by_ref["RM-T0"]
@@ -304,7 +304,10 @@ def test_dashboard_tasks_and_box_stats_come_from_the_five_tables(
     assert sample["accepted"] == 2
     assert sample["rejected"] == 0
     assert sample["acceptance_rate"] == "66.7%"
-    assert sample["last_run_state"] == "pending"
+    assert sample["last_order_status"] == "pending"
+    assert sample["last_order_id"] == pending["boxes"][0]["order_id"]
+    assert sample["last_order_acceptance_status"] is None
+    assert sample["last_order_at"] == pending["boxes"][0]["at"]
     assert sample["meta"]["display_name"] == "Sample Fixture Box"
     assert sample["task_entries"][0]["task_type"] == BOX_TASK
 
@@ -345,10 +348,11 @@ def test_dashboard_scopes_by_selected_task_and_box(service, read_model):
     assert scoped["task_filter"] == "RM-S1"
     assert {t["ref"] for t in scoped["tasks"]} == {"RM-S1", "RM-S2"}
     assert [s["box_id"] for s in scoped["box_stats"]] == [BOX_ID]
-    task_run = scoped["box_stats"][0]["task_run"]
-    assert task_run is not None and task_run["status"] == "completed"
+    order = scoped["box_stats"][0]["order"]
+    assert order is not None and order["status"] == "completed"
+    assert order["order_count"] == 2
     trail = scoped["op_trails"][0]
-    assert trail["task_run_id"] == task_run["task_run_id"]
+    assert trail["order_id"] == order["order_id"]
     assert [op["op_id"] for op in trail["ops"]] == [
         "sample_classify",
         "sample_resolve",
@@ -464,6 +468,8 @@ def test_http_read_endpoints_use_postgres(service, monkeypatch):
         assert data["metrics"]["accepted"] == 2
         assert data["metrics"]["rejected"] == 1
         assert data["boxes"] == [BOX_ID]
+        assert data["box_stats"][0]["last_order_status"] == "rejected"
+        assert data["box_stats"][0]["last_order_acceptance_status"] == "rejected"
         assert {t["ref"] for t in data["tasks"]} == {"RM-H1", "RM-H2", "RM-H3"}
 
         status, data = _get(server, "/api/data?box=" + BOX_ID)
@@ -471,12 +477,18 @@ def test_http_read_endpoints_use_postgres(service, monkeypatch):
         assert data["metrics"]["total"] == 3
 
         order_id = str(accepted1["order"]["order_id"])
-        status, record = _get(server, f"/api/runs/{order_id}")
+        status, raw = _get(server, f"/api/orders/{order_id}")
+        assert status == 200, raw
+        assert raw["order"]["order_id"] == order_id
+        assert raw["process_records"] and raw["result_records"]
+
+        status, record = _get(server, f"/api/orders/{order_id}/report")
         assert status == 200, record
-        assert record["task_run_id"] == order_id
+        assert record["order_id"] == order_id
+        assert "task_run_id" not in record
         assert record["artifact"]["sample_id"] == "S-H1"
 
-        status, missing = _get(server, "/api/runs/does-not-exist")
+        status, missing = _get(server, "/api/orders/does-not-exist/report")
         assert status == 404 and "does-not-exist" in missing["error"]
 
         status, row = _get(server, f"/api/boxes/{BOX_ID}/artifacts")
@@ -487,7 +499,7 @@ def test_http_read_endpoints_use_postgres(service, monkeypatch):
             "accepted",
             "accepted",
         ]
-        assert row["artifacts"][0]["task_run_id"] == str(
+        assert row["artifacts"][0]["order_id"] == str(
             rejected["order"]["order_id"]
         )
         assert row["artifacts"][0]["rejection_class"]
@@ -503,7 +515,7 @@ def test_http_read_endpoints_use_postgres(service, monkeypatch):
 
         status, limited = _get(server, f"/api/boxes/{BOX_ID}/artifacts?limit=1")
         assert status == 200 and limited["count"] == 1
-        assert limited["artifacts"][0]["task_run_id"] == str(
+        assert limited["artifacts"][0]["order_id"] == str(
             rejected["order"]["order_id"]
         )
 
@@ -529,7 +541,7 @@ def test_read_endpoints_fail_loudly_without_database(monkeypatch):
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        for path in ("/api/data", "/api/runs/whatever", "/api/workshop"):
+        for path in ("/api/data", "/api/orders/whatever/report", "/api/workshop"):
             status, body = _get(server, path)
             assert status == 503, (path, status, body)
             assert "BEEOS_DATABASE_URL" in body["error"]

@@ -30,11 +30,11 @@ from core.plugins import (
     register_implementation,
     register_plugin_type,
 )
-from runtime.executor import BeelineExecutor
-from runtime.llm import LLMError
-from runtime.models import TaskRunStatus, create_task_run
-from runtime.plugins import EXTENSION_OP_AROUND
-from runtime.runner import HandlerRunner
+from runtime.execution.executor import BeelineExecutor
+from runtime.support.llm import LLMError
+from runtime.execution.context import ExecutionStatus, create_execution_context
+from runtime.plugins.engine import EXTENSION_OP_AROUND
+from runtime.execution.runner import HandlerRunner
 
 
 # ============================================================
@@ -63,8 +63,8 @@ def _beeline(*, plugins=None, timeout_seconds=None) -> Beeline:
     )
 
 
-def _task_run():
-    return create_task_run("t", "i", "c", "r", "b_around", 1, "rt", "in")
+def _execution():
+    return create_execution_context("t", "i", "c", "r", "b_around", 1, "rt", "in")
 
 
 def _around_context(*impls, probe=None) -> tuple[PluginContext, list[PluginBinding]]:
@@ -149,7 +149,7 @@ class TestAroundReallyWraps:
             return out
 
         ctx, bindings = _around_context(("around_plugin", impl))
-        run = _task_run()
+        run = _execution()
         BeelineExecutor(
             _runner(lambda p: (order.append("handler"), {"ok": True})[1]),
             plugin_context=ctx,
@@ -157,7 +157,7 @@ class TestAroundReallyWraps:
 
         # 插件只挂在**第一跳**上 → 第二跳没有 around
         assert order == ["around:in", "handler", "around:out", "handler"], order
-        assert run.status == TaskRunStatus.COMPLETED
+        assert run.status == ExecutionStatus.COMPLETED
         assert run.result == {"ok": True}
 
     def test_the_output_is_identical_with_and_without_around(self):
@@ -169,10 +169,10 @@ class TestAroundReallyWraps:
         ctx, bindings = _around_context(("around_plugin", impl))
         handler = lambda p: {"ok": True}  # noqa: E731
 
-        plain = _task_run()
+        plain = _execution()
         BeelineExecutor(_runner(handler)).execute(plain, _beeline(), {"x": 1})
 
-        wrapped = _task_run()
+        wrapped = _execution()
         BeelineExecutor(
             _runner(handler), plugin_context=ctx
         ).execute(wrapped, _beeline(plugins=bindings), {"x": 1})
@@ -197,7 +197,7 @@ class TestAroundReallyWraps:
             return out
 
         ctx, bindings = _around_context(("outer_p", outer), ("inner_p", inner))
-        run = _task_run()
+        run = _execution()
         BeelineExecutor(
             _runner(lambda p: (order.append("handler"), {"ok": True})[1]),
             plugin_context=ctx,
@@ -219,7 +219,7 @@ class TestAroundReallyWraps:
 
         ctx, bindings = _around_context(("around_plugin", impl))
         payload = {"x": 1}
-        run = _task_run()
+        run = _execution()
         BeelineExecutor(
             _runner(lambda p: {"ok": True}), plugin_context=ctx
         ).execute(run, _beeline(plugins=bindings), payload)
@@ -244,13 +244,13 @@ class TestTheThreeLocks:
             return {"ok": "被换了"}
 
         ctx, bindings = _around_context(("around_plugin", impl))
-        run = _task_run()
+        run = _execution()
         BeelineExecutor(
             _runner(lambda p: {"ok": True}), plugin_context=ctx
         ).execute(run, _beeline(plugins=bindings), {"x": 1})
 
         assert ran, "插件根本没被调用"
-        assert run.status == TaskRunStatus.FAILED
+        assert run.status == ExecutionStatus.FAILED
         assert run.result is None, "被改过的产出被当成了结果交出去"
         # **失败必须落盘**
         failures = _events(run, "plugin_failure")
@@ -270,12 +270,12 @@ class TestTheThreeLocks:
             return result
 
         ctx, bindings = _around_context(("mutator", impl))
-        run = _task_run()
+        run = _execution()
         BeelineExecutor(
             _runner(lambda p: {"ok": True}), plugin_context=ctx
         ).execute(run, _beeline(plugins=bindings), {"x": 1})
 
-        assert run.status == TaskRunStatus.FAILED
+        assert run.status == ExecutionStatus.FAILED
         assert run.result is None
 
     def test_it_may_not_substitute_a_nested_type(self):
@@ -291,12 +291,12 @@ class TestTheThreeLocks:
             return result
 
         ctx, bindings = _around_context(("type_mutator", impl))
-        run = _task_run()
+        run = _execution()
         BeelineExecutor(
             _runner(lambda p: {"ok": True}), plugin_context=ctx
         ).execute(run, _beeline(plugins=bindings), {"x": 1})
 
-        assert run.status == TaskRunStatus.FAILED
+        assert run.status == ExecutionStatus.FAILED
         assert run.result is None
 
     def test_it_must_call(self):
@@ -308,14 +308,14 @@ class TestTheThreeLocks:
             return {"ok": True}
 
         ctx, bindings = _around_context(("around_plugin", impl))
-        run = _task_run()
+        run = _execution()
         BeelineExecutor(
             _runner(lambda p: (ran.append(99), {"ok": True})[1]),
             plugin_context=ctx,
         ).execute(run, _beeline(plugins=bindings), {"x": 1})
 
         assert 99 not in ran, "没调 call()，handler 却还是跑了"
-        assert run.status == TaskRunStatus.FAILED
+        assert run.status == ExecutionStatus.FAILED
         assert _events(run, "plugin_failure"), "契约违反没有落盘"
 
     def test_it_may_not_call_twice(self):
@@ -328,14 +328,14 @@ class TestTheThreeLocks:
             return {"ok": True}
 
         ctx, bindings = _around_context(("around_plugin", impl))
-        run = _task_run()
+        run = _execution()
         BeelineExecutor(
             _runner(lambda p: (ran.append(1), {"ok": True})[1]),
             plugin_context=ctx,
         ).execute(run, _beeline(plugins=bindings), {"x": 1})
 
         assert len(ran) == 1, f"handler 被跑了 {len(ran)} 次（第二次本该当场拦下）"
-        assert run.status == TaskRunStatus.FAILED
+        assert run.status == ExecutionStatus.FAILED
         assert _events(run, "plugin_failure")
 
     def test_it_may_not_turn_a_failure_into_a_success(self):
@@ -349,13 +349,13 @@ class TestTheThreeLocks:
             return {"ok": True}
 
         ctx, bindings = _around_context(("around_plugin", impl))
-        run = _task_run()
+        run = _execution()
         BeelineExecutor(
             _runner(lambda p: (_ for _ in ()).throw(RuntimeError("这一跳挂了"))),
             plugin_context=ctx,
         ).execute(run, _beeline(plugins=bindings), {"x": 1})
 
-        assert run.status == TaskRunStatus.FAILED
+        assert run.status == ExecutionStatus.FAILED
         assert run.result is None
         assert _events(run, "plugin_failure")
 
@@ -373,12 +373,12 @@ class TestAroundRaises:
             raise RuntimeError("包裹层炸了")
 
         ctx, bindings = _around_context(("around_plugin", impl))
-        run = _task_run()
+        run = _execution()
         BeelineExecutor(
             _runner(lambda p: {"ok": True}), plugin_context=ctx
         ).execute(run, _beeline(plugins=bindings), {"x": 1})
 
-        assert run.status == TaskRunStatus.FAILED
+        assert run.status == ExecutionStatus.FAILED
         assert "包裹层炸了" in _reason(run)
         assert not _events(run, "plugin_failure"), (
             "包裹层抛异常不是「插件坏了」——那是这一跳失败"
@@ -396,7 +396,7 @@ class TestAroundRaises:
                 raise
 
         ctx, bindings = _around_context(("around_plugin", impl))
-        run = _task_run()
+        run = _execution()
         BeelineExecutor(
             _runner(lambda p: (_ for _ in ()).throw(RuntimeError("这一跳挂了"))),
             plugin_context=ctx,
@@ -404,7 +404,7 @@ class TestAroundRaises:
 
         assert seen, "包裹层没看见内层的失败"
         assert "这一跳挂了" in seen[0]
-        assert run.status == TaskRunStatus.FAILED
+        assert run.status == ExecutionStatus.FAILED
 
 
 # ============================================================
@@ -422,7 +422,7 @@ class TestTimeout:
             time.sleep(0.05)  # 把预算耗光
             raise LLMError("传输挂了")
 
-        run = _task_run()
+        run = _execution()
         BeelineExecutor(_runner(flaky)).execute(
             run, _beeline(timeout_seconds=0.01), {"x": 1}
         )
@@ -430,7 +430,7 @@ class TestTimeout:
         assert attempts["n"] == 1, (
             f"预算耗尽后还开了 {attempts['n']} 次尝试——预算的意义就在这儿"
         )
-        assert run.status == TaskRunStatus.FAILED
+        assert run.status == ExecutionStatus.FAILED
         assert "预算" in _reason(run)
 
     def test_a_generous_budget_still_retries(self):
@@ -443,7 +443,7 @@ class TestTimeout:
                 raise LLMError("传输挂了")
             return {"ok": True}
 
-        run = _task_run()
+        run = _execution()
         BeelineExecutor(_runner(flaky)).execute(
             run, _beeline(timeout_seconds=60), {"x": 1}
         )
@@ -452,17 +452,17 @@ class TestTimeout:
             f"预算够的时候该照旧重试，实际试了 "
             f"{run.operations['op1'].attempts} 次"
         )
-        assert run.status == TaskRunStatus.COMPLETED
+        assert run.status == ExecutionStatus.COMPLETED
         assert run.result == {"ok": True}
 
     def test_a_late_success_is_accepted_but_recorded(self):
         """**超预算但成功 → 接受产出，但要看得见**"""
-        run = _task_run()
+        run = _execution()
         BeelineExecutor(_runner(lambda p: (time.sleep(0.05), {"ok": True})[1])).execute(
             run, _beeline(timeout_seconds=0.01), {"x": 1}
         )
 
-        assert run.status == TaskRunStatus.COMPLETED
+        assert run.status == ExecutionStatus.COMPLETED
         assert run.result == {"ok": True}, "超预算不等于没成"
         over = _events(run, "op_budget_exceeded")
         assert over, "超预算没有留下痕迹——那件事就看不见了"
@@ -476,7 +476,7 @@ class TestTimeout:
         """
         clock = [0.0]
         monkeypatch.setattr(
-            "runtime.executor.time.monotonic", lambda: clock[0]
+            "runtime.execution.executor.time.monotonic", lambda: clock[0]
         )
 
         def impl(view, params):
@@ -485,19 +485,19 @@ class TestTimeout:
             return result
 
         ctx, bindings = _around_context(("slow_after", impl))
-        run = _task_run()
+        run = _execution()
         BeelineExecutor(
             _runner(lambda p: {"ok": True}), plugin_context=ctx
         ).execute(run, _beeline(plugins=bindings, timeout_seconds=1.0), {"x": 1})
 
-        assert run.status == TaskRunStatus.COMPLETED
+        assert run.status == ExecutionStatus.COMPLETED
         assert _events(run, "op_budget_exceeded"), [
             (e.event, e.detail) for e in run.event_log.entries
         ]
 
     def test_no_budget_means_no_budget_event(self):
         """**没设预算 → 不该冒出预算事件**"""
-        run = _task_run()
+        run = _execution()
         BeelineExecutor(_runner(lambda p: {"ok": True})).execute(
             run, _beeline(), {"x": 1}
         )
@@ -532,12 +532,12 @@ class TestTimeout:
             return view["call"]()
 
         ctx, bindings = _around_context(("cr_observer", reporter))
-        run = _task_run()
+        run = _execution()
         BeelineExecutor(
             _runner(lambda p: {"ok": True}), plugin_context=ctx
         ).execute(run, _beeline(plugins=bindings), {"x": 1})
 
-        assert run.status == TaskRunStatus.COMPLETED
+        assert run.status == ExecutionStatus.COMPLETED
         recorded = _events(run, "cr_measurement")
         assert recorded, [(e.event, e.detail) for e in run.event_log.entries]
         assert recorded[0].detail == {"readings": [1]}, recorded[0].detail
