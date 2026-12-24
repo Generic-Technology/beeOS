@@ -16,6 +16,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Any, Iterator, Optional
 
+from psycopg.errors import UniqueViolation
 from psycopg.types.json import Jsonb
 
 from runtime.persistence.database import Database
@@ -237,6 +238,19 @@ class RuntimeRepository:
                 # 旧记录没有可验证的主体和摘要，不能由重新提交来推定归属。
                 raise StateConflict("业务申请号或幂等键与既有请求冲突")
         tid = existing["task_id"]
+        if key_digest is not None and existing["idempotency_key"] is None:
+            # 和新建任务保持相同的加锁顺序，先写任务再绑定关联表，避免并发抢键时死锁。
+            try:
+                updated = conn.execute(
+                    f"UPDATE {_TASK_TABLE} SET idempotency_key = %s "
+                    "WHERE task_id = %s AND idempotency_key IS NULL RETURNING *",
+                    (key_digest, tid),
+                ).fetchone()
+            except UniqueViolation as exc:
+                if exc.diag.constraint_name != "uq_beeos_task_idempotency_key":
+                    raise
+                raise StateConflict("幂等键已绑定其他任务") from None
+            existing = updated or self.get_task(tid, conn=conn)
         self._bind_request(conn, key_digest, tid)
         return {
             "created": False,
@@ -252,12 +266,19 @@ class RuntimeRepository:
         with self.database.transaction() as conn:
             existing = conn.execute(
                 f"SELECT * FROM {_TASK_TABLE} "
-                "WHERE organization_id IS NOT DISTINCT FROM %s "
-                "AND ((biz_source = %s AND biz_type = %s AND biz_id = %s) "
+                "WHERE organization_id IS NOT DISTINCT FROM %(organization_id)s "
+                "AND ((biz_source = %(biz_source)s AND biz_type = %(biz_type)s AND biz_id = %(biz_id)s) "
+                "OR idempotency_key IN (%(key)s, %(legacy)s) "
                 "OR task_id IN (SELECT task_id FROM beeos_intake_request "
-                "WHERE key_digest IN (%s, %s)))",
-                (task.get("organization_id"), task["biz_source"], task["biz_type"],
-                 task["biz_id"], key_digest, legacy_digest),
+                "WHERE key_digest IN (%(key)s, %(legacy)s)))",
+                {
+                    "organization_id": task.get("organization_id"),
+                    "biz_source": task["biz_source"],
+                    "biz_type": task["biz_type"],
+                    "biz_id": task["biz_id"],
+                    "key": key_digest,
+                    "legacy": legacy_digest,
+                },
             ).fetchall()
             if not existing:
                 return None
@@ -278,7 +299,7 @@ class RuntimeRepository:
         """一次事务写入任务 + 全部子项 + 已就绪子项的履约单
 
         - `(biz_source, biz_type, biz_id)` 在组织内唯一：已存在（含并发受理）时
-          不新建、不修改，返回已有任务、全部子项与全部履约单的当前状态；
+          仅补绑显式重试键，返回已有任务、全部子项与全部履约单的当前状态；
         - 新建时任务直接为 `decomposed`（跳过 `created`），子项 `pending`，
           随受理一起开出的履约单 `pending`，全部行在同一事务提交；
         - `items` 里的 `pre_item` 必须是**本次受理的子项 id**（调用方先分配 id）。
@@ -286,30 +307,27 @@ class RuntimeRepository:
         now = now or utcnow()
         task_id = as_uuid(task["task_id"])
         organization_id = task.get("organization_id")
-        conflict_target = (
-            "(biz_source, biz_type, biz_id) WHERE organization_id IS NULL"
-            if organization_id is None else
-            "(organization_id, biz_source, biz_type, biz_id) WHERE organization_id IS NOT NULL"
-        )
         with self._conn(conn) as c:
+            # 业务唯一键和请求幂等键都可能并发冲突。只有同一业务才能重投。
             inserted_task = c.execute(
                 f"""
                 INSERT INTO {_TASK_TABLE} (
-                    task_id, task_type, biz_source, biz_type, biz_id,
+                    task_id, task_type, biz_source, biz_type, biz_id, idempotency_key,
                     organization_id, creator_type, creator_id,
                     task_name, task_content, task_status, version,
                     task_ext_json, created_at, updated_at, finished_at, is_deleted
                 ) VALUES (
-                    %(task_id)s, %(task_type)s, %(biz_source)s, %(biz_type)s, %(biz_id)s,
+                    %(task_id)s, %(task_type)s, %(biz_source)s, %(biz_type)s, %(biz_id)s, %(key_digest)s,
                     %(organization_id)s, %(creator_type)s, %(creator_id)s,
                     %(task_name)s, %(task_content)s, 'decomposed', 0,
                     %(task_ext_json)s, %(now)s, %(now)s, NULL, false
                 )
-                ON CONFLICT {conflict_target} DO NOTHING
+                ON CONFLICT DO NOTHING
                 RETURNING *
                 """,
                 {
                     "task_id": task_id,
+                    "key_digest": key_digest,
                     "organization_id": organization_id,
                     "creator_type": task.get("creator_type"),
                     "creator_id": task.get("creator_id"),
@@ -331,7 +349,7 @@ class RuntimeRepository:
                     (organization_id, task["biz_source"], task["biz_type"], task["biz_id"]),
                 ).fetchone()
                 if existing_task is None:
-                    raise StateConflict("任务归属已变更，请重新提交")
+                    raise StateConflict("业务申请号或幂等键与既有请求冲突")
                 return self._replay_intake(c, existing_task, task, key_digest)
 
             self._bind_request(c, key_digest, task_id)

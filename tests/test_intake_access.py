@@ -90,6 +90,8 @@ def test_replay_after_box_change_never_runs_again(pg_service, monkeypatch):  # n
     first = pg_service.submit_direct(**request)
     assert first["created"]
     assert first["task"]["task_ext_json"]["request_scope"] == SCOPE
+    digest = first["task"]["idempotency_key"]
+    assert len(digest) == 64 and digest != request["idempotency_key"]
     monkeypatch.setattr(RuntimeResources, "pack", _unexpected)
     monkeypatch.setattr(RuntimeService, "execute_order", _unexpected)
     retry = RuntimeService(pg_service.database, _unexpected)
@@ -106,6 +108,13 @@ def test_replay_after_box_change_never_runs_again(pg_service, monkeypatch):  # n
     )
     assert not same["created"]
     assert same["task"]["task_id"] == first["task"]["task_id"]
+    assert same["task"]["idempotency_key"] == digest
+    with pg_service.database.transaction() as conn:
+        keys = conn.execute(
+            "SELECT key_digest FROM beeos_intake_request WHERE task_id = %s",
+            (first["task"]["task_id"],),
+        ).fetchall()
+        assert len(keys) == 2 and {"key_digest": digest} in keys
     for change in (
         {"biz_id": "API2"},
         {"biz_id": "API2", "idempotency_key": "alias"},
@@ -117,6 +126,96 @@ def test_replay_after_box_change_never_runs_again(pg_service, monkeypatch):  # n
     ):
         with pytest.raises(StateConflict):
             retry.submit_direct(**{**request, **change})
+
+
+@requires_pg
+def test_first_explicit_key_on_retry_is_kept(pg_service):  # noqa: F811
+    request = {**TASK, **DIRECT, "request_scope": SCOPE}
+    first = pg_service.intake_direct(**request)["task"]
+    assert first["idempotency_key"] is None
+    retry = pg_service.intake_direct(**request, idempotency_key="first")
+    assert not retry["created"] and retry["task"]["idempotency_key"]
+    later = pg_service.intake_direct(**request, idempotency_key="other")
+    assert later["task"] == retry["task"]
+    assert {**first, "idempotency_key": retry["task"]["idempotency_key"]} == retry["task"]
+
+
+@requires_pg
+def test_concurrent_first_keys_do_not_overwrite_one_another(pg_service, monkeypatch):  # noqa: F811
+    request = {**TASK, "items": [{**DIRECT, "item_key": "default"}], "request_scope": SCOPE}
+    first = pg_service.intake_task(**request)["task"]
+    barrier = Barrier(2)
+    replay = pg_service.repository._replay_intake
+
+    def replay_together(*args):
+        barrier.wait(timeout=10)
+        return replay(*args)
+
+    monkeypatch.setattr(pg_service.repository, "_replay_intake", replay_together)
+
+    def retry(key):
+        return pg_service.intake_task(**request, idempotency_key=key)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(retry, ["key-1", "key-2"]))
+    saved = pg_service.repository.get_task(first["task_id"])
+    assert saved["idempotency_key"]
+    assert all(not result["created"] and result["task"] == saved for result in results)
+    with pg_service.database.transaction() as conn:
+        assert conn.execute(
+            "SELECT count(*) AS n FROM beeos_intake_request WHERE task_id = %s",
+            (first["task_id"],),
+        ).fetchone()["n"] == 2
+
+
+@requires_pg
+def test_concurrent_new_task_and_first_key_on_retry(pg_service, monkeypatch):  # noqa: F811
+    # 两个请求在首次查询时都看不到幂等键，一边补绑已有任务，一边创建另一笔任务。
+    request = {**TASK, **DIRECT, "request_scope": SCOPE}
+    pg_service.intake_direct(**request)
+    barrier = Barrier(2)
+    repo = pg_service.repository
+    replay, accept = repo._replay_intake, repo.accept_task
+
+    def replay_after_lookup(*args):
+        barrier.wait(timeout=10)
+        return replay(*args)
+
+    def accept_after_lookup(**kwargs):
+        barrier.wait(timeout=10)
+        return accept(**kwargs)
+
+    monkeypatch.setattr(repo, "_replay_intake", replay_after_lookup)
+    monkeypatch.setattr(repo, "accept_task", accept_after_lookup)
+
+    def submit(biz_id):
+        try:
+            return pg_service.intake_direct(
+                **{**request, "biz_id": biz_id}, idempotency_key="race"
+            )["task"]["task_id"]
+        except StateConflict:
+            return None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(submit, ["API1", "API2"]))
+    [winner] = [task_id for task_id in results if task_id is not None]
+    with pg_service.database.transaction() as conn:
+        assert conn.execute(
+            "SELECT t.task_id FROM beeos_task t JOIN beeos_intake_request r USING (task_id) "
+            "WHERE t.idempotency_key = r.key_digest"
+        ).fetchall() == [{"task_id": winner}]
+
+
+@requires_pg
+def test_task_key_alone_detects_conflict_before_box_lookup(pg_service):  # noqa: F811
+    request = {**TASK, **DIRECT, "request_scope": SCOPE, "idempotency_key": "first"}
+    first = pg_service.intake_direct(**request)["task"]
+    with pg_service.database.transaction() as conn:
+        conn.execute("DELETE FROM beeos_intake_request WHERE task_id = %s", (first["task_id"],))
+    retry = RuntimeService(pg_service.database, _unexpected)
+    with pytest.raises(StateConflict):
+        retry.intake_direct(**{**request, "biz_id": "API2"})
+    assert not retry.intake_direct(**request)["created"]
 
 
 @requires_pg

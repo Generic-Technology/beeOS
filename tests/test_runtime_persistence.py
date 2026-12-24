@@ -304,6 +304,39 @@ def test_organization_upgrade_preserves_legacy_rows_and_retry_keys(clean_db):
         conn.execute("DROP SCHEMA org_upgrade_check CASCADE")
 
 
+def test_task_key_upgrade_preserves_aliases_and_unkeyed_tasks(clean_db):  # noqa: F811
+    with clean_db.transaction() as conn:
+        conn.execute("CREATE SCHEMA task_key_upgrade")
+        conn.execute("SET LOCAL search_path = task_key_upgrade")
+        migrations = {m.version: m.sql for m in discover_migrations()}
+        for version in range(1, 6):
+            conn.execute(migrations[version])
+        keyed, unkeyed = uuid.uuid4(), uuid.uuid4()
+        conn.execute(
+            "INSERT INTO beeos_task (task_id, task_type, biz_source, biz_type, biz_id, "
+            "task_name, task_content, created_at, updated_at) VALUES "
+            "(%s, 'sample', 'human', 'sample', 'one', 'name', 'content', now(), now()), "
+            "(%s, 'sample', 'human', 'sample', 'two', 'name', 'content', now(), now())",
+            (keyed, unkeyed),
+        )
+        conn.execute(
+            "INSERT INTO beeos_intake_request (key_digest, task_id, created_at) VALUES "
+            "('c', %s, now()), ('b', %s, now()), ('a', %s, now() + interval '1 second')",
+            (keyed, keyed, keyed),
+        )
+        conn.execute(migrations[6])
+        assert conn.execute(
+            "SELECT task_id, idempotency_key FROM beeos_task ORDER BY biz_id"
+        ).fetchall() == [
+            {"task_id": keyed, "idempotency_key": "b"},
+            {"task_id": unkeyed, "idempotency_key": None},
+        ]
+        assert conn.execute("SELECT count(*) AS n FROM beeos_intake_request").fetchone()["n"] == 3
+        with pytest.raises(psycopg.errors.UniqueViolation), conn.transaction():
+            conn.execute("UPDATE beeos_task SET idempotency_key = 'b' WHERE task_id = %s", (unkeyed,))
+        conn.execute("DROP SCHEMA task_key_upgrade CASCADE")
+
+
 def test_retire_m1_refuses_unrelated_tables(clean_db):
     """在私有 schema 中模拟旧表不完整或同名异构，确认不误删。"""
     migration = next(m.sql for m in discover_migrations() if m.version == 5)

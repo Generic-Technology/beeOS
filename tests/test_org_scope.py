@@ -51,6 +51,8 @@ def test_org_keys_and_order_reports(service, plan):
     # 即使请求作用域字符串相同，两个组织也必须各有一份任务和幂等记录。
     second = submit(**{**request, "organization_id": "B"})
     assert second["created"]
+    assert first["task"]["idempotency_key"] and second["task"]["idempotency_key"]
+    assert first["task"]["idempotency_key"] != second["task"]["idempotency_key"]
     for key, value in (("creator_id", "bob"), ("creator_type", "agent")):
         with pytest.raises(StateConflict):
             submit(**{**request, key: value})
@@ -124,6 +126,7 @@ def test_retry_key_stays_bound_after_assigning_organization(service):
     retry = service.intake_direct(**request, **OWNER)
     assert not retry["created"]
     assert retry["task"]["task_id"] == original["task"]["task_id"]
+    assert retry["task"]["idempotency_key"] == original["task"]["idempotency_key"]
 
 
 def test_internal_call_cannot_replay_another_creator(service):

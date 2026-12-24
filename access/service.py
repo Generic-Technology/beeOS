@@ -21,6 +21,7 @@ def public_state(state: dict) -> dict:
     data = to_jsonable(state)
     if "task" in data:
         data["task"].pop("task_ext_json", None)
+        data["task"].pop("idempotency_key", None)
     return data
 
 

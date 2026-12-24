@@ -157,6 +157,8 @@ def test_task_graph_and_legacy_aliases_scope_every_projection(config, pg_service
         assert replay["task"]["biz_source"] == "agent"
         assert replay["order"]["order_id"] == oid
         assert "task_ext_json" not in replay["task"]
+        assert "idempotency_key" not in replay["task"]
+        assert "idempotency_key" not in api.get(f"/api/v1/orders/{oid}").json()["task"]
         assert (
             api.post(
                 "/api/v1/tasks",
@@ -165,7 +167,9 @@ def test_task_graph_and_legacy_aliases_scope_every_projection(config, pg_service
             ).status_code
             == 409
         )
-        summary = api.get(f"/api/v1/tasks/{tid}").json()["summary"]
+        detail = api.get(f"/api/v1/tasks/{tid}").json()
+        assert "idempotency_key" not in detail["task"]
+        summary = detail["summary"]
         assert summary == {
             "state": "done",
             "item_counts": {"completed": 1},
