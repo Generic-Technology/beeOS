@@ -269,3 +269,36 @@ def test_inline_threshold_and_large_content_go_to_cas(tmp_path):
         pack_json_value(large, None)
     with pytest.raises(Exception):
         unpack_json_value(ref, None)
+
+
+def test_organization_upgrade_preserves_legacy_rows_and_retry_keys(clean_db):
+    """从已有任务和幂等键的独立旧表升级，验证数据原样保留。"""
+    with clean_db.transaction() as conn:
+        conn.execute("CREATE SCHEMA org_upgrade_check")
+        conn.execute("SET LOCAL search_path = org_upgrade_check")
+        migrations = {m.version: m.sql for m in discover_migrations()}
+        for version in (1, 2, 3):
+            conn.execute(migrations[version])
+        task_id = uuid.uuid4()
+        conn.execute(
+            "INSERT INTO beeos_task (task_id, task_type, biz_source, biz_type, biz_id, "
+            "task_name, task_content, created_at, updated_at) "
+            "VALUES (%s, 'sample', 'human', 'sample', 'job', 'example', 'content', now(), now())",
+            (task_id,),
+        )
+        conn.execute(
+            "INSERT INTO beeos_intake_request (key_digest, task_id) VALUES ('old', %s)",
+            (task_id,),
+        )
+        conn.execute(migrations[4])
+        row = conn.execute(
+            "SELECT task_id, organization_id, creator_type, creator_id FROM beeos_task "
+            "JOIN beeos_intake_request USING (task_id) WHERE key_digest = 'old'"
+        ).fetchone()
+        assert row == {
+            "task_id": task_id,
+            "organization_id": None,
+            "creator_type": None,
+            "creator_id": None,
+        }
+        conn.execute("DROP SCHEMA org_upgrade_check CASCADE")

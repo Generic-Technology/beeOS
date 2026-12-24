@@ -254,6 +254,9 @@ def intake_task(
     task_name: str,
     task_content: str,
     items: list[dict[str, Any]],
+    organization_id: str | None = None,
+    creator_type: str | None = None,
+    creator_id: str | None = None,
     request_scope: str | None = None,
     idempotency_key: str | None = None,
 ) -> dict[str, Any]:
@@ -266,7 +269,7 @@ def intake_task(
     `item_type` / `item_name` / `item_desc` / `expected_result` /
     `beebox_version` / `beeline_version`。
 
-    - `(biz_source, biz_type, biz_id)` 全局唯一（含逻辑删除）：
+    - `(biz_source, biz_type, biz_id)` 在组织内唯一（含逻辑删除）：
       重投返回已有任务的当前状态，不新建不重跑；
     - `pre_item` 全部验收通过前不开单（没有前置的子项随受理开出待执行单）；
     - 投料先过结构契约闸（交接字段由后续接力补齐，此处不算缺）；
@@ -282,22 +285,35 @@ def intake_task(
     )
     normalized = _normalize_items(items)
     task: dict[str, Any] = {**fields, "task_ext_json": None}
-    key_digest = None
+    for name, value in (
+        ("organization_id", organization_id),
+        ("creator_type", creator_type),
+        ("creator_id", creator_id),
+    ):
+        task[name] = _require_text(name, value) if value is not None else None
+
+    if task["creator_type"] not in (None, "user", "agent", "system"):
+        raise IntakeError("creator_type 只能是 user / agent / system")
+
+    key_digest = legacy_digest = None
     if request_scope is not None:
         request_scope = _require_text("request_scope", request_scope)
     if idempotency_key is not None:
         if request_scope is None:
             raise IntakeError("幂等键必须绑定已认证的请求作用域")
-        key_digest = _digest(
-            [request_scope, _require_text("idempotency_key", idempotency_key)]
-        )
+        key = _require_text("idempotency_key", idempotency_key)
+        key_digest = _digest([request_scope, key])
+        if organization_id is not None:
+            # 补录组织后仍识别旧键。只在同一组织内查找，新的键包含显式组织。
+            legacy_digest = key_digest
+            key_digest = _digest([task["organization_id"], request_scope, key])
     if request_scope is not None:
         # 摘要只涵盖调用方指定的版本。相同请求在盒子升级后仍可取回原单。
         task["task_ext_json"] = {
             "request_scope": request_scope,
             "request_hash": _digest([fields, normalized]),
         }
-        replay = resources.repository.replay_intake(task, key_digest)
+        replay = resources.repository.replay_intake(task, key_digest, legacy_digest)
         if replay is not None:
             return replay
 
@@ -360,6 +376,9 @@ def intake_direct(
     expected_result: Any = None,
     beebox_version: Optional[int] = None,
     beeline_version: Optional[int] = None,
+    organization_id: str | None = None,
+    creator_type: str | None = None,
+    creator_id: str | None = None,
     request_scope: str | None = None,
     idempotency_key: str | None = None,
 ) -> dict[str, Any]:
@@ -376,6 +395,9 @@ def intake_direct(
         task_type=task_type,
         task_name=task_name,
         task_content=task_content,
+        organization_id=organization_id,
+        creator_type=creator_type,
+        creator_id=creator_id,
         request_scope=request_scope,
         idempotency_key=idempotency_key,
         items=[

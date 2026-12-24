@@ -1,5 +1,13 @@
 // Only the two UI projections are page-specific. Commands and reports share v1 with other clients.
 export const api = {
+  session: '/api/v1/session',
+  login: '/api/v1/session/login',
+  logout: '/api/v1/session/logout',
+  changePassword: '/api/v1/session/password',
+  users: '/api/v1/users',
+  user: (id: string) => '/api/v1/users/' + encodeURIComponent(id),
+  organizations: '/api/v1/organizations',
+  organization: (id: string) => '/api/v1/organizations/' + encodeURIComponent(id),
   dashboard: '/api/data',
   workshop: '/api/workshop',
   tasks: '/api/v1/tasks',
@@ -9,20 +17,10 @@ export const api = {
     '/api/v1/orders/' + encodeURIComponent(id) + '/' + action,
 }
 
-type Access = 'anonymous' | 'required' | 'rejected' | 'authenticated'
-let token = ''
-let state: Access = 'anonymous'
-const listeners = new Set<() => void>()
-export const accessState = () => state
-export function subscribe(listener: () => void) {
-  listeners.add(listener)
-  return () => { listeners.delete(listener) }
-}
-
-export function setToken(value: string, rejected = false) {
-  token = value.trim()
-  state = token ? 'authenticated' : rejected ? 'rejected' : 'required'
-  listeners.forEach(listener => listener())
+// The browser manages the HttpOnly session. Keep the CSRF token in this document only.
+let csrfToken = ''
+export function setCsrfToken(value: string) {
+  csrfToken = value
 }
 
 export class ApiError extends Error {
@@ -34,12 +32,15 @@ export class ApiError extends Error {
 export async function json<T>(path: string, options?: RequestInit): Promise<T> {
   const url = new URL(path, location.origin)
   if (url.origin !== location.origin || !url.pathname.startsWith('/api/')) throw new Error('无效的接口地址')
-  const credential = token
+  const sentToken = csrfToken
   const headers = new Headers(options?.headers)
-  if (credential) headers.set('Authorization', 'Bearer ' + credential)
-  const response = await fetch(url, { ...options, headers, mode: 'same-origin', redirect: 'error', cache: 'no-store' })
+  if (options?.method === 'POST' && path !== api.login && sentToken) headers.set('X-CSRF-Token', sentToken)
+  const response = await fetch(url, { ...options, headers, credentials: 'same-origin', mode: 'same-origin', redirect: 'error', cache: 'no-store' })
   if (!response.ok) {
-    if (response.status === 401 && credential === token && !options?.signal?.aborted) setToken('', !!credential)
+    if (response.status === 401 && path !== api.login && path !== api.session &&
+        !options?.signal?.aborted && sentToken === csrfToken) {
+      window.dispatchEvent(new Event('beeos:unauthorized'))
+    }
     const body = await response.json().catch(() => null)
     throw new ApiError(response.status, body?.error || '请求失败 (' + response.status + ')')
   }

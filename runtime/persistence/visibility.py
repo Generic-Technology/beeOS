@@ -14,21 +14,27 @@ class TaskScope:
     request_scope: str | None = None
     organization: str | None = None
     historical: bool = False
+    legacy: bool = False
 
     def predicate(self) -> tuple[str, list[Any]]:
         # 所有查询都以 t 作为任务表别名。统一使用绑定参数。
         terms: list[str] = []
         args: list[Any] = []
         owner = "(t.task_ext_json->>'request_scope')"
+        if self.organization is not None:
+            # 显式归属优先。只有旧令牌可以按旧的作用域读取尚未补录组织的任务。
+            test = "t.organization_id = %s"
+            args.append(self.organization)
+            if self.legacy:
+                old = f"split_part({owner}, ':', 1) = %s"
+                args.append(self.organization)
+                if self.historical:
+                    old = f"({old} OR {owner} IS NULL)"
+                test = f"({test} OR (t.organization_id IS NULL AND {old}))"
+            terms.append(test)
         if self.request_scope is not None:
             terms.append(f"{owner} = %s")
             args.append(self.request_scope)
-        elif self.organization is not None:
-            test = f"split_part({owner}, ':', 1) = %s"
-            if self.historical:
-                test = f"({test} OR {owner} IS NULL)"
-            terms.append(test)
-            args.append(self.organization)
         if self.boxes is not None:
             if not self.boxes:
                 return " AND FALSE ", []

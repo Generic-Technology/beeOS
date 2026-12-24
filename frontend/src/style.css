@@ -216,10 +216,8 @@ time,.sync,.donut { font-variant-numeric: tabular-nums }
   .toast { width:90% }
 }
 
-.access-screen { display: grid; place-items: center; min-height: 100dvh; padding: 16px }
-.access-screen form, .task-choice { display: grid; gap: 12px; padding: 24px; width: min(100%, 400px) }
-.access-screen input { padding: 10px; border: 1px solid var(--border); border-radius: 6px }
-.access-screen small, .task-choice small { color: var(--muted) }
+.task-choice { display: grid; gap: 12px; padding: 24px; width: min(100%, 400px) }
+.task-choice small { color: var(--muted) }
 .task-choice { margin: 24px auto; max-height: calc(100dvh - 128px); overflow: auto }
 .task-choice button { height: auto; padding: 8px; white-space: normal; overflow-wrap: anywhere; display: block }
 .task-choice small { display: block }

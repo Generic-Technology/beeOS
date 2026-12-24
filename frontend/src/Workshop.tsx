@@ -237,4 +237,4 @@ function App() {
   </>
 }
 
-createRoot(document.getElementById('root')!).render(<AuthGate><App/></AuthGate>)
+createRoot(document.getElementById('root')!).render(<AuthGate workshop><App/></AuthGate>)

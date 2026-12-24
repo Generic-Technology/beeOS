@@ -151,14 +151,21 @@ class RuntimeRepository:
             return {"task": task, "item": item, "order": order}
 
     def find_intake_bundle(
-        self, biz_source: str, biz_type: str, biz_id: str, *, conn: Optional[Any] = None
+        self,
+        biz_source: str,
+        biz_type: str,
+        biz_id: str,
+        *,
+        organization_id: str | None = None,
+        conn: Optional[Any] = None,
     ) -> Optional[dict[str, Any]]:
-        """按业务唯一键 (biz_source, biz_type, biz_id) 找已受理任务（含逻辑删除）"""
+        """按组织和业务唯一键 (biz_source, biz_type, biz_id) 找已受理任务（含逻辑删除）"""
         with self._conn(conn) as c:
             task = c.execute(
                 f"SELECT * FROM {_TASK_TABLE} "
-                "WHERE biz_source = %s AND biz_type = %s AND biz_id = %s",
-                (biz_source, biz_type, biz_id),
+                "WHERE organization_id IS NOT DISTINCT FROM %s "
+                "AND biz_source = %s AND biz_type = %s AND biz_id = %s",
+                (organization_id, biz_source, biz_type, biz_id),
             ).fetchone()
             if task is None:
                 return None
@@ -212,13 +219,19 @@ class RuntimeRepository:
         task: dict[str, Any],
         key_digest: str | None,
     ) -> dict[str, Any]:
+        # 创建人不进入业务唯一索引。不同创建人提交同一申请号时必须冲突。
+        if any(
+            existing.get(k) != task.get(k)
+            for k in ("organization_id", "creator_type", "creator_id")
+        ):
+            raise StateConflict("业务申请号或幂等键与既有请求冲突")
         requested = task.get("task_ext_json") or {}
-        if requested.get("request_scope"):
-            stored = existing.get("task_ext_json") or {}
+        stored = existing.get("task_ext_json") or {}
+        if requested.get("request_scope") or (isinstance(stored, dict) and stored.get("request_scope")):
             if (
                 existing["is_deleted"]
                 or not isinstance(stored, dict)
-                or stored.get("request_scope") != requested["request_scope"]
+                or stored.get("request_scope") != requested.get("request_scope")
                 or stored.get("request_hash") != requested["request_hash"]
             ):
                 # 旧记录没有可验证的主体和摘要，不能由重新提交来推定归属。
@@ -233,19 +246,24 @@ class RuntimeRepository:
         }
 
     def replay_intake(
-        self, task: dict[str, Any], key_digest: str | None
+        self, task: dict[str, Any], key_digest: str | None, legacy_digest: str | None = None
     ) -> dict[str, Any] | None:
         """在解析当前盒子版本、写入对象存储之前查找已受理的外部请求。"""
         with self.database.transaction() as conn:
             existing = conn.execute(
                 f"SELECT * FROM {_TASK_TABLE} "
-                "WHERE (biz_source = %s AND biz_type = %s AND biz_id = %s) "
-                "OR task_id = (SELECT task_id FROM beeos_intake_request WHERE key_digest = %s)",
-                (task["biz_source"], task["biz_type"], task["biz_id"], key_digest),
-            ).fetchone()
-            if existing is None:
+                "WHERE organization_id IS NOT DISTINCT FROM %s "
+                "AND ((biz_source = %s AND biz_type = %s AND biz_id = %s) "
+                "OR task_id IN (SELECT task_id FROM beeos_intake_request "
+                "WHERE key_digest IN (%s, %s)))",
+                (task.get("organization_id"), task["biz_source"], task["biz_type"],
+                 task["biz_id"], key_digest, legacy_digest),
+            ).fetchall()
+            if not existing:
                 return None
-            return self._replay_intake(conn, existing, task, key_digest)
+            if len(existing) != 1:
+                raise StateConflict("幂等键已绑定其他任务")
+            return self._replay_intake(conn, existing[0], task, key_digest)
 
     def accept_task(
         self,
@@ -259,7 +277,7 @@ class RuntimeRepository:
     ) -> dict[str, Any]:
         """一次事务写入任务 + 全部子项 + 已就绪子项的履约单
 
-        - `(biz_source, biz_type, biz_id)` 唯一：已存在（含并发受理）时
+        - `(biz_source, biz_type, biz_id)` 在组织内唯一：已存在（含并发受理）时
           不新建、不修改，返回已有任务、全部子项与全部履约单的当前状态；
         - 新建时任务直接为 `decomposed`（跳过 `created`），子项 `pending`，
           随受理一起开出的履约单 `pending`，全部行在同一事务提交；
@@ -267,23 +285,34 @@ class RuntimeRepository:
         """
         now = now or utcnow()
         task_id = as_uuid(task["task_id"])
+        organization_id = task.get("organization_id")
+        conflict_target = (
+            "(biz_source, biz_type, biz_id) WHERE organization_id IS NULL"
+            if organization_id is None else
+            "(organization_id, biz_source, biz_type, biz_id) WHERE organization_id IS NOT NULL"
+        )
         with self._conn(conn) as c:
             inserted_task = c.execute(
                 f"""
                 INSERT INTO {_TASK_TABLE} (
                     task_id, task_type, biz_source, biz_type, biz_id,
+                    organization_id, creator_type, creator_id,
                     task_name, task_content, task_status, version,
                     task_ext_json, created_at, updated_at, finished_at, is_deleted
                 ) VALUES (
                     %(task_id)s, %(task_type)s, %(biz_source)s, %(biz_type)s, %(biz_id)s,
+                    %(organization_id)s, %(creator_type)s, %(creator_id)s,
                     %(task_name)s, %(task_content)s, 'decomposed', 0,
                     %(task_ext_json)s, %(now)s, %(now)s, NULL, false
                 )
-                ON CONFLICT (biz_source, biz_type, biz_id) DO NOTHING
+                ON CONFLICT {conflict_target} DO NOTHING
                 RETURNING *
                 """,
                 {
                     "task_id": task_id,
+                    "organization_id": organization_id,
+                    "creator_type": task.get("creator_type"),
+                    "creator_id": task.get("creator_id"),
                     "task_type": task["task_type"],
                     "biz_source": task["biz_source"],
                     "biz_type": task["biz_type"],
@@ -297,9 +326,12 @@ class RuntimeRepository:
             if inserted_task is None:
                 existing_task = c.execute(
                     f"SELECT * FROM {_TASK_TABLE} "
-                    "WHERE biz_source = %s AND biz_type = %s AND biz_id = %s",
-                    (task["biz_source"], task["biz_type"], task["biz_id"]),
+                    "WHERE organization_id IS NOT DISTINCT FROM %s "
+                    "AND biz_source = %s AND biz_type = %s AND biz_id = %s",
+                    (organization_id, task["biz_source"], task["biz_type"], task["biz_id"]),
                 ).fetchone()
+                if existing_task is None:
+                    raise StateConflict("任务归属已变更，请重新提交")
                 return self._replay_intake(c, existing_task, task, key_digest)
 
             self._bind_request(c, key_digest, task_id)
@@ -385,7 +417,7 @@ class RuntimeRepository:
     ) -> dict[str, Any]:
         """单盒直投受理：任务 + 唯一子项 + 一张履约单，同事务提交
 
-        返回 `{created, task, item, order}`；重投时按业务唯一键返回已有单据
+        返回 `{created, task, item, order}`；重投时按组织和业务唯一键返回已有单据
         （已有任务可能被拆成多个子项，这里仍返回首个子项与该子项最新一张履约单）。
         """
         order = {**order, "task_item_id": order.get("task_item_id", item["task_item_id"])}

@@ -1,3 +1,18 @@
+export type Role = 'platform_admin' | 'org_admin' | 'member'
+export const roles = { platform_admin: '平台管理员', org_admin: '企业管理员', member: '业务员' }
+export type Session = {
+  user_id: string
+  username: string
+  role: Role
+  organization_id: string
+  organization_name: string
+  can_decide: boolean
+  must_change_password: boolean
+  csrf_token: string
+}
+export type Account = Omit<Session, 'csrf_token'> & {enabled: boolean}
+export type Organization = { organization_id: string; name: string; enabled: boolean; boxes: string[] }
+
 export type TaskEntry = {
   task_type: string
   trigger: string

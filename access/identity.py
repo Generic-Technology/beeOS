@@ -1,4 +1,4 @@
-"""单组织部署的身份与授权。凭证配置只保存随机令牌的 SHA-256 摘要。"""
+"""将账号会话、企业 API 密钥和旧版部署凭证解析为统一身份。"""
 
 import json
 import os
@@ -35,10 +35,14 @@ class Principal:
     organization: str
     all_tasks: bool = False
     historical: bool = False
+    role: str = "legacy"
 
     @property
     def owner(self):
-        return f"{self.organization}:{self.subject}:submit_task"
+        if self.role == "legacy":
+            return f"{self.organization}:{self.subject}:submit_task"
+        kind = "api_key" if self.role == "api_key" else "user"
+        return f"{self.organization}:{kind}:{self.subject}:submit_task"
 
     def permits(self, action: str) -> bool:
         return ENDPOINTS[action].permission in self.permissions
@@ -99,3 +103,58 @@ def authenticate(authorization: str | None, *, local: bool = False) -> Principal
     if principal is None:
         raise invalid
     return principal
+
+
+def permitted_boxes(org: str, boxes) -> frozenset[str]:
+    """外部系统的单企业凭证只能由其所属企业使用。"""
+    try:
+        bindings = json.loads(os.environ.get("BEEOS_BOX_ORGANIZATIONS", "{}"))
+        if not isinstance(bindings, dict):
+            raise TypeError
+    except (TypeError, ValueError):
+        raise AccessError(503, "access_config", "盒子组织配置无效") from None
+    return frozenset(b for b in boxes if bindings.get(b, org) == org)
+
+
+def account_actor(user: dict) -> Principal:
+    role = user["role"]
+    org = user["organization_id"]
+    if role == "platform_admin":
+        permissions, boxes = PERMISSIONS, None
+    else:
+        permissions = {"read", "discover", "submit", "check", "execute", "advance"}
+        if role == "org_admin":
+            permissions.update({"decide", "cancel", "confirm_version", "refill"})
+        elif user["can_decide"]:
+            permissions.add("decide")
+        boxes = permitted_boxes(org, user["boxes"])
+    return Principal(
+        user["user_id"],
+        "human",
+        frozenset(permissions),
+        boxes,
+        org,
+        all_tasks=True,
+        role=role,
+    )
+
+
+def machine_actor(db, token: str) -> Principal:
+    with db.transaction() as conn:
+        row = conn.execute(
+            """
+            SELECT k.key_id,k.source,k.organization_id,k.boxes,k.permissions,
+                   o.boxes AS enabled_boxes
+            FROM beeos_api_key k JOIN beeos_organization o USING (organization_id)
+            WHERE k.token_sha256=%s AND k.enabled AND o.enabled
+        """,
+            (sha256(token.encode()).hexdigest(),),
+        ).fetchone()
+    if not row:
+        raise AccessError(401, "unauthorized", "访问密钥无效")
+    org = row["organization_id"]
+    boxes = permitted_boxes(org, set(row["boxes"]).intersection(row["enabled_boxes"]))
+    permissions = frozenset(row["permissions"]) & (PERMISSIONS - {"inspect", "decide"})
+    return Principal(
+        row["key_id"], row["source"], permissions, boxes, org, role="api_key"
+    )

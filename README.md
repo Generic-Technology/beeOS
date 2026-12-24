@@ -46,7 +46,7 @@ BEEOS_TRUSTED_LOCAL=1 python -m kanban.web
 ```
 
 如使用更高版本 Python，请将 `python3.11` 替换为对应解释器命令。
-`BEEOS_TRUSTED_LOCAL=1` 仅供本机回环地址上的独立开发服务使用。共享部署请使用下方的令牌认证。已有开发库时跳过 `createdb`，按实际连接串设置 `BEEOS_DATABASE_URL`。
+`BEEOS_TRUSTED_LOCAL=1` 仅供本机回环地址上的独立开发服务使用。共享部署请使用企业账号登录。已有开发库时跳过 `createdb`，按实际连接串设置 `BEEOS_DATABASE_URL`。
 打开 [履约控制台](http://localhost:8765) 查看任务、BeeBox、履约评测和调用记录。打开 [Workshop 体检台](http://localhost:8765/workshop) 检查声明。
 Python 服务直接托管两个页面的构建产物。缺少构建产物时，对应页面返回 HTTP 503 并提示构建，JSON API 仍可使用。开发与浏览器测试见[控制台说明](kanban/README.md)。
 新安装尚无履约历史，可在下方示例运行后刷新看板。停止服务使用 `Ctrl+C`；端口被占用时可用 `python -m kanban.web --port 8766`。
@@ -79,9 +79,9 @@ BEEOS_API_URL=http://127.0.0.1:8766 beeos list_boxes
 
 ### 身份与部署
 
-服务端通过 `BEEOS_ACCESS_PRINCIPALS` 配置身份、令牌摘要、动作权限和盒子范围。不同调用方使用独立身份，客户端用 `Authorization: Bearer <token>` 请求。默认只能读取自己提交且涉及的全部盒子都在授权范围内的任务。跨调用方查看需要 `all_tasks`，查看没有归属的历史任务还需 `historical`。配置示例与限制见 [Access 说明](access/README.md)。
+控制台使用账号密码登录，平台管理员管理企业和授权盒子，企业管理员管理本企业业务员。企业成员只能访问所属企业及已授权盒子范围内的任务。体检台限平台管理员使用。外部 Agent、SaaS 使用企业 API 密钥。见[开通指南](docs/account-provision.md)和[权限说明](access/README.md)。
 
-`scripts/deploy.sh` 部署当前提交。服务器需要 PostgreSQL 客户端 `pg_dump`，以及 systemd 单元配置的 `BEEOS_DATABASE_URL` 和 `BEEOS_ACCESS_PRINCIPALS`。环境文件应置于同步目录之外。部署端设置 `BEEOS_ACCESS_TOKEN`，对应身份需要 `discover` 权限并能查看全部启用盒子。脚本先核对身份，在部署目录旁的 `.backups` 目录创建数据库备份，再按 `schema_version` 应用未执行的迁移，包括 `002_intake_request.sql`。同步并重启后，通过 `GET /api/v1/boxes` 比对服务目录与提交清单。备份保留在服务器，失败时需根据日志决定恢复方式。
+`scripts/deploy.sh` 部署当前提交。服务器需要 PostgreSQL 客户端 `pg_dump`，以及 systemd 单元配置的 `BEEOS_DATABASE_URL` 和 `BEEOS_ACCESS_PRINCIPALS`。环境文件应置于同步目录之外。部署端设置 `BEEOS_ACCESS_TOKEN`，对应身份需要 `discover` 权限并能查看全部启用盒子。脚本先核对身份，在部署目录旁的 `.backups` 目录创建数据库备份，再按 `schema_version` 应用未执行的迁移，包括账号和任务归属迁移。首次升级后按开通指南创建账号，并明确指定历史任务归属。同步并重启后，通过 `GET /api/v1/boxes` 比对服务目录与提交清单。备份保留在服务器，失败时需根据日志决定恢复方式。
 
 ## 业务场景
 
@@ -134,7 +134,7 @@ flowchart LR
 当前 Python 项目版本为 `0.1.0`，接口与声明仍在演进。盒子声明中的 `live` 是项目内部的成熟度标记，不代表生产认证或 SLA 承诺。
 
 - **可本地验证**的范围包括声明体检、投料预检、盒内执行与验收、人工等待与恢复、盒间交接、任务幂等和按权限读取报告。
-- **接入边界**为单组织部署。共享环境应启用身份配置和 HTTPS，关闭 `BEEOS_TRUSTED_LOCAL`。真实提交可能同步执行，调用方应按约定重试并核对任务状态。
+- **接入边界**由组织、角色和盒子清单共同限定。使用专属外部系统凭证时须将盒子绑定到指定企业。共享环境应启用身份配置和 HTTPS，关闭 `BEEOS_TRUSTED_LOCAL`。真实提交可能同步执行，调用方应按约定重试并核对任务状态。
 - **尚未完成**：补偿反向操作、独立发布与版本实体、第三方盒子安装与隔离、盒子市场及商业认证体系。
 - **业务验证边界**：当前已注册一只业务盒子（`project_archive_box`），它依赖内网系统账号与发布工具链的环境配置；框架自检通过不代表生产环境已经接通。
 
@@ -205,6 +205,7 @@ Python 测试验证服务与数据契约，Playwright 测试使用构建后的�
 - **`docs/`** — 规格、设计稿与加固计划
   - `component-plugin-model.md` — **组件与插件**的定稿：概念、边界语义、递归组合与迁移批次
   - `agent-integration.md` — Agent 与 SaaS 的接入方式、预检、任务提交和待办处理
+  - `account-provision.md` — 企业与用户初始化、历史任务归属和机器密钥管理
   - `runtime-persistence-model.md` — **Runtime 持久化模型**（第一阶段已实现）：任务、子项、履约单、过程与结果记录五张表的字段、关系与约束
   - `beebox-design.md` — **BeeBox 设计总稿**：架构与领域模型、Definition 数据形状、beeline 与内部组件、装配校验、执行语义与实现边界
 
@@ -287,7 +288,8 @@ Python 测试验证服务与数据契约，Playwright 测试使用构建后的�
 - **`access/`** — 统一接入层
   - `__init__.py` — 包入口
   - `contract.py` 和 `models.py` — 版本化动作目录、权限和请求结构
-  - `identity.py` — 认证和身份配置
+  - `identity.py`、`accounts.py`、`sessions.py`、`browser.py` — 身份、企业管理和浏览器会话
+  - `provision.py` — 初始化企业、归属历史任务、签发和撤销机器密钥
   - `service.py` — 授权、任务与履约操作、范围受限的查询
   - `http.py` — 独立 HTTP 服务、请求路由和审计
   - `client.py`、`cli.py` 和 `mcp.py` — HTTP 客户端、命令行和 MCP 接入

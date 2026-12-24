@@ -1,0 +1,65 @@
+.access-screen { display:grid; place-items:center; min-height:100dvh; padding:16px }
+.access-screen .panel { width:min(100%,390px); padding:30px; gap:22px; box-shadow:0 10px 34px #2038460d }
+.access-screen .brand { font-size:24px }
+.access-screen h1 { font-size:18px; margin-bottom:16px }
+.access-screen a { text-decoration:none }
+.account-form fieldset { padding:0; margin:0; min-width:0; display:grid; gap:15px; border:0 }
+.account-form label { display:grid; gap:6px; font-weight:550; font-size:13px; border-radius:5px }
+.account-form label:focus-within { outline:none }
+.account-form input:not([type=checkbox]), .account-form select, .admin-tools input {
+  border:1px solid #cfdce0; background:white; padding:9px 10px; border-radius:5px;
+  font-weight:400; font-size:14px; min-width:0; width:100%;
+}
+.account-form input:focus, .account-form select:focus, .admin-tools input:focus {
+  outline:2px solid #0d998f44; border-color:var(--brand)
+}
+.account-form input::placeholder, .admin-tools input::placeholder { font-size:13px; color:#6d818c }
+.account-form .action,.account-form .secondary { height:38px }
+.account-form small { margin-top:-10px }
+.account-form p { color:#536977; margin:0 0 14px; font-size:13px; overflow-wrap:anywhere }
+.account-form [role=alert], .account-settings [role=alert] { color:#ae3329; font-size:13px }
+.account-button { display:flex; align-items:center; gap:5px; height:32px; border-radius:6px; color:#37515e }
+.account-button:hover { color:var(--brand) }
+.account-button span { display:block; max-width:130px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+.account-settings {
+  color:inherit; border:1px solid var(--border); border-radius:10px; padding:0; width:min(560px,calc(100vw - 24px));
+  max-width:100%; max-height:90dvh; box-shadow:0 14px 50px #122d3c26;
+}
+.account-settings[open] { display:flex; flex-direction:column }
+.account-settings::backdrop { background:#162d3766 }
+.account-settings .tabs { flex-wrap:wrap; gap:16px; padding-inline:20px }
+.account-settings footer,.account-title,.account-row,.admin-tools,.editor-actions {
+  display:flex; gap:12px; align-items:center; flex:none
+}
+.account-title { padding:18px 20px 10px; overflow-wrap:anywhere }
+.account-title>svg { color:var(--brand) }
+.account-title small, .account-row small { display:block; margin-top:3px }
+.account-title .tool { margin-left:auto }
+.account-body { padding:18px 20px; overflow-y:auto; min-height:0; overscroll-behavior:contain }
+.account-body h3 { font-size:15px; margin-bottom:15px; overflow-wrap:anywhere }
+.account-row { font-size:13px; padding:13px 0; border-bottom:1px solid var(--line) }
+.account-row>div { flex:1; min-width:0; overflow-wrap:anywhere }
+.account-row:last-child { padding-bottom:0; border-bottom:none }
+.account-row>span { font-size:12px }
+.account-row .secondary { flex:none }
+.admin-tools input { flex:1 }
+.admin-tools .action { height:38px }
+.account-settings footer { padding:12px 20px; border-top:1px solid var(--line) }
+.editor-actions { justify-content:flex-end }
+.editor-actions button { min-width:80px }
+.box-choices { border:1px solid var(--border); border-radius:6px; padding:10px; display:grid; gap:10px }
+.box-choices strong { font-size:13px }
+.account-form label.option { display:flex; align-items:center; overflow-wrap:anywhere; font-weight:450 }
+.account-form input[type=checkbox] { width:16px; height:16px; margin:0 3px 0 0; flex:none; accent-color:var(--brand) }
+@media(max-width:640px) {
+  .account-button span,.account-button svg:last-child { display:none }
+  .account-button { width:28px; justify-content:center }
+  .account-body,.account-title,.account-settings footer,.account-settings .tabs { padding-inline:14px }
+  .account-settings .tabs { gap:12px }
+  .account-form input:not([type=checkbox]),.account-form select,.admin-tools input { font-size:16px }
+  .access-screen .panel { padding:24px }
+}
+@media(max-width:380px) {
+  .app-head .brand { font-size:0; gap:0 }
+  .app-head>small { display:none }
+}

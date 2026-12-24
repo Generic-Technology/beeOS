@@ -37,7 +37,8 @@ class AccessService:
         self.scope = TaskScope(
             boxes=actor.boxes,
             request_scope=None if actor.all_tasks else actor.owner,
-            organization=actor.organization,
+            organization=None if actor.role == "platform_admin" else actor.organization,
+            legacy=actor.role == "legacy",
             historical=actor.historical,
         )
 
@@ -90,6 +91,14 @@ class AccessService:
             return self.runtime.check_intake(**fields)
         if execute:
             self.actor.require("execute_order")
+        if self.actor.role != "legacy":
+            fields.update(
+                organization_id=self.actor.organization,
+                creator_type="user"
+                if self.actor.source == "human"
+                else self.actor.source,
+                creator_id=self.actor.subject,
+            )
         submit = self.runtime.submit_task if plan else self.runtime.submit_direct
         state = public_state(
             submit(

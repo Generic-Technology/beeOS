@@ -17,7 +17,7 @@
 
 ## 四区控制台
 
-在仓库根目录激活 Python 开发环境，使用 Node.js 22.12+，将 `BEEOS_DATABASE_URL` 指向已迁移的 PostgreSQL 库。按 [Access 配置](../access/README.md) 设置 `BEEOS_ACCESS_PRINCIPALS`。
+在仓库根目录激活 Python 开发环境，使用 Node.js 22.12+，将 `BEEOS_DATABASE_URL` 指向已迁移的 PostgreSQL 库。参照 [Access 配置](../access/README.md) 初始化平台管理员。
 
 ```bash
 npm --prefix frontend ci
@@ -25,9 +25,23 @@ npm --prefix frontend run build
 python -m kanban.web
 ```
 
-打开[履约控制台](http://127.0.0.1:8765/)或[体检台](http://127.0.0.1:8765/workshop)。服务返回 HTTP 401 时，页面会要求输入访问令牌。令牌仅保存在当前页面内存中，通过同源 API 的 Bearer 请求头发送。点击页头的“清除令牌”可以退出。重新加载或切换页面后需要再次输入。
+打开[履约控制台](http://127.0.0.1:8765/)，使用账号和密码登录。浏览器自动携带 HttpOnly 会话 Cookie，刷新页面或切换至[体检台](http://127.0.0.1:8765/workshop)时沿用当前会话。过期或退出后，页面会清除业务数据并要求重新登录。前端发起登录后的写请求时，通过 `X-CSRF-Token` 请求头提供当前会话的校验值。
 
-仅在本机开发环境中，未配置访问凭证时，可用 `BEEOS_TRUSTED_LOCAL=1 python -m kanban.web` 允许直接访问环回地址。线上部署使用认证。看板需要 `discover` 和 `read` 权限，体检台额外需要 `inspect`。
+仅在隔离的本机开发环境中，可用 `BEEOS_TRUSTED_LOCAL=1 python -m kanban.web` 开启受信任的环回访问。该模式不演示真实账号的登录和退出。
+
+### 账号设置
+
+点击右上角的用户名，手机端点击人像图标。管理员可在“账号管理”内搜索、新建或编辑账号。每个账号使用独立的用户名，长度为 3 至 64 个字符，允许英文字母、数字、点、下划线和连字符。
+
+| 角色 | 管理范围 |
+|---|---|
+| 平台管理员 | 管理企业及可用盒子，维护企业管理员和业务员账号，使用体检台 |
+| 企业管理员 | 新建、启停本企业业务员账号，重置其密码，按需授予或收回人工验收权限 |
+| 业务员 | 使用本企业已授权的盒子，获得人工验收权限后可在履约评测中处理待判定事项 |
+
+- 平台管理员先在“企业管理”中新建企业，勾选所需盒子。连接单一企业外部系统的盒子须符合服务端组织绑定。停用企业会使该企业的登录会话失效。
+- 新建账号或重置密码后，用户下次登录时须先修改密码。普通用户可在“修改密码”中自行修改。密码长度为 12 至 128 个字符，修改成功后所有设备都要重新登录。
+- 点击“退出登录”可结束当前会话。其他标签页会重新读取登录状态。
 
 ### 使用与分享
 
@@ -73,7 +87,7 @@ python -m kanban.cli --box project_archive_box
 
 Vite 将两个页面构建到 `kanban/dist/`。缺少构建产物时，页面返回 HTTP 503，JSON API 仍可单独使用。制作包含前端的 wheel 前需要先构建前端。
 
-另开终端运行 `npm --prefix frontend run dev` 可用 Vite 开发服务器。默认将 API 请求代理到本机 8765 端口。可用 `BEEOS_BACKEND` 指定受信任的后端，开发代理会转发访问令牌。
+另开终端运行 `npm --prefix frontend run dev` 可用 Vite 开发服务器。默认将 API 请求代理到本机 8765 端口。可用 `BEEOS_BACKEND` 指定受信任的后端，开发代理会转发登录请求和会话 Cookie。
 
 Playwright 会在本机 18765 端口启动测试服务。使用 `BEEOS_TEST_DATABASE_URL` 指向独立、已迁移的测试库。测试服务不沿用日常的 `BEEOS_DATABASE_URL`。未配置测试库时，依赖真实数据库的体检台测试会跳过。
 

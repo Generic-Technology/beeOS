@@ -110,6 +110,9 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 | --- | --- | --- |
 | `task_id` | 任务 ID | 主键，跨重启、改派和重新履约保持不变 |
 | `task_type` | 任务类型 | 描述要做什么，例如优化落地页 |
+| `organization_id` | 所属组织 | 引用 `beeos_organization.organization_id`。未核实归属的旧任务为空 |
+| `creator_type` | 创建人类型 | `user`、`agent` 或 `system`，历史未知时为空 |
+| `creator_id` | 创建人编号 | 由接入层根据登录身份填写。历史未知时为空 |
 | `biz_source` | 业务来源 | `human`（用户）、`agent`（智能体）、`system`（系统定时或事件触发） |
 | `biz_type` | 业务类型 | 任务关联的业务类型，例如商品优化批次、小票识别申请 |
 | `biz_id` | 业务申请编号 | 标识一次独立的业务申请。同一申请重投沿用原编号，新申请使用新编号 |
@@ -125,10 +128,10 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 
 **业务唯一性**
 
-主键为 `task_id`，建立联合唯一索引 `(biz_source, biz_type, biz_id)`。任务表没有指向 BeeBox 或履约单的外键。
+主键为 `task_id`。已归属的任务使用 `(organization_id, biz_source, biz_type, biz_id)` 联合唯一索引。未归属的任务由 `organization_id IS NULL` 的部分唯一索引保留原业务三元组的唯一性。任务表没有指向 BeeBox 或履约单的外键。
 同一组合最多对应一个任务，即使 `task_type` 不同或原任务已完成、已取消、已逻辑删除。查询已有任务须校验访问权限。
 
-三列均非空，使唯一索引覆盖每次受理。对同一商品发起两次独立优化时分配两个申请号，商品编号可以相同。
+三个业务字段均非空。对同一商品发起两次独立优化时分配两个申请号，商品编号可以相同。
 一次申请覆盖多个商品时，任务保留一个申请号，子项通过输入引用定位相应的商品明细。
 
 **任务状态枚举（首批 11 项，可扩展）**
@@ -383,7 +386,7 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 
 | 实体 | 唯一性与引用约束 | 主要查询 |
 | --- | --- | --- |
-| 任务 | 主键 `task_id`，联合唯一索引 `(biz_source, biz_type, biz_id)` 覆盖逻辑删除记录 | 业务申请编号、业务类型、来源、任务类型、任务状态、创建时间 |
+| 任务 | 主键 `task_id`，组织内的业务唯一性覆盖逻辑删除记录 | 业务申请编号、业务类型、来源、任务类型、任务状态、创建时间 |
 | 子项 | 所属任务与 `item_key` 组合唯一；受控更新以 `task_item_id + version` 为条件 | 任务下全部子项，含未开单子项 |
 | 履约单 | 主键 `order_id` 唯一，关联有效子项；受控更新以 `order_id + version` 为条件；同一子项最多一张活跃履约单（部分唯一索引，覆盖 `pending` / `running` / `waiting_external`） | 子项历史、状态、盒子、待恢复扫描（`order_status=running`） |
 | 过程记录 | `(order_id, op_id, retry_count)` 组合唯一；`(order_id, process_record_id)` 唯一（供结果记录复合外键引用）；每条记录归属一张履约单 | 按 `op_id`、操作状态查询过程 |
@@ -400,13 +403,13 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 
 ### 4.1 受理字段、唯一性与幂等
 
-`RuntimeService.submit_direct` 和 `submit_task` 共用以下任务字段。通过 Access 提交时，接入层根据已认证身份填写 `biz_source` 和 `request_scope`。
+`RuntimeService.submit_direct` 和 `submit_task` 共用以下任务字段。通过 Access 提交时，接入层根据已认证身份填写 `biz_source` 和 `request_scope`。账号和机器身份还会提供 `organization_id`、`creator_type` 与 `creator_id`。
 
 | 字段 | 约束 |
 | --- | --- |
 | `biz_source` | `human` / `agent` / `system` |
 | `biz_type` | 非空，业务类型（如 `receipt_capture_request`） |
-| `biz_id` | 非空，业务申请号；同一 `(biz_source, biz_type, biz_id)` 全局唯一，含逻辑删除任务 |
+| `biz_id` | 非空，业务申请号；同一 `(biz_source, biz_type, biz_id)` 在组织内唯一，含逻辑删除任务 |
 | `task_type` | 非空，任务类型（描述要做什么，与旧的「盒内任务入口」不是同一字段） |
 | `task_name` | 非空，看板展示名 |
 | `task_content` | 非空，原始诉求与预期交付说明 |
@@ -424,17 +427,19 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 
 - **一次事务**：同一事务内插入任务（`task_status=decomposed`；跳过 `created`）、全部子项（直投是一个子项，`item_key` 缺省 `"default"`；`item_status=pending`）与已就绪子项的履约单（`order_status=pending`，`order_id` 由应用生成 UUID v4）。任务在首张履约单开始执行时转 `fulfillment_in_progress`。拆解受理时 `items` 为必填非空列表，每项给出 `item_key` / `box_id` / `box_task` / `payload` 与可选的 `pre_item` / `handoff`；`pre_item` 必须指向本次拆解内的子项，自指、悬空前置、成环均整份拒绝。
 - **纯预检** 由 `RuntimeService.check_intake` 校验任务字段、依赖图、交接声明、盒子版本和投料契约。预检不查受理台账、不占用业务申请号或幂等键、不写 CAS，也不发起履约。
-- **业务申请号** 使用全局唯一的 `(biz_source, biz_type, biz_id)`，包括逻辑删除的任务。未传 `request_scope` 的内部调用保留按业务申请号返回既有任务的行为。
+- **业务申请号** 在组织内按 `(biz_source, biz_type, biz_id)` 判重，包括逻辑删除的任务。不同组织可以使用相同申请号。同一组织的不同创建人提交同一申请号时返回冲突。未指定组织和作用域的内部调用仍可重投同类未归属任务。
 - **接入请求** 由 Access 提供 `request_scope`，包含组织、主体和提交动作。直投和计划提交共享作用域。任务字段和规范化的子项列表共同生成 `request_hash`，其中包括投料、依赖、交接、目标盒子和显式指定的版本。未指定的版本不随盒子升级改变请求摘要。`execute` 仅控制首次受理后的执行，重投不会重新执行。
 - **重投判定** 先查业务申请号和可选的显式幂等键。作用域和请求摘要均匹配时，返回原任务与当前履约状态。内容不同、主体不同、任务已逻辑删除或历史任务缺少可验证的归属时，接入请求返回 `StateConflict`。
-- **显式幂等键** 仅用于提交。未提供时由业务申请号判重。提供 `Idempotency-Key` 时，Runtime 对作用域和键的组合计算 SHA-256 摘要。同一作用域内，每个键只能关联一个任务。同一请求可以绑定多个重试键。
-- **并发受理** 由全局业务唯一约束和幂等键主键共同保证。任务、关联、子项与初始履约单在同一数据库事务中提交。并发请求若认领同一幂等键却指向不同任务，后一个事务整体回滚。只有新建成功的一方可以触发执行。
+- **显式幂等键** 仅用于提交。未提供时由业务申请号判重。提供 `Idempotency-Key` 时，Runtime 对组织、作用域和键的组合计算 SHA-256 摘要。无组织调用沿用原先的作用域与键摘要。补录组织后的重试会在该组织内兼查旧摘要。同一作用域内，每个键只能关联一个任务。同一请求可以绑定多个重试键。
+- **并发受理** 由组织范围内的业务唯一索引和幂等键主键共同保证。任务、关联、子项与初始履约单在同一数据库事务中提交。并发请求若认领同一幂等键却指向不同任务，后一个事务整体回滚。只有新建成功的一方可以触发执行。
 - **就绪开单**：`pre_item` 全部验收通过前不开单，也不许执行（执行入口有依赖闸兜底）；上游子项验收通过后的同一事务里，把下游就绪子项开出待执行单；`POST /api/tasks/{id}/advance` 可手工触发同一次幂等开单。
 - **盒间接力**：子项 `item_ext_json.handoff = {目标投料字段: 上游 item_key}`，来源必须是它的 `pre_item`，目标字段必须是投料 schema 里的 `ref:` 类型；执行时按目标盒子自己声明的 schema 校验上游子项的已验收产出再接入，缺来源/形状不对/手填与接力同字段冲突都让该履约单失败（`handoff_failed`），不把缺字段的投料往下送。
 
 #### 受理台账迁移
 
-部署前通过 `Database.apply_migrations()` 应用 [002_intake_request.sql](../runtime/persistence/migrations/002_intake_request.sql)。保留已执行的 001 文件与历史任务，不根据业务申请号推断历史归属。
+部署前通过 `Database.apply_migrations()` 依次应用 [002 受理键](../runtime/persistence/migrations/002_intake_request.sql)、[003 账号与组织](../runtime/persistence/migrations/003_accounts.sql) 和 [004 任务归属](../runtime/persistence/migrations/004_task_organization.sql)。已执行的迁移文件保持原样。004 保留历史任务及所有重试键，归属字段默认留空。
+
+任务列表和单据报告都返回任务的三个归属字段。查询先在数据库中核对组织和整张任务图的盒子范围，再读取子项、凭证和产物。指定 `request_scope` 时还须匹配当前主体。平台管理员可使用 `organization=None` 查询全部组织。只有旧令牌显式启用 `legacy=True` 才会按旧作用域匹配无组织任务，读取连作用域也没有的历史任务还需要 `historical=True` 和跨主体权限。已明确归属的任务始终以组织列为准。
 
 | `beeos_intake_request` 字段 | 约束与用途 |
 | --- | --- |

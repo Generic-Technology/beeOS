@@ -23,6 +23,7 @@ requires_pg = pytest.mark.skipif(
 )
 
 _TABLES = (
+    "beeos_organization",
     "beeos_task_fulfillment_order_result_record",
     "beeos_task_fulfillment_order_process_record",
     "beeos_task_fulfillment_order",

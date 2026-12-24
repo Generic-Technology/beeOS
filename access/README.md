@@ -10,25 +10,25 @@
 - 同时提供看板与体检台时，先构建前端，再运行 `python -m kanban.web`。页面使用同一套 API，另有授权后的看板和体检台视图。
 - 命令行 `beeos` 和可选的 `beeos-mcp` 通过 HTTP 访问服务。客户端只配置 `BEEOS_API_URL` 和 `BEEOS_ACCESS_TOKEN`。远程服务需使用 HTTPS，令牌通过 Authorization 请求头发送。
 
-服务端使用单组织配置。将组织标识存入 `BEEOS_ORGANIZATION`，默认值为 `default`。将以下 JSON 数组格式的配置放入服务环境变量 `BEEOS_ACCESS_PRINCIPALS`。示例中的摘要需要替换。每个主体使用独立的随机令牌，服务端保存其 SHA-256 小写十六进制摘要。
+## 浏览器登录与组织权限
 
-```json
-[
-  {
-    "subject": "archive-agent",
-    "source": "agent",
-    "token_sha256": "<替换为64位摘要>",
-    "permissions": ["discover", "check", "read", "submit"],
-    "boxes": ["project_archive_box"],
-    "all_tasks": false,
-    "historical": false
-  }
-]
-```
+首次升级请先备份、应用 003 和 004 迁移，按[开通指南](../docs/account-provision.md)创建账号。历史任务需逐条核实 ID、业务编号和盒子清单。未归属任务不向普通企业开放。
 
-- `source` 可取 human、agent 或 system。服务端确定业务来源、审批人、取消人和版本确认人。v1 拒绝客户端指定这些字段，旧接口忽略它们。
-- 默认只允许访问本人名下且全部子项都在授权盒子范围内的任务。空盒子清单不授予任何盒子，通配清单 `["*"]` 覆盖全部。设置 `all_tasks` 会将已授权操作扩展至同组织其他人的任务。访问缺少归属的历史任务还要启用 `historical`。历史核对账号建议只授予读取和发现权限。不要把此配置用于共享数据库的多租户隔离。
-- 浏览器仅在内存中保存令牌。看板需要 discover、read，体检台另需 inspect。每个 Agent 或 SaaS 接入方单独授权，避免共用操作员身份。
+| 角色 | 权限 |
+|---|---|
+| 平台管理员 | 跨企业查看与操作、体检台、管理组织与用户、分配盒子 |
+| 企业管理员 | 企业内授权盒子的任务、执行与验收、管理本企业业务员 |
+| 业务员 | 企业内授权盒子的任务、提交、推进和执行。可另授予人工验收 |
+| 机器身份 | 由 API 密钥限定盒子和动作，只能查询自己的任务，不可管理账号、体检或人工验收 |
+
+登录使用账号和密码。服务端仅保存带盐的 scrypt 密码摘要和会话摘要，连续 5 次失败锁定 15 分钟。浏览器通过 HttpOnly Cookie 保持 8 小时会话，正式环境需要 HTTPS。首次使用初始密码须先改密。退出登录撤销当前会话，密码变化或停用会撤销相应的全部会话。
+
+- POST /api/v1/session/login 接受 username、password。GET /api/v1/session 返回当前身份与 csrf_token。两者均不返回会话凭证本身。
+- 已登录的浏览器写操作需带 X-CSRF-Token 请求头，并使用 application/json。POST /api/v1/session/password 接受 current_password 和 new_password。POST /api/v1/session/logout 接受空对象。
+- GET 或 POST /api/v1/users 用于查询或新建用户。POST /api/v1/users/{user_id} 可改变启用状态、授予验收或重置密码。企业管理员只管理本企业业务员。
+- GET 或 POST /api/v1/organizations 用于查询或新增企业。POST /api/v1/organizations/{organization_id} 管理名称、启用状态和盒子范围。只能由平台管理员操作。
+- 生产配置 `BEEOS_PUBLIC_ORIGIN`，使用空格分隔的 HTTPS 站点地址。代理应传递原始 Host、Origin、Cookie、X-CSRF-Token 与 X-Forwarded-Proto。独占外部凭证的盒子须设置 `BEEOS_BOX_ORGANIZATIONS`，如 `{"project_archive_box":"wanxin"}`，禁止分配到其他企业。平台管理员提交新任务时默认归入其所属企业。
+- 机器密钥通过服务端命令签发与撤销。为部署检查保留 `BEEOS_ACCESS_PRINCIPALS` 兼容配置，建议只配置 source 为 system、permissions 为 ["discover"]、boxes 为 ["*"] 的自检主体，token_sha256 保存服务令牌摘要，客户端使用 `BEEOS_ACCESS_TOKEN`。旧环境凭证没有企业账号管理权限，升级时请移除旧人员令牌。
 - 缺少凭证时接口默认拒绝访问。单机开发可显式设置 `BEEOS_TRUSTED_LOCAL=1`，仅适用于未配置凭证的隔离开发环境，授予完整本机权限。HTTP 需环回监听、环回访问和本机 Host。生产、反向代理和共享主机禁止开启。生产应在可信 HTTPS 代理后运行，保留 Authorization 和 Idempotency-Key 请求头。
 - 数据库与对象存储只配置在服务端。已有环境升级前备份数据库，调用 `Database.from_env().apply_migrations()` 应用增量迁移。发布脚本会检查令牌、备份并迁移。详见[持久化说明](../docs/runtime-persistence-model.md)。
 

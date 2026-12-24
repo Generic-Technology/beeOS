@@ -84,6 +84,7 @@ SELECT o.order_id, o.task_item_id, o.task_id, o.beebox_id, o.beebox_version,
        i.item_key, i.item_type, i.item_name, i.item_desc, i.item_status,
        i.pre_item, i.item_ext_json,
        t.task_type, t.task_name, t.task_content, t.task_status,
+       t.organization_id, t.creator_type, t.creator_id,
        t.biz_source, t.biz_type, t.biz_id, t.task_ext_json
   FROM beeos_task_fulfillment_order o
   JOIN beeos_task_item i ON i.task_item_id = o.task_item_id AND NOT i.is_deleted
@@ -354,6 +355,9 @@ class RuntimeReadModel:
             "beeline_id": row["beeline_id"],
             "beeline_version": row["beeline_version"],
             "intent": box_task,
+            "organization_id": row["organization_id"],
+            "creator_type": row["creator_type"],
+            "creator_id": row["creator_id"],
             "originator": row["biz_source"],
             "subject_ref": row["biz_id"],
             "subject_kind": row["biz_type"],
@@ -402,6 +406,7 @@ class RuntimeReadModel:
         with self.database.transaction() as conn:
             tasks = conn.execute(
                 "SELECT task_id, task_type, biz_source, biz_type, biz_id, "
+                "organization_id, creator_type, creator_id, "
                 "task_name, task_content, task_status, task_ext_json, "
                 "created_at, updated_at, finished_at "
                 "FROM beeos_task t WHERE NOT is_deleted " + where +
@@ -482,6 +487,9 @@ class RuntimeReadModel:
                 {
                     "task_id": str(task["task_id"]),
                     "task_type": task["task_type"],
+                    "organization_id": task["organization_id"],
+                    "creator_type": task["creator_type"],
+                    "creator_id": task["creator_id"],
                     "biz_source": task["biz_source"],
                     "biz_type": task["biz_type"],
                     "biz_id": task["biz_id"],

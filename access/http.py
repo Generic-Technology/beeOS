@@ -14,10 +14,12 @@ import psycopg
 from pydantic import ValidationError
 
 from runtime.persistence import errors
+from runtime.persistence.database import Database
 from runtime.service import to_jsonable
 
+from . import accounts, browser, sessions
 from .contract import ENDPOINTS, PREFIX, AccessError, not_found
-from .identity import authenticate
+from .identity import account_actor, authenticate, machine_actor
 from .service import AccessService
 
 _MAX_BODY = 32 * 1024 * 1024
@@ -90,14 +92,14 @@ class AccessRequestHandler(BaseHTTPRequestHandler):
             in ("none", "same-origin")
         )
 
-    def _body(self):
+    def _body(self, maximum=_MAX_BODY):
         if (
             self.headers.get("Transfer-Encoding")
             or len(self.headers.get_all("Content-Length", [])) > 1
         ):
             raise AccessError(400, "invalid_request", "不支持此请求编码")
         length = int(self.headers.get("Content-Length", "0"))
-        if not 0 <= length <= _MAX_BODY:
+        if not 0 <= length <= maximum:
             raise AccessError(413, "too_large", "请求体过大")
         if (
             length
@@ -110,44 +112,126 @@ class AccessRequestHandler(BaseHTTPRequestHandler):
             raise AccessError(400, "invalid_request", "请求体应为 JSON 对象")
         return data
 
+    def _database(self):
+        return (
+            self.runtime_service.database
+            if self.runtime_service is not None
+            else Database.from_env()
+        )
+
     def _dispatch(self):
         request_id = uuid4().hex
         actor, action, key = None, None, ""
         status = 200
+        cookie = None
         try:
             url = urlsplit(self.path)
             query = dict(parse_qsl(url.query, max_num_fields=32))
             view = self.views.get(url.path) if self.command == "GET" else None
-            if view:
+            account_route = browser.route(self.command, url.path)
+            if account_route:
+                action, key = account_route
+            elif view:
                 action = view.__name__
             else:
                 action, key, legacy = resolve(self.command, url.path)
-            for header in ("Authorization", "Idempotency-Key", "Host", "Origin"):
+            for header in (
+                "Authorization",
+                "Idempotency-Key",
+                "Host",
+                "Origin",
+                "Cookie",
+                "X-CSRF-Token",
+                "Content-Type",
+            ):
                 if len(self.headers.get_all(header, [])) > 1:
                     raise ValueError
-            actor = authenticate(self.headers.get("Authorization"), local=self._local())
-            api = AccessService(
-                actor, service=self.runtime_service, registry=self.registry
-            )
-            if view:
-                result = view(api, query)
+            local = self._local()
+            auth = self.headers.get("Authorization")
+            token = browser.cookie_token(self.headers, local)
+            user = None
+            if action == "login":
+                browser.verify_post(self.headers, local)
+                login = accounts.Login.model_validate(self._body(8192))
+                db = self._database()
+                new_token, user = sessions.login(db, login.username, login.password)
+                if token:
+                    sessions.logout(db, token)
+                actor = account_actor(user)
+                cookie = browser.session_cookie(local, new_token)
+                result = browser.public_user(user)
             else:
-                actor.require(action)
-                idem = self.headers.get("Idempotency-Key")
-                if idem is not None and (
-                    action != "submit_task" or not re.fullmatch(r"[!-~]{1,128}", idem)
-                ):
-                    raise AccessError(
-                        400, "invalid_key", "幂等键无效或操作不支持幂等键"
-                    )
-                result = api.call(
-                    action,
-                    key=key,
-                    query=query,
-                    legacy=legacy,
-                    body=self._body() if self.command == "POST" else None,
-                    idempotency_key=idem,
+                if token and not auth:
+                    user = sessions.session_user(self._database(), token)
+                    actor = account_actor(user)
+                    if self.command == "POST":
+                        browser.verify_post(self.headers, local, user)
+                    if user["must_change_password"] and action not in (
+                        "session",
+                        "logout",
+                        "change_password",
+                    ):
+                        raise AccessError(403, "password_required", "请先修改初始密码")
+                elif auth and auth.lower().startswith("bearer bee_"):
+                    actor = machine_actor(self._database(), auth[7:])
+                else:
+                    actor = authenticate(auth, local=local)
+                api = AccessService(
+                    actor, service=self.runtime_service, registry=self.registry
                 )
+                if account_route:
+                    if (
+                        not user
+                        and local
+                        and not auth
+                        and actor.subject == "local"
+                        and action == "session"
+                    ):
+                        result = {
+                            "username": "local",
+                            "user_id": "local",
+                            "organization_id": actor.organization,
+                            "organization_name": "本机开发",
+                            "role": "platform_admin",
+                            "csrf_token": "local",
+                            "can_decide": True,
+                            "must_change_password": False,
+                        }
+                    elif not user:
+                        raise AccessError(403, "session_required", "此操作需要账号登录")
+                    else:
+                        body = self._body(65536) if self.command == "POST" else {}
+                        result = browser.browser_action(
+                            action,
+                            key,
+                            self._database(),
+                            body,
+                            user,
+                            token,
+                            api.registry,
+                        )
+                        if action in ("logout", "change_password"):
+                            cookie = browser.session_cookie(local, "")
+                elif view:
+                    result = view(api, query)
+                else:
+                    actor.require(action)
+                    idem = self.headers.get("Idempotency-Key")
+                    if idem is not None and (
+                        action != "submit_task"
+                        or not re.fullmatch(r"[!-~]{1,128}", idem)
+                    ):
+                        raise AccessError(
+                            400, "invalid_key", "幂等键无效或操作不支持幂等键"
+                        )
+                    result = api.call(
+                        action,
+                        key=key,
+                        query=query,
+                        legacy=legacy,
+                        body=self._body() if self.command == "POST" else None,
+                        idempotency_key=idem,
+                    )
             payload = json.dumps(
                 to_jsonable(result), ensure_ascii=False, allow_nan=False
             ).encode()
@@ -173,6 +257,8 @@ class AccessRequestHandler(BaseHTTPRequestHandler):
         print(json.dumps(audit), file=sys.stderr, flush=True)
         self.send_response(status)
         self.send_header("X-Request-ID", request_id)
+        if status == 200 and cookie:
+            self.send_header("Set-Cookie", cookie)
         if status == 401:
             self.send_header("WWW-Authenticate", "Bearer")
         self.send_header("Content-Type", "application/json; charset=utf-8")
