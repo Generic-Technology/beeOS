@@ -39,6 +39,9 @@ REPO = pathlib.Path(__file__).resolve().parent.parent
 WORKSHOP_DIR = REPO / "workshop"
 
 
+pytestmark = pytest.mark.usefixtures("trusted_local_access")
+
+
 def _business_facts() -> set[str]:
     facts = set()
     for box_id, (get_def, _bl) in BOX_REGISTRY.items():
@@ -154,10 +157,8 @@ class TestHealthEndpoints:
         except urllib.error.HTTPError as exc:
             assert exc.code == 404
             body = json.loads(exc.read())
-            assert "no_such_box" in body["error"]
-            assert body["registered"] == sorted(BOX_REGISTRY), (
-                "404 得说清目录里有哪些盒子"
-            )
+            assert body["code"] == "not_found"
+            assert "registered" not in body
         else:
             pytest.fail("不存在的盒子居然答了 200")
 
@@ -174,7 +175,7 @@ class TestHealthEndpoints:
 
         monkeypatch.setattr(RuntimeReadModel, "list_order_records", recent)
         monkeypatch.setattr(
-            "workshop.views.box_metrics_readings", lambda _id, records: records
+            "runtime.catalog.BoxCatalog.box_metrics_readings", lambda self, _id, records: records
         )
         with urllib.request.urlopen(f"{pg_server_url}/api/workshop") as resp:
             assert resp.headers.get_content_type() == "application/json"

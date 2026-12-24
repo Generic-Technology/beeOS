@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { ArrowUpRight, Bot, Boxes, ChevronDown, ChevronUp, CircleAlert, ClipboardList, Filter, Inbox, Plus, Search, X } from 'lucide-react'
 import { boxName, dateTime, stateText, tone, type Box, type OrderReport, type Task } from './types'
-import { orderReportUrl, useResource } from './data'
+import { api } from './api'
+import { taskForOrder, useResource } from './data'
 
 export function Tabs({ options, current, onChange }: {
   options: string[]; current: number; onChange: (index:number) => void
@@ -43,8 +44,8 @@ export function AssetPicker({boxes,selected,select}: {
   // The history endpoint has no subject identity. Only a known order belongs to a selected task.
   const taskOrder = box?.order
   const history = useResource<{artifacts: OrderReport[]}>(box && !taskOrder
-    ? '/api/boxes/' + encodeURIComponent(box.box_id) + '/artifacts' : undefined, 0)
-  const latest = useResource<OrderReport>(taskOrder ? orderReportUrl(taskOrder.order_id) : undefined, 0)
+    ? api.artifacts(box.box_id) : undefined, 0)
+  const latest = useResource<OrderReport>(taskOrder ? api.order(taskOrder.order_id, 'report') : undefined, 0)
   const error = latest.error || history.error
   const rows = taskOrder ? latest.data ? latest.data.artifact ? [latest.data] : [] : undefined : history.data?.artifacts
   const unique = new Map(rows?.map(r=>[r.order_id,r]))
@@ -65,15 +66,20 @@ export function AssetPicker({boxes,selected,select}: {
   </>
 }
 
+const taskStates = {
+  done: ['已完成', 'good'], failed: ['已失败', 'bad'], cancelled: ['已取消', 'muted'],
+  waiting: ['等待处理', 'warn'], in_progress: ['履约中', 'info'],
+}
+
 export function Tasks({ tasks, active, boxes, recent, orderId, choose, selectOrder, compose }: {
   tasks: Task[]; active?: Task; boxes: Box[]; recent: OrderReport[]; orderId?: string
-  choose:(t?:Task)=>void; selectOrder:(r:Summary)=>void; compose:()=>void
+  choose:(t?:Task)=>void; selectOrder:(r:Summary)=>void; compose?:()=>void
 }) {
   const [tab,setTab] = useState(0)
   const [search,setSearch] = useState('')
   const [filter,setFilter] = useState('')
   const filtered = tasks.filter(t => (!filter || t.state === filter) &&
-    [t.label,t.ref,...t.boxes.map(b=>b.display_name)].join(' ').toLowerCase().includes(search.trim().toLowerCase()))
+    [t.label,t.ref,t.task_id,...t.boxes.map(b=>b.display_name)].join(' ').toLowerCase().includes(search.trim().toLowerCase()))
   const orders = new Map<string, Summary>()
   for (const order of recent) orders.set(order.order_id,order)
   for (const t of active ? [active] : tasks) {
@@ -98,7 +104,7 @@ export function Tasks({ tasks, active, boxes, recent, orderId, choose, selectOrd
   return <section className="panel tasks" aria-label="任务管理">
     <div className="panel-head">
       <h2><ClipboardList/>任务管理</h2>
-      <button className="action" onClick={compose}><Plus size={16}/>提交任务</button>
+      {compose && <button className="action" onClick={compose}><Plus size={16}/>提交任务</button>}
     </div>
     <Tabs options={['任务列表','任务子项','履约单']} current={tab} onChange={setTab}/>
     {tab === 0 && <>
@@ -107,16 +113,17 @@ export function Tasks({ tasks, active, boxes, recent, orderId, choose, selectOrd
           onChange={e=>setSearch(e.target.value)}/>{search && <button className="tool" title="清空" onClick={()=>setSearch('')}><X/></button>}</label>
         <label className={'select-icon' + (filter ? ' active' : '')} title="筛选任务">
           <Filter size={16}/><select aria-label="筛选任务" value={filter} onChange={e=>setFilter(e.target.value)}>
-            <option value="">全部任务</option><option value="done">已完成</option><option value="failed">未完成</option>
+            <option value="">全部任务</option>
+            {Object.entries(taskStates).map(([state,[label]])=><option key={state} value={state}>{label}</option>)}
           </select>
         </label>
       </div>
       <div className="list-scroll" key={search + filter}>
-        {filtered.map(t => <button key={t.kind + '/' + t.ref} className="task-row" aria-pressed={t === active}
-          title={(t.label || t.ref) + ' · ' + t.ref} onClick={()=>choose(t === active ? undefined : t)}>
-          <i className={'dot ' + (t.boxes.some(b=>b.status==='waiting_external') ? 'warn' : t.state === 'done' ? 'good':'bad')}/>
+        {filtered.map(t => <button key={t.task_id} className="task-row" aria-pressed={t === active}
+          title={[t.label,t.ref,t.task_id].filter(Boolean).join(' · ')} onClick={()=>choose(t === active ? undefined : t)}>
+          <i className={'dot ' + taskStates[t.state][1]} aria-hidden="true"/>
           <span className="task-text">{t.label || t.ref}</span>
-          <span className="task-meta"><Boxes size={13}/>{t.boxes.length} 个 BeeBox <time>{dateTime(t.at)}</time></span>
+          <span className="task-meta"><Boxes size={13}/>{t.boxes.length} 个 BeeBox · {taskStates[t.state][0]} <time>{dateTime(t.at)}</time></span>
         </button>)}
         {!filtered.length && <Empty text={tasks.length ? '没有匹配的任务' : '暂无任务'}/>}
       </div>
@@ -147,10 +154,7 @@ export function Tasks({ tasks, active, boxes, recent, orderId, choose, selectOrd
       <div className="list-caption">最近履约</div>
       {[...orders.values()].sort((a,b)=>b.created_at.localeCompare(a.created_at)).map(r=>{
         const box = boxes.find(b=>b.box_id===r.box_id)
-        const task = tasks.find(t =>
-          (!!r.task_id && t.task_id === r.task_id)
-          || (!!r.subject_ref && r.subject_ref === t.ref && r.subject_kind === t.kind)
-          || t.boxes.some(b => b.order_id === r.order_id))
+        const task = taskForOrder(tasks,r)
         const item = task?.items?.find(i => i.task_item_id === r.task_item_id)
           ?? task?.items?.find(i => i.item_key === r.item_key && i.beebox_id === r.box_id)
           ?? task?.items?.find(i => i.beebox_id === r.box_id)

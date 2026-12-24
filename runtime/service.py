@@ -64,6 +64,10 @@ class RuntimeService:
     def get_task_detail(self, task_id: Any) -> dict[str, Any]:
         return self._resources.get_task_detail(task_id)
 
+    def check_intake(self, **fields: Any) -> dict[str, Any]:
+        """只预检单盒投料或任务图，无数据库、对象存储和业务写入。"""
+        return intake.check_intake(self._resources, **fields)
+
     def intake_direct(
         self,
         *,
@@ -83,6 +87,8 @@ class RuntimeService:
         expected_result: Any = None,
         beebox_version: Optional[int] = None,
         beeline_version: Optional[int] = None,
+        request_scope: str | None = None,
+        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         return intake.intake_direct(
             self._resources,
@@ -92,6 +98,8 @@ class RuntimeService:
             task_type=task_type,
             task_name=task_name,
             task_content=task_content,
+            request_scope=request_scope,
+            idempotency_key=idempotency_key,
             box_id=box_id,
             box_task=box_task,
             payload=payload,
@@ -114,6 +122,8 @@ class RuntimeService:
         task_name: str,
         task_content: str,
         items: list[dict[str, Any]],
+        request_scope: str | None = None,
+        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         return intake.intake_task(
             self._resources,
@@ -123,6 +133,8 @@ class RuntimeService:
             task_type=task_type,
             task_name=task_name,
             task_content=task_content,
+            request_scope=request_scope,
+            idempotency_key=idempotency_key,
             items=items,
         )
 
@@ -191,9 +203,18 @@ class RuntimeService:
             self._resources, task_id=task_id, reason=reason, cancelled_by=cancelled_by
         )
 
-    def submit_direct(self, *, execute: bool = True, **fields: Any) -> dict[str, Any]:
+    def submit_direct(
+        self,
+        *,
+        execute: bool = True,
+        request_scope: str | None = None,
+        idempotency_key: str | None = None,
+        **fields: Any,
+    ) -> dict[str, Any]:
         """单盒直投，重投时只读原履约单。"""
-        intake = self.intake_direct(**fields)
+        intake = self.intake_direct(
+            request_scope=request_scope, idempotency_key=idempotency_key, **fields
+        )
         created = bool(intake.get("created"))
         order = intake.get("order")
         if created and execute and order is not None:
@@ -210,9 +231,18 @@ class RuntimeService:
             }
         return {"created": created, **state}
 
-    def submit_task(self, *, execute: bool = True, **fields: Any) -> dict[str, Any]:
+    def submit_task(
+        self,
+        *,
+        execute: bool = True,
+        request_scope: str | None = None,
+        idempotency_key: str | None = None,
+        **fields: Any,
+    ) -> dict[str, Any]:
         """受理任务，仅对新任务沿依赖图执行已就绪的履约单。"""
-        intake = self.intake_task(**fields)
+        intake = self.intake_task(
+            request_scope=request_scope, idempotency_key=idempotency_key, **fields
+        )
         created = bool(intake.get("created"))
         task_id = intake["task"]["task_id"]
         if created and execute:

@@ -25,6 +25,7 @@
 
 from __future__ import annotations
 
+import inspect
 import re
 import sys
 from pathlib import Path
@@ -32,19 +33,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from core import metrics as cm  # noqa: E402
-from kanban.trigger import (  # noqa: E402
-    BOX_REGISTRY,
-    METRIC_COMPUTERS,
-    RUNNER_REGISTRY,
-    _payload_kind,
-)
-
-OPS = (">=", "<=", "==", "!=", ">", "<")
+from bootstrap import registry
+from core import metrics as cm
 
 rows = []
-for bid, (loader, beelines) in sorted(BOX_REGISTRY.items()):
-    d = loader()
+for bid, entry in sorted(registry.items()):
+    d = entry.definition
     res = d.result
     schema = d.get_schema(res.result_schema)
     fields = {f.name for f in schema.fields} if schema else set()
@@ -65,36 +59,27 @@ for bid, (loader, beelines) in sorted(BOX_REGISTRY.items()):
                 bad_exc.append((cond, f"字段 {f} 不在 result schema"))
 
     # 指标闭合
-    computers = METRIC_COMPUTERS.get(bid, {})
+    computers = dict(entry.computers)
     unwired = cm.unwired(d, computers)
     orphans = cm.orphan_computers(d, computers)
 
     # 引用闭合
-    runner = RUNNER_REGISTRY.get(bid)
+    runner = entry.runner
+    handlers = runner.handlers
     missing_ops = []
-    if runner is not None:
-        for bl_id, bl_loader in beelines.items():
-            bl = bl_loader()
-            for op in bl.operations:
-                if not runner.supports(op.type):
-                    missing_ops.append(f"{bl_id}:{op.type}")
-
-    # 形态诚实：live 盒子的每个 op 都要有真 handler
     stub_ops = []
-    if runner is not None:
-        for bl_id, bl_loader in beelines.items():
-            for op in bl_loader().operations:
-                if not runner.supports(op.type):
-                    continue
-                # 抓桩：handler 源码里出现 skeleton 就说明没实现
-                import inspect
-                from kanban.trigger import RUNNER_REGISTRY as RR
-                try:
-                    src = inspect.getsource(RR[bid]._handlers[op.type])
-                except Exception:
-                    src = ""
-                if "skeleton" in src.lower():
-                    stub_ops.append(op.type)
+    for op in entry.beeline.all_operations():
+        if op.children:
+            continue
+        if not runner.supports(op.type):
+            missing_ops.append(f"{entry.beeline.id}:{op.type}")
+            continue
+        try:
+            src = inspect.getsource(handlers[op.type])
+        except (OSError, TypeError):
+            src = ""
+        if "skeleton" in src.lower():
+            stub_ops.append(op.type)
 
     free_text = [t.type for t in d.task if t.accepts_free_text]
 

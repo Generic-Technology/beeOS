@@ -11,6 +11,7 @@ beebox.py 用 assemble() 校验契约、路线和实现，包对外提供 BOX �
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import keyword
 import re
@@ -22,7 +23,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
 BOXES_DIR = REPO_ROOT / "boxes"
-TRIGGER_PATH = REPO_ROOT / "kanban" / "trigger.py"
+ENABLED_PATH = BOXES_DIR / "enabled.py"
 ROOT_README = REPO_ROOT / "README.md"
 PYPROJECT_PATH = REPO_ROOT / "pyproject.toml"
 
@@ -91,6 +92,8 @@ def parse_box_id(box_id: str) -> tuple[str, str]:
             f"box_id {box_id!r} 不合法：必须以 `_box` 结尾"
         )
     module = box_id[: -len("_box")]
+    if module == "enabled":
+        raise ValueError("enabled 是盒子启用清单的模块名")
     if keyword.iskeyword(module):
         raise ValueError(f"盒子模块名 {module!r} 是 Python 关键字")
     prefix = module.split("_")[-1]
@@ -464,36 +467,39 @@ def write_box(spec: BoxSpec, out_dir: Path, *, force: bool = False) -> list[Path
 
 
 def registration_snippet(spec: BoxSpec) -> str:
-    """在 trigger.py 导入盒子包，在 register_box 定义后登记一次。"""
-    # 模块名可能等于 register_box、box_meta 或 Python 内置函数。
-    alias = f"{spec.module}_package"
-    return f"from boxes import {spec.module} as {alias}\nregister_box({alias})"
+    """启用清单只包含盒子的包名。"""
+    return f'    "{spec.module}",'
 
 
 def apply_registration(
     spec: BoxSpec,
     *,
-    trigger_path: Path,
+    enabled_path: Path,
     readme_path: Path,
     pyproject_path: Path,
 ) -> list[str]:
-    """把盒子登记在接入层、文档和打包清单中。检查完三个位置再写文件。"""
-    trigger = trigger_path.read_text(encoding="utf-8")
-    import_line, call_line = registration_snippet(spec).splitlines()
-    if re.search(rf"^from boxes import {spec.module}(?: as \w+)?$", trigger, re.MULTILINE):
+    """更新启用清单、文档和打包清单，所有检查均通过后再写文件。"""
+    enabled = enabled_path.read_text(encoding="utf-8")
+    assignments = [
+        node for node in ast.parse(enabled).body
+        if isinstance(node, ast.Assign)
+        and any(isinstance(t, ast.Name) and t.id == "ENABLED_BOXES" for t in node.targets)
+    ]
+    if len(assignments) != 1 or not isinstance(assignments[0].value, ast.Tuple):
+        raise SystemExit(f"{enabled_path} 需要唯一的 ENABLED_BOXES 元组")
+    value = assignments[0].value
+    names = ast.literal_eval(value)
+    if spec.module in names:
         raise SystemExit(f"{spec.box_id} 已经注册过了")
-
-    # 新盒子紧跟现有盒子，保留登记顺序，不依赖任何特定业务盒的名字。
-    for pattern, line in (
-        (r"^from boxes import \w+(?: as \w+)?$", import_line),
-        (r"^register_box\(\w+\)$", call_line),
-    ):
-        matches = list(re.finditer(pattern, trigger, re.MULTILINE))
-        if not matches:
-            raise SystemExit(f"{trigger_path} 找不到盒子登记位置，无法插入 {line}")
-        pos = matches[-1].end()
-        trigger = trigger[:pos] + "\n" + line + trigger[pos:]
-    compile(trigger, str(trigger_path), "exec")
+    # 只变更启用清单，禁止拼接 import 或可执行语句。
+    lines = enabled.splitlines(keepends=True)
+    if value.lineno == value.end_lineno:
+        items = "".join(f'    "{name}",\n' for name in (*names, spec.module))
+        lines[value.lineno - 1] = f"ENABLED_BOXES = (\n{items})\n"
+    else:
+        lines.insert(value.end_lineno - 1, registration_snippet(spec) + "\n")
+    enabled = "".join(lines)
+    compile(enabled, str(enabled_path), "exec")
 
     readme = readme_path.read_text(encoding="utf-8")
     rows = list(re.finditer(r"^  \| \[`[^`]+/`\]\(boxes/[^)]+\).*", readme, re.MULTILINE))
@@ -519,11 +525,11 @@ def apply_registration(
     )
     pyproject = pyproject[:anchor.end()] + additions + pyproject[anchor.end():]
 
-    trigger_path.write_text(trigger, encoding="utf-8")
+    enabled_path.write_text(enabled, encoding="utf-8")
     readme_path.write_text(readme, encoding="utf-8")
     pyproject_path.write_text(pyproject, encoding="utf-8")
     return [
-        f"{trigger_path.name} 已注册 {spec.box_id}",
+        f"{enabled_path.name} 已注册 {spec.box_id}",
         f"{readme_path.name} 已更新盒子清单",
         f"{pyproject_path.name} 已登记 {', '.join(packages)}",
     ]
@@ -578,13 +584,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.apply:
         for note in apply_registration(
             spec,
-            trigger_path=TRIGGER_PATH,
+            enabled_path=ENABLED_PATH,
             readme_path=ROOT_README,
             pyproject_path=PYPROJECT_PATH,
         ):
             print(f"✓ {note}")
     else:
-        print("\n请将下面两行分别添加到 kanban/trigger.py 的盒子导入和注册位置。")
+        print("\n请将下面一行添加到 boxes/enabled.py 的 ENABLED_BOXES 元组。")
         print(registration_snippet(spec))
         print("请同步根 README 的盒子清单和 pyproject.toml 的子包列表。")
     return 0

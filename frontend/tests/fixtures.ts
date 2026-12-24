@@ -37,6 +37,7 @@ export function box(box_id: string, display_name: string, overrides: Partial<Box
 export function dashboard(boxes: Box[], overrides: Partial<Dashboard> = {}): Dashboard {
   const ids = boxes.map(item => item.box_id)
   return {
+    allowed_actions: ['submit_task', 'execute_order'],
     boxes: ids,
     tasks: [],
     box_stats: boxes,

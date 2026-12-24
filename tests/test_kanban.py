@@ -12,7 +12,12 @@
 from __future__ import annotations
 
 from kanban.cli import main, render_dashboard
+import pytest
+
 from tests.pg_support import clean_db, pg_database, requires_pg  # noqa: F401
+
+
+pytestmark = pytest.mark.usefixtures("trusted_local_access")
 
 
 def _empty_dashboard() -> dict:
@@ -162,7 +167,7 @@ class TestKanbanCli:
             service=service,
         )
         monkeypatch.setattr(
-            "kanban.trigger.create_runtime_service", lambda **kw: service
+            "bootstrap.create_runtime_service", lambda **kw: service
         )
 
         assert main([]) == 0

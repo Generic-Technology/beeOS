@@ -27,7 +27,7 @@ BeeOS 把这些约定写进盒子的声明，并在执行前后检查。
 
 ## 快速开始
 
-需要 **Python 3.11+**、Git 和可访问依赖源的网络。构建四区控制台和体检台还需 Node.js 22.12+ 和 npm。以下为 macOS / Linux 的 Bash 命令，请在同一终端执行。
+需要 **Python 3.11+**、Git、PostgreSQL 和可访问依赖源的网络。构建四区控制台和体检台还需 Node.js 22.12+ 和 npm。以下为 macOS / Linux 的 Bash 命令，请在同一终端执行。
 
 ```bash
 git clone https://github.com/Generic-Technology/beeOS.git
@@ -38,10 +38,15 @@ python -m pip install --upgrade pip
 python -m pip install -e '.[dev]'
 npm --prefix frontend ci
 npm --prefix frontend run build
-python -m kanban.web
+# 已有本地 PostgreSQL 时，先创建开发专用的空库并初始化结构。
+createdb beeos_dev
+export BEEOS_DATABASE_URL=postgresql:///beeos_dev
+python -c 'from runtime.persistence import Database; print(Database.from_env().apply_migrations())'
+BEEOS_TRUSTED_LOCAL=1 python -m kanban.web
 ```
 
 如使用更高版本 Python，请将 `python3.11` 替换为对应解释器命令。
+`BEEOS_TRUSTED_LOCAL=1` 仅供本机回环地址上的独立开发服务使用。共享部署请使用下方的令牌认证。已有开发库时跳过 `createdb`，按实际连接串设置 `BEEOS_DATABASE_URL`。
 打开 [履约控制台](http://localhost:8765) 查看任务、BeeBox、履约评测和调用记录。打开 [Workshop 体检台](http://localhost:8765/workshop) 检查声明。
 Python 服务直接托管两个页面的构建产物。缺少构建产物时，对应页面返回 HTTP 503 并提示构建，JSON API 仍可使用。开发与浏览器测试见[控制台说明](kanban/README.md)。
 新安装尚无履约历史，可在下方示例运行后刷新看板。停止服务使用 `Ctrl+C`；端口被占用时可用 `python -m kanban.web --port 8766`。
@@ -54,22 +59,29 @@ Python 服务直接托管两个页面的构建产物。缺少构建产物时，�
 
 ```bash
 source .venv/bin/activate
-python -m pytest tests/ -q
+BEEOS_DATABASE_URL= BEEOS_TEST_DATABASE_URL= python -m pytest tests/ -q
 ```
 
-当前仓库已接入第一只业务盒子 **项目档案盒**（`project_archive_box`）：
-把万鑫运营提供的项目档案录入内网业务系统，并通过官网发布链路发布上线、回读核验。
-旧 WMS 7 只盒子与小票盒已整体移除；新盒子按新设计、用 `scripts/new_box.py` 脚手架接入。
+这个命令跳过需要数据库的测试。运行数据库测试时单独设置 `BEEOS_TEST_DATABASE_URL`，仅使用可清空的测试库。测试夹具会清理表数据。
 
-配置模型后启动看板：
+### 独立运行接入服务
+
+只调用 API 时，安装 Python 包即可。沿用上面的开发库配置，在本机另开端口运行 `BEEOS_TRUSTED_LOCAL=1 beeos-api --port 8766`。以下查询不执行盒子，也不会发布项目。
 
 ```bash
-export BEEOS_LLM_API_KEY='<你的真实密钥>'
-export BEEOS_LLM_BASE_URL='https://api.minimaxi.com/v1'
-python -m kanban.web
+curl --fail http://127.0.0.1:8766/api/v1/boxes
+BOX_ID=project_archive_box
+curl --fail "http://127.0.0.1:8766/api/v1/boxes/$BOX_ID"
+BEEOS_API_URL=http://127.0.0.1:8766 beeos list_boxes
 ```
 
-没有注册盒子时投料口没有可选项；当前已注册 `project_archive_box`，可从看板按盒子投料。
+正式提交前用 `POST /api/v1/tasks/check` 检查参数和契约。`POST /api/v1/tasks` 受理任务，可能实际执行外部写入。使用 `GET /api/v1/tasks/{task_id}` 核对进度，使用 `GET /api/v1/orders/{order_id}/report` 查看单次评测。HTTP、命令行 `beeos` 和可选的 MCP 客户端 `beeos-mcp` 使用同一份[动作与权限清单](access/contract.py)。MCP 依赖用 `python -m pip install -e '.[mcp]'` 安装。
+
+### 身份与部署
+
+服务端通过 `BEEOS_ACCESS_PRINCIPALS` 配置身份、令牌摘要、动作权限和盒子范围。不同调用方使用独立身份，客户端用 `Authorization: Bearer <token>` 请求。默认只能读取自己提交且涉及的全部盒子都在授权范围内的任务。跨调用方查看需要 `all_tasks`，查看没有归属的历史任务还需 `historical`。配置示例与限制见 [Access 说明](access/README.md)。
+
+`scripts/deploy.sh` 部署当前提交。服务器需要 PostgreSQL 客户端 `pg_dump`，以及 systemd 单元配置的 `BEEOS_DATABASE_URL` 和 `BEEOS_ACCESS_PRINCIPALS`。环境文件应置于同步目录之外。部署端设置 `BEEOS_ACCESS_TOKEN`，对应身份需要 `discover` 权限并能查看全部启用盒子。脚本先核对身份，在部署目录旁的 `.backups` 目录创建数据库备份，再按 `schema_version` 应用未执行的迁移，包括 `002_intake_request.sql`。同步并重启后，通过 `GET /api/v1/boxes` 比对服务目录与提交清单。备份保留在服务器，失败时需根据日志决定恢复方式。
 
 ## 业务场景
 
@@ -89,34 +101,40 @@ Runtime 为就绪的子项开单，执行时用 `ExecutionContext` 保存进程�
 
 ```mermaid
 flowchart LR
-    Input[受理任务] --> Items[检查子项依赖]
+    Client[看板、体检台、Agent、SaaS] --> Access[Access 身份和权限校验]
+    Access --> Input[Runtime 受理任务]
+    Input --> Items[检查子项依赖]
     Items --> Order[为就绪子项开履约单]
     Order --> Contract[输入契约校验]
     Contract --> Run[执行盒内 beeline]
     Run --> Result[业务产物]
     Result --> Acceptance[验收与例外决策]
     Acceptance --> Record[记录产物与履约结论]
-    Record --> Kanban[Kanban 运行看板]
+    Record --> Read[Runtime 读模型]
+    Read --> Access
     Record -->|通过后检查后续子项| Items
     Definition[beeBox 声明] --> Contract
     Definition --> Acceptance
-    Definition --> Workshop[Workshop 声明体检]
+    Definition --> Catalog[Runtime 盒子目录与体检]
+    Catalog --> Access
 ```
 
 | 位置 | 职责 |
 |---|---|
 | `core/` | 定义履约盒子（`BeeBox`）、契约（`Contract`）和作业路线（`Beeline`），提供装配入口 `assemble` |
-| `boxes/` | 业务定义、处理实现与指标计算 |
+| `boxes/` | 业务定义、处理实现、外部集成与指标算法 |
+| `bootstrap.py` | 读取 `boxes/enabled.py`，将业务包登记到 `BoxRegistry` 并装配 `RuntimeService` |
+| [`access/`](access/README.md) | 校验身份和权限，统一请求、响应、错误与审计 |
 | [`runtime/`](runtime/README.md) | 任务管理、履约调度、盒内执行与验收，管理持久化与恢复 |
 | `frontend/` | 控制台与体检台的 Web 界面，使用 React 和 TypeScript |
-| `kanban/` / `workshop/` | 运行观察、声明体检、JSON API 与静态文件托管 |
+| `kanban/` / `workshop/` | 将已授权的运行事实组织成页面数据，托管控制台和体检台 |
 
 ## 成熟度与限制
 
 当前 Python 项目版本为 `0.1.0`，接口与声明仍在演进。盒子声明中的 `live` 是项目内部的成熟度标记，不代表生产认证或 SLA 承诺。
 
-- **可本地验证**：契约校验、盒内执行、验收、人工等待与恢复、盒间交接、PostgreSQL 五张持久化表（单盒直投、履约单生命周期、过程/结果记录、人工判定接回、故障接管、CAS 对象存储）、看板只读查询层（`/api/data`、`/api/orders/{order_id}/report`、`/api/boxes/{id}/artifacts` 与体检台指标读数）、CLI / Web 看板和只读体检台。
-- **生产接入仍需补齐**。控制台通过 `POST /api/tasks` 受理任务，通过 `POST /api/orders/{order_id}/decision` 提交人工判定。任务同步执行，Web 看板尚无认证，请仅在可信本地环境启动体验服务。
+- **可本地验证**的范围包括声明体检、投料预检、盒内执行与验收、人工等待与恢复、盒间交接、任务幂等和按权限读取报告。
+- **接入边界**为单组织部署。共享环境应启用身份配置和 HTTPS，关闭 `BEEOS_TRUSTED_LOCAL`。真实提交可能同步执行，调用方应按约定重试并核对任务状态。
 - **尚未完成**：补偿反向操作、独立发布与版本实体、第三方盒子安装与隔离、盒子市场及商业认证体系。
 - **业务验证边界**：当前已注册一只业务盒子（`project_archive_box`），它依赖内网系统账号与发布工具链的环境配置；框架自检通过不代表生产环境已经接通。
 
@@ -147,7 +165,7 @@ python -m kanban.web
 | 盒子装配与声明校验 | [beeBox 设计](docs/beebox-design.md) |
 | 观察任务与检查声明 | [Kanban](kanban/README.md)、[Workshop](workshop/README.md) |
 | 任务与履约的数据形状 | [Runtime 持久化模型（第一阶段已实现）](docs/runtime-persistence-model.md) |
-| 外部 agent 怎么接进来 | [对外接入面设计](docs/agent-integration.md) |
+| 外部 agent 怎么接进来 | [Agent 接入指南](docs/agent-integration.md) |
 
 设计稿包含未来形态；实现状态以本页、对应代码和可复现的检查结果为准。
 
@@ -156,9 +174,9 @@ python -m kanban.web
 完成上面的开发依赖安装后，在仓库根目录运行：
 
 ```bash
-python -m pytest tests/ -q
+BEEOS_DATABASE_URL= BEEOS_TEST_DATABASE_URL= python -m pytest tests/ -q
 npm --prefix frontend test
-BEEOS_DATABASE_URL=postgresql://... python -m kanban.cli
+BEEOS_TRUSTED_LOCAL=1 BEEOS_DATABASE_URL=postgresql:///beeos_dev python -m kanban.cli
 python scripts/new_box.py --help
 ```
 
@@ -186,7 +204,7 @@ Python 测试验证服务与数据契约，Playwright 测试使用构建后的�
 
 - **`docs/`** — 规格、设计稿与加固计划
   - `component-plugin-model.md` — **组件与插件**的定稿：概念、边界语义、递归组合与迁移批次
-  - `agent-integration.md` — **对外接入面**的设计稿：链路分层、对外契约、身份 / 幂等 / 链级编排与分期
+  - `agent-integration.md` — Agent 与 SaaS 的接入方式、预检、任务提交和待办处理
   - `runtime-persistence-model.md` — **Runtime 持久化模型**（第一阶段已实现）：任务、子项、履约单、过程与结果记录五张表的字段、关系与约束
   - `beebox-design.md` — **BeeBox 设计总稿**：架构与领域模型、Definition 数据形状、beeline 与内部组件、装配校验、执行语义与实现边界
 
@@ -214,11 +232,15 @@ Python 测试验证服务与数据契约，Playwright 测试使用构建后的�
   |---|---|---|---|---|
   | [`project_archive/`](boxes/project_archive/README.md) | `project_archive_box` | 2 | 3 | live |
 
-  运行 `python scripts/new_box.py picking_box --apply` 可生成新盒子、注册到控制台并更新上表和打包清单。需要外部集成时加 `--integrations`。
+  运行 `python scripts/new_box.py picking_box --apply` 可生成新盒子、写入 `boxes/enabled.py` 并更新上表和打包清单。需要外部集成时加 `--integrations`。
 
 - **`runtime/`** — 通用运行时，业务实现由注册的 BeeBox 提供
   - `__init__.py` — 运行时公共接口
   - `service.py` — `RuntimeService` 统一提供任务与履约单操作
+  - `registry.py` — 一次登记定义、作业路线、执行器、插件上下文与指标算法，按任务解析版本
+  - `catalog.py` — 查询启用范围内的盒子声明、投料示例、体检与度量
+  - `metrics.py` — 按履约历史窗口计算实测指标
+  - `reporting.py` — 汇总履约指标并保留原始任务状态
   - `task/intake.py` — 受理单盒直投或多子项任务
   - `task/graph.py` — 校验子项依赖与就绪条件
   - `task/handoff.py` — 将上游产出接入下游投料
@@ -245,8 +267,10 @@ Python 测试验证服务与数据契约，Playwright 测试使用构建后的�
   - `support/images.py` — 图片格式归一
   - `support/llm.py` — 模型调用与响应解析
   - `persistence/database.py` — PostgreSQL 连接、迁移、履约单执行互斥锁
-  - `persistence/repository.py` — 五张持久化表的读写与乐观锁更新
+  - `persistence/repository.py` — 任务、子项、履约单、过程、结果及重试键的读写与乐观锁更新
   - `persistence/read_model.py` — 任务总览、履约报告与盒子产出
+  - `persistence/visibility.py` — 查询时按组织、任务归属和整张任务图限定可见范围
+  - `persistence/waiting.py` — 从有效等待记录识别等待原因及可执行操作
   - `persistence/statuses.py` — 持久化状态与内置操作标识
   - `persistence/errors.py` — 持久化层异常类型
   - `persistence/cas.py` — 内容寻址对象存储
@@ -254,18 +278,20 @@ Python 测试验证服务与数据契约，Playwright 测试使用构建后的�
 
 - **`frontend/`** 是 Web 前端唯一的源码目录。控制台和体检台共用 React、TypeScript 和 Vite，浏览器测试位于 `frontend/tests/`。
 
-- **`kanban/`** — 运行面板（CLI + Web + task 投料口）
-  - `cli.py` — CLI 看板（`python -m kanban.cli`，读取 PostgreSQL 五张表的只读层，需要 `BEEOS_DATABASE_URL`）
-  - `web.py` — HTTP 服务（`python -m kanban.web`），提供 JSON API 并托管前端构建产物
-  - `read_model.py` — 看板只读视图：把五张表的履约记录聚合成 `/api/data` 载荷
-  - `trigger.py` — 投料口与盒子注册入口。每个盒子包调用一次 `register_box`，接入层据此构造执行器并登记定义、路线、度量和插件上下文
-  - `catalog.py` — 把注册表里的材料攒成「一只盒子」（体检台的数据源）
+- **`kanban/`** — 运行面板
+  - `cli.py` — 本地终端看板
+  - `web.py` — 托管前端页面，将 API 请求交给 Access
+  - `read_model.py` — 将获准读取的履约记录组织成看板视图
+  - `trigger.py` 和 `catalog.py` — 旧版 Python 接口，转发至默认的 Runtime 装配实例
 
-- **`access/`** — 对外接入面（与 `kanban/` / `workshop/` 平级）：
-  谁调 BeeOS、凭什么调、调完怎么算。**当前是骨架，实现未落地**——
-  对外契约（动作清单、请求 / 响应形状）先定，再填实现。
-  - `__init__.py` — 接入面包入口（边界声明：它和看板 / 工作台的区别）
-  - `README.md` — 接入面说明（装什么不装什么、对外动作清单、六条纪律、当前状态）
+- **`access/`** — 统一接入层
+  - `__init__.py` — 包入口
+  - `contract.py` 和 `models.py` — 版本化动作目录、权限和请求结构
+  - `identity.py` — 认证和身份配置
+  - `service.py` — 授权、任务与履约操作、范围受限的查询
+  - `http.py` — 独立 HTTP 服务、请求路由和审计
+  - `client.py`、`cli.py` 和 `mcp.py` — HTTP 客户端、命令行和 MCP 接入
+  - `README.md` — 使用方式与配置说明
 
 - **`workshop/`** — BeeOS Workshop：做 BeeBox 的工作台（与 `kanban/` 平级，
   同一个服务、同一个端口，路径 `/workshop`）。第一版只做**体检台**：
@@ -276,7 +302,7 @@ Python 测试验证服务与数据契约，Playwright 测试使用构建后的�
   - `README.md` — 工作台说明（它和看板的区别 / 三态 / 现在没有什么）
 
 - **`scripts/`** — 部署与校验
-  - `deploy.sh` — 部署上线（同步 → 重启服务 → 线上自检）
+  - `deploy.sh` — 权限预检、备份、增量迁移、同步、服务重启与授权自检
   - `new_box.py` — 造一只合规的新盒子（接入新盒子只写业务，不写样板）
   - `_sync_release.py` — 把**提交树**同步到服务器（不带工作区在途改动）
   - `verify_mermaid.py` — 文档里的 mermaid 块渲染校验

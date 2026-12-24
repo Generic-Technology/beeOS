@@ -1,52 +1,23 @@
-# kanban - 履约盒子运行面板（CLI + Web）
+# Kanban 履约控制台
 
-> 控制台用于提交任务、查看履约报告和处理人工判定。任务与履约单的关系见 [BeeBox 设计 §4.2](../docs/beebox-design.md#42-履约单与执行上下文)。
-
-## 与 workshop 的区别
-
-| 面板 | 角色 | 对象 | 何时用 |
-|---|---|---|---|
-| **workshop** | owner / 管理员 | 声明、作业路线、体检结论 | 只读检查盒子声明时 |
-| **kanban**（本包）| 运维 / 观察者 | 任务、履约单、异常与指标| 想看盒子情况时 |
+控制台用于提交任务、跟踪履约单和处理待判定事项。[体检台](../workshop/README.md)用于检查 BeeBox 声明、作业路线和指标。两个页面共用 [Access](../access/README.md) 的身份、权限和可见范围。
 
 ## 模块
 
-```
-kanban/
-  __init__.py
-  cli.py        # CLI 看板（读取 PostgreSQL 五张表，需 BEEOS_DATABASE_URL）
-  web.py        # HTTP 服务、JSON API 和静态文件托管
-  read_model.py # 看板只读视图：五张表记录聚合成 /api/data 载荷
-  dist/         # Vite 构建产物，不入库
-  trigger.py    # 投料入口与盒子登记（register_box）
-frontend/       # React + TypeScript 四区控制台与只读体检台，盒子目录（Topology）使用 Three.js
-runtime/
-  persistence/
-    read_model.py  # 五张表的看板只读查询层（履约记录 / 任务总览 / 盒子产出）
-```
+| 文件 | 职责 |
+|---|---|
+| [web.py](web.py) | 托管静态文件，提供两个页面视图，通用 HTTP 请求交给 Access |
+| [read_model.py](read_model.py) | 把当前用户可见的任务、履约单、盒子和指标整理为看板数据 |
+| [cli.py](cli.py) | 在终端渲染同一份只读看板 |
+| [frontend/src/api.ts](../frontend/src/api.ts) | 控制台和体检台共用的 HTTP 客户端 |
+| [frontend/src/main.tsx](../frontend/src/main.tsx) | 控制台页面、任务定位和履约单选择 |
+| [frontend/src/Workshop.tsx](../frontend/src/Workshop.tsx) | 只读体检台 |
 
-> **可见性**。控制台只展示已注册的盒子。取消注册后，历史记录仍保存在 PostgreSQL 中。
-
-在 `trigger.py` 中导入业务包后，调用一次 `register_box(project_archive)` 即可登记项目档案盒。
-接入层读取包导出的 `BOX` 和 `COMPUTERS`，构造执行器并登记定义、路线、度量和插件上下文。
-新增盒子的步骤见 [BeeBox 开发规范](../docs/beebox-design.md#362-盒子目录布局)。
-
-## CLI 入口
-
-```bash
-# CLI 看板（读取 PostgreSQL 五张表，需要 BEEOS_DATABASE_URL）
-BEEOS_DATABASE_URL=postgresql://... .venv/bin/python -m kanban.cli
-
-# 只看项目档案盒
-BEEOS_DATABASE_URL=postgresql://... .venv/bin/python -m kanban.cli --box project_archive_box
-```
+[启动模块](../bootstrap.py)按照[启用清单](../boxes/enabled.py)加载业务包。Runtime 维护注册表、盒子目录、执行和度量。看板只显示当前身份可见且已注册的盒子。取消注册后，已有履约数据仍保留在 PostgreSQL 中。
 
 ## 四区控制台
 
-所有 Web 页面、样式和交互都在 `frontend/` 中维护。控制台入口为 `src/main.tsx`，
-体检台入口为 `src/Workshop.tsx`。两者通过 JSON API 与 Python 服务通信。
-
-从仓库根目录运行，使用已激活的 Python 开发环境和 Node.js 22.12+。
+在仓库根目录激活 Python 开发环境，使用 Node.js 22.12+，将 `BEEOS_DATABASE_URL` 指向已迁移的 PostgreSQL 库。按 [Access 配置](../access/README.md) 设置 `BEEOS_ACCESS_PRINCIPALS`。
 
 ```bash
 npm --prefix frontend ci
@@ -54,107 +25,61 @@ npm --prefix frontend run build
 python -m kanban.web
 ```
 
-Vite 一次构建两个入口，在 `kanban/` 下生成 `dist/`。Python 服务从中读取 `index.html`（控制台）
-和 `workshop.html`（体检台）。缺少入口文件时，对应页面返回 HTTP 503 并提示构建，
-JSON API 仍可单独使用。制作包含前端的 wheel 前也要先执行前端构建。
+打开[履约控制台](http://127.0.0.1:8765/)或[体检台](http://127.0.0.1:8765/workshop)。服务返回 HTTP 401 时，页面会要求输入访问令牌。令牌仅保存在当前页面内存中，通过同源 API 的 Bearer 请求头发送。点击页头的“清除令牌”可以退出。重新加载或切换页面后需要再次输入。
 
-前端开发时另开终端运行 `npm --prefix frontend run dev`。在 Vite 地址下访问
-`/` 或 `/workshop`，API 请求默认转到本机 8765 端口。
-其他端口可设置 `BEEOS_BACKEND` 为对应服务地址。
+仅在本机开发环境中，未配置访问凭证时，可用 `BEEOS_TRUSTED_LOCAL=1 python -m kanban.web` 允许直接访问环回地址。线上部署使用认证。看板需要 `discover` 和 `read` 权限，体检台额外需要 `inspect`。
 
-任务管理、履约区、评测和 Agent Access 通过 URL 共享当前选择。履约单展示现有接口可读取的近期运行，
-选中任务后资产限定在该任务已知的履约记录内。没有独立子项数据时保留空状态。
-Agent Access 默认展开，展示运行记录中的实际调用来源，未接入在线会话管理。
+### 使用与分享
 
-浏览器测试使用独立的 18765 端口和测试记录。构建后运行 `npm --prefix frontend test`。
-可在 `frontend` 下运行 `npx playwright install chromium`，或用环境变量 `BEEOS_TEST_BROWSER=chrome` 选择已安装的 Chrome。
-只读接口读 PostgreSQL：浏览器测试可用 `BEEOS_DATABASE_URL`（或 `BEEOS_TEST_DATABASE_URL`）指向测试库；
-未配置时体检台的实接口用例会跳过。
+- **任务管理**可按名称、业务编号或任务 ID 搜索，按履约中、等待处理、已完成、已失败和已取消筛选。选择任务会生成 `?task_id=<UUID>` 链接。
+- **任务履约**展示相关盒子与历史资产。旧链接中的 `task` 和 `kind` 按业务编号和类型定位。若出现多条匹配且无法通过履约单确定任务，页面会列出候选任务供选择。
+- **履约评测**展示服务端返回的判据汇总、步骤与异常。`?order=<order_id>` 可定位到一次履约。旧链接的 `run` 参数自动升级为 `order`。
+- **Agent Access** 展示最近履约记录的来源，点击可定位到对应履约单。
 
-### 访问与操作
+控制台每 15 秒刷新一次，也可以手动刷新。体检台在打开页面和手动刷新时读取数据。
 
-默认服务地址为 [履约控制台](http://localhost:8765/) 和 [体检台](http://localhost:8765/workshop)。
-可用 `python -m kanban.web --port 9876` 指定端口（`--store` 已废弃，仅为兼容旧部署单元保留为空操作参数；数据源固定为 PostgreSQL 五张表）。
+### 提交与处理
 
-- 任务管理支持搜索和筛选。提交任务时，候选项来自已注册的全部盒子。
-- 任务履约区以平铺布局展示 BeeBox，可选择盒子或历史资产，当前选择可通过链接分享。
-- 任务履约评测提供评测结果、操作记录和异常记录。记录中缺少插件轨迹时，界面会提示未记录。
-- Agent Access 可折叠，点击调用记录可以定位对应的履约单。
-- 控制台每 15 秒刷新数据，也可以手动刷新。体检台在打开页面或手动刷新时读取体检结果。
+控制台根据 `GET /api/data` 返回的 `allowed_actions` 显示提交入口。只有提交权限时，请求包含 `execute: false`，履约单等待后续执行。同时具备执行权限时，提交后即请求执行。业务来源和操作人由 Access 确定。
 
-### Web API
+1. 提交表单调用 `POST /api/v1/tasks`。同一表单内，内容未变时重试会复用 `Idempotency-Key` 和业务编号。更改投料或重新打开表单后提交会生成新标识。
+2. 控制台读取响应的 `task_id` 和 `orders[0].order_id`，刷新看板并调用 `GET /api/v1/orders/{order_id}/report`。
+3. 报告中的 `waiting_reason` 区分人工判定与版本确认。`allowed_actions` 决定当前可用的执行、放行、拒绝或版本确认按钮。评测通过率使用 `acceptance_summary` 的通过数与适用数。
 
-履约数据来自 PostgreSQL 五张表。未配置 `BEEOS_DATABASE_URL` 时，依赖数据库的接口返回 HTTP 503。
+### HTTP 接口
 
-控制台单盒直投时，从 `POST /api/tasks` 的响应中取得 `order.order_id`，再请求
-`GET /api/orders/{order_id}/report` 展示评测结果。可以通过 `?order=<order_id>` 定位到该次履约。
-多子项任务通过 `GET /api/tasks/{id}` 查看已开的履约单，每张单独立查询和判定。
-
-在 `/api/data` 中，`order` 表示所选履约单，`order_id` 用于关联记录。`order_count` 表示履约单数量。
-盒子最近一次履约的标识、时间、评测结论和执行状态分别为 `last_order_id`、`last_order_at`、
-`last_order_acceptance_status` 和 `last_order_status`。
-
-| 端点 | 用途 |
+| 入口 | 用途 |
 |---|---|
-| `GET /` | 履约控制台 |
-| `GET /workshop` | 只读体检台，支持 `?box=<box_id>` |
-| `GET /api/workshop` | 体检目录、判据、例外、指标与作业路线 |
-| `GET /api/boxes/health`、`GET /api/boxes/{id}/health` | 所有盒子或单只盒子的体检结论 |
-| `GET /api/data` | JSON 全量 dashboard 数据 |
-| `GET /api/data?box=xxx` | JSON 单 box 数据 |
-| `GET /api/boxes` | 盒子目录 + 各自 API 面 |
-| `GET /api/orders/{order_id}/report` | 履约报告，汇总产出、操作轨迹和验收结论|
-| `GET /api/boxes/{id}` | 单只盒子的定义（它是什么）|
-| `GET /api/boxes/{id}/artifacts` | 单只盒子产出过的产物（形状由 result_schema 定）|
-| `POST /api/tasks` | 受理并执行：单盒直投（`box_id` + `box_task` + `payload`）或 `items` 拆解 |
-| `GET /api/tasks/{id}` | 任务 + 子项 + 履约单明细 |
-| `POST /api/tasks/{id}/advance` | 把就绪子项开单 |
-| `GET /api/orders/{order_id}` | 原始履约单状态，含过程记录与结果记录 |
-| `POST /api/orders/{order_id}/execute` | 执行/接管该履约单 |
-| `POST /api/orders/{order_id}/decision` | 对等待外部判定的履约单给出决定（`approve` / `reject`） |
-| `POST /api/tasks/{id}/cancel` | 取消非终态任务 |
+| `GET /api/data` | 看板视图，支持 `box`、`task_id` 以及旧版 `task` 和 `kind` 参数 |
+| `GET /api/workshop` | 体检视图，包含盒子声明、体检结果、指标与作业路线 |
+| `GET /api/v1/boxes/{box_id}` | 查询盒子定义及产物预览方式 |
+| `GET /api/v1/boxes/{box_id}/artifacts` | 查看盒子历史产物 |
+| `POST /api/v1/orders/{order_id}/execute` | 执行履约单 |
+| `POST /api/v1/orders/{order_id}/decision` | 提交人工判定与意见 |
+| `POST /api/v1/orders/{order_id}/confirm-version` | 确认履约版本，可附说明 |
 
-## 数据落盘
+完整动作与权限见 [Access 接口定义](../access/contract.py)。任务、子项、履约单及过程和结果记录由 Runtime 持久化。大体积产物使用 `BEEOS_ARTIFACT_DIR` 指定的内容寻址存储。
 
-履约与任务数据落在 PostgreSQL 五张表（`beeos_task`、`beeos_task_item`、
-`beeos_task_fulfillment_order`、`beeos_task_fulfillment_order_process_record`、
-`beeos_task_fulfillment_order_result_record`），通过 `RuntimeService` 调用持久化层写入，由
-`runtime/persistence/read_model.py` 读回。连接串来自 `BEEOS_DATABASE_URL`，
-超过内联阈值的内容进 `BEEOS_ARTIFACT_DIR` 指向的内容寻址对象存储。
+## CLI 入口
 
-投料入口是 `kanban/trigger.py` 的 `trigger_task_direct`（单盒直投）与
-`trigger_task_plan`（`items` 拆解受理）；两者都经 `RuntimeService`
-（`submit_direct` / `submit_task`）受理后执行。以下是单盒直投示例。
+配置同一数据库和访问凭证后，用 `BEEOS_ACCESS_TOKEN` 提供调用方令牌。
 
-```python
-from kanban.trigger import trigger_task_direct
-
-trigger_task_direct(
-    biz_source="human",
-    biz_type="sample_batch",
-    biz_id="DEMO-1",
-    task_type="sample_job",
-    task_name="演示任务",
-    task_content="演示一次履约",
-    box_id="sample_box",
-    box_task="handle_sample_request",
-    payload={"sample_id": "s_001", "kind": "generic"},
-)
+```bash
+python -m kanban.cli
+python -m kanban.cli --box project_archive_box
 ```
 
-> 示例里的 `sample_box` 是测试夹具盒（`tests/fixtures/sample_box/`），不是产品盒子。
+## 前端开发与验证
 
-## 只读查询接口
+Vite 将两个页面构建到 `kanban/dist/`。缺少构建产物时，页面返回 HTTP 503，JSON API 仍可单独使用。制作包含前端的 wheel 前需要先构建前端。
 
-| 方法 | 用途 |
-|---|---|
-| `RuntimeReadModel.list_order_records(box_id=, limit=, accepted_only=)` | 最近履约记录（倒序，可按盒 / 任务过滤）|
-| `RuntimeReadModel.get_order_record(order_id)` | 单次履约的完整记录（含产出）|
-| `RuntimeReadModel.list_artifacts(box_id, limit)` | 某只盒子的产出列表 |
-| `RuntimeReadModel.list_tasks()` | 任务 + 子项 + 履约单总览 |
-| `kanban.read_model.build_dashboard(read_model, box_filter=)` | 聚合成 `/api/data` 载荷 |
+另开终端运行 `npm --prefix frontend run dev` 可用 Vite 开发服务器。默认将 API 请求代理到本机 8765 端口。可用 `BEEOS_BACKEND` 指定受信任的后端，开发代理会转发访问令牌。
 
-## 限制
+Playwright 会在本机 18765 端口启动测试服务。使用 `BEEOS_TEST_DATABASE_URL` 指向独立、已迁移的测试库。测试服务不沿用日常的 `BEEOS_DATABASE_URL`。未配置测试库时，依赖真实数据库的体检台测试会跳过。
 
-- 控制台提交后同步执行。响应可能包含等待人工判定的履约单。
-- Web 看板尚无认证，请仅在可信环境中使用。
+```bash
+npm --prefix frontend run build
+BEEOS_TEST_BROWSER=chrome npm --prefix frontend test
+```
+
+若使用 Playwright 自带的 Chromium，在 `frontend` 目录运行 `npx playwright install chromium`，然后运行 `npm test`。

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, Copy, Download, FileText, X } from 'lucide-react'
+import { api, json as apiJson } from './api'
 import { boxName, stateText, type Box, type OrderReport } from './types'
 import './artifact.css'
 
@@ -162,8 +163,7 @@ export default function Artifact({ order, box, onClose }: Props) {
   useEffect(() => {
     if (order.artifact_view) return
     const controller = new AbortController()
-    fetch('/api/boxes/' + encodeURIComponent(box.box_id), { signal: controller.signal })
-      .then(response => response.json())
+    apiJson<{ produces?: { view?: string } }>(api.box(box.box_id), { signal: controller.signal })
       .then(manifest => setView(manifest.produces?.view || 'generic'))
       .catch(() => { if (!controller.signal.aborted) setView('generic') })
     return () => controller.abort()

@@ -33,12 +33,12 @@ export type Task = {
   ref: string
   kind: string
   label: string
-  task_id?: string
+  task_id: string
   task_type?: string
   task_status?: string
   order_count: number
   at: string
-  state: string
+  state: 'done' | 'failed' | 'cancelled' | 'waiting' | 'in_progress'
   boxes: TaskBox[]
   items: TaskItem[]
 }
@@ -104,6 +104,9 @@ export type OrderReport = State & {
   artifact_truncated?: boolean
   error_reason?: string | null
   error_kind?: string | null
+  allowed_actions?: string[]
+  waiting_reason?: 'acceptance_decision' | 'version_check' | null
+  acceptance_summary?: {applicable: number; passed: number}
   pending_external?: Record<string,unknown> | null
   policy_decision?: unknown
   plugin_trace?: {plugin_id?: string; status?: string; calls?: number; op_id?: string; extension_point?: string}[]
@@ -119,6 +122,7 @@ export type OrderReport = State & {
 }
 
 export type Dashboard = {
+  allowed_actions: string[]
   boxes: string[]
   tasks: Task[]
   box_stats: Box[]
@@ -131,7 +135,7 @@ export function boxName(box: Box) {
 }
 
 export function stateText(status?: string | null, acceptance?: string | null) {
-  if (status === 'waiting_external') return '待判定'
+  if (status === 'waiting_external') return '等待处理'
   if (status === 'pending') return '待执行'
   if (status === 'cancelled') return '已取消'
   if (status === 'failed') return '已失败'

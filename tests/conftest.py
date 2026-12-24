@@ -131,27 +131,24 @@ def stub_llm(monkeypatch):
 
 @pytest.fixture
 def sample_box_registered(monkeypatch):
-    """把夹具盒临时登记进四张注册表（投料 / 执行 / 指标 / 插件上下文）
-
-    旧业务盒子已删，机制测试统一用 `tests/fixtures/sample_box` 驱动。
-    monkeypatch 负责测试结束自动撤回登记。
-    """
+    """把夹具盒作为完整记录临时登记，测试完成时自动恢复。"""
+    from bootstrap import registry
     from core.plugins import freeze_plugin_context
-    from kanban import trigger as trigger_mod
+    from runtime.registry import RegisteredBox
     from tests.fixtures.sample_box import get_beeline, get_definition
     from tests.fixtures.sample_box.measure import COMPUTERS
     from tests.fixtures.sample_box.runner import RUNNER
-    import runtime.plugins.queen  # noqa: F401  # 登记插件实现，供插件上下文冻结使用
 
     monkeypatch.setitem(
-        trigger_mod.BOX_REGISTRY,
+        registry._entries,
         "sample_box",
-        (get_definition, {"beeline_sample_v1": get_beeline}),
-    )
-    monkeypatch.setitem(trigger_mod.RUNNER_REGISTRY, "sample_box", RUNNER)
-    monkeypatch.setitem(trigger_mod.METRIC_COMPUTERS, "sample_box", COMPUTERS)
-    monkeypatch.setitem(
-        trigger_mod.PLUGIN_CONTEXT_REGISTRY, "sample_box", freeze_plugin_context()
+        RegisteredBox(
+            definition=get_definition(),
+            beeline=get_beeline(),
+            runner=RUNNER,
+            computers=COMPUTERS,
+            plugin_context=freeze_plugin_context(),
+        ),
     )
     return "sample_box"
 
@@ -175,3 +172,10 @@ def plugin_registry():
         plugins_mod.EXTENSION_POINTS.update(saved[1])
         plugins_mod.IMPLEMENTATIONS.clear()
         plugins_mod.IMPLEMENTATIONS.update(saved[2])
+
+
+@pytest.fixture
+def trusted_local_access(monkeypatch):
+    monkeypatch.delenv("BEEOS_ACCESS_TOKEN", raising=False)
+    monkeypatch.setenv("BEEOS_TRUSTED_LOCAL", "1")
+    monkeypatch.delenv("BEEOS_ACCESS_PRINCIPALS", raising=False)

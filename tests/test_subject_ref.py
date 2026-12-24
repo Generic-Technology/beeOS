@@ -233,17 +233,16 @@ class TestTheRefIsRecordedAndFindable:
         self, pg_service, monkeypatch
     ):
         """归档门槛：accepted_only 只收验过的"""
-        from kanban import trigger as trigger_mod
-        from tests.fixtures.sample_box.runner import RUNNER
+        from dataclasses import replace
+
+        from bootstrap import registry
 
         _intake(pg_service, "REQ-X", sample_id="S-ok")
-        monkeypatch.setitem(
-            trigger_mod.RUNNER_REGISTRY, BOX_ID, _unnotified_runner()
-        )
-        try:
+        with monkeypatch.context() as patch:
+            patch.setitem(
+                registry._entries, BOX_ID, replace(registry[BOX_ID], runner=_unnotified_runner())
+            )
             _intake(pg_service, "REQ-Y", sample_id="S-bad")
-        finally:
-            monkeypatch.setitem(trigger_mod.RUNNER_REGISTRY, BOX_ID, RUNNER)
 
         read_model = _read_model(pg_service)
         everything = read_model.list_order_records(box_id=BOX_ID)

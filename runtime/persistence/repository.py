@@ -1,4 +1,4 @@
-"""runtime.persistence.repository - 五张持久化表的仓储层
+"""runtime.persistence.repository - 履约记录与受理幂等关联的仓储层
 
 字段、约束与状态枚举见 docs/runtime-persistence-model.md §3。
 
@@ -27,7 +27,6 @@ from runtime.persistence.statuses import (
     ORDER_TERMINAL_STATUSES,
     RESULT_TYPES,
     TASK_STATUSES,
-    TASK_TERMINAL_STATUSES,
 )
 
 
@@ -187,12 +186,74 @@ class RuntimeRepository:
     # 受理：一次事务写入任务 + 子项 + 履约单
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def _bind_request(conn: Any, key_digest: str | None, task_id: uuid_module.UUID) -> None:
+        """首个事务认领幂等键。竞争失败且任务不同，回滚整个受理事务。"""
+        if key_digest is None:
+            return
+        inserted = conn.execute(
+            "INSERT INTO beeos_intake_request (key_digest, task_id) VALUES (%s, %s) "
+            "ON CONFLICT (key_digest) DO NOTHING RETURNING task_id",
+            (key_digest, task_id),
+        ).fetchone()
+        if inserted is None:
+            # 独立语句可读到 ON CONFLICT 所等待的并发事务提交的行。
+            existing = conn.execute(
+                "SELECT task_id FROM beeos_intake_request WHERE key_digest = %s",
+                (key_digest,),
+            ).fetchone()
+            if existing is None or existing["task_id"] != task_id:
+                raise StateConflict("幂等键已绑定其他任务")
+
+    def _replay_intake(
+        self,
+        conn: Any,
+        existing: dict[str, Any],
+        task: dict[str, Any],
+        key_digest: str | None,
+    ) -> dict[str, Any]:
+        requested = task.get("task_ext_json") or {}
+        if requested.get("request_scope"):
+            stored = existing.get("task_ext_json") or {}
+            if (
+                existing["is_deleted"]
+                or not isinstance(stored, dict)
+                or stored.get("request_scope") != requested["request_scope"]
+                or stored.get("request_hash") != requested["request_hash"]
+            ):
+                # 旧记录没有可验证的主体和摘要，不能由重新提交来推定归属。
+                raise StateConflict("业务申请号或幂等键与既有请求冲突")
+        tid = existing["task_id"]
+        self._bind_request(conn, key_digest, tid)
+        return {
+            "created": False,
+            "task": existing,
+            "items": self.list_items_by_task(tid, conn=conn),
+            "orders": self.list_orders_by_task(tid, conn=conn),
+        }
+
+    def replay_intake(
+        self, task: dict[str, Any], key_digest: str | None
+    ) -> dict[str, Any] | None:
+        """在解析当前盒子版本、写入对象存储之前查找已受理的外部请求。"""
+        with self.database.transaction() as conn:
+            existing = conn.execute(
+                f"SELECT * FROM {_TASK_TABLE} "
+                "WHERE (biz_source = %s AND biz_type = %s AND biz_id = %s) "
+                "OR task_id = (SELECT task_id FROM beeos_intake_request WHERE key_digest = %s)",
+                (task["biz_source"], task["biz_type"], task["biz_id"], key_digest),
+            ).fetchone()
+            if existing is None:
+                return None
+            return self._replay_intake(conn, existing, task, key_digest)
+
     def accept_task(
         self,
         *,
         task: dict[str, Any],
         items: list[dict[str, Any]],
         orders: list[dict[str, Any]],
+        key_digest: str | None = None,
         now: Optional[datetime] = None,
         conn: Optional[Any] = None,
     ) -> dict[str, Any]:
@@ -239,13 +300,9 @@ class RuntimeRepository:
                     "WHERE biz_source = %s AND biz_type = %s AND biz_id = %s",
                     (task["biz_source"], task["biz_type"], task["biz_id"]),
                 ).fetchone()
-                return {
-                    "created": False,
-                    "task": existing_task,
-                    "items": self.list_items_by_task(existing_task["task_id"], conn=c),
-                    "orders": self.list_orders_by_task(existing_task["task_id"], conn=c),
-                }
+                return self._replay_intake(c, existing_task, task, key_digest)
 
+            self._bind_request(c, key_digest, task_id)
             item_rows: list[dict[str, Any]] = []
             for item in items:
                 item_rows.append(

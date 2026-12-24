@@ -28,6 +28,18 @@ HOST="${1:-root@101.37.146.194}"
 REMOTE_DIR="${2:-/opt/beeos-kanban}"
 SERVICE="${BEEOS_SERVICE:-beeos-kanban.service}"
 
+# 客户端令牌只经标准输入传递，不写入命令行、归档或配置文件。
+if [[ -z "${BEEOS_ACCESS_TOKEN:-}" || "$BEEOS_ACCESS_TOKEN" =~ [[:space:]] ]]; then
+  echo "✗ 请设置 BEEOS_ACCESS_TOKEN，部署自检需要能读取所有启用盒子的令牌。" >&2
+  exit 1
+fi
+TOKEN="$BEEOS_ACCESS_TOKEN"
+unset BEEOS_ACCESS_TOKEN
+if [[ ! "$REMOTE_DIR" =~ ^/[a-zA-Z0-9_./-]+$ || ! "$SERVICE" =~ ^[a-zA-Z0-9_.@-]+$ ]]; then
+  echo "✗ 部署路径或服务名无效。" >&2
+  exit 1
+fi
+
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
 
@@ -48,7 +60,13 @@ BUILD_DIR="$(mktemp -d)"
 trap 'rm -rf "$BUILD_DIR"' EXIT
 TARBALL="$BUILD_DIR/release.tar.gz"
 git archive --format=tar --output="$BUILD_DIR/release.tar" "$COMMIT"
-tar -xf "$BUILD_DIR/release.tar" -C "$BUILD_DIR" frontend
+tar -xf "$BUILD_DIR/release.tar" -C "$BUILD_DIR" frontend boxes runtime core bootstrap.py
+LOCAL_PY="$(command -v python3)"
+[ -x .venv/bin/python ] && LOCAL_PY="$PWD/.venv/bin/python"
+LOCAL_BOXES="$(cd "$BUILD_DIR" && "$LOCAL_PY" -c '
+from bootstrap import catalog
+print(" ".join(sorted(catalog.registered_box_ids())))
+')"
 npm --prefix "$BUILD_DIR/frontend" ci --include=dev --prefer-offline --no-audit --no-fund
 npm --prefix "$BUILD_DIR/frontend" run build
 test -s "$BUILD_DIR/kanban/dist/index.html"
@@ -60,7 +78,9 @@ echo "→ 传输 $(du -h "$TARBALL" | cut -f1)"
 scp -q -o BatchMode=yes "$TARBALL" "$HOST:/tmp/beeos-release.tar.gz"
 
 echo "→ 同步（更新 + 删除 git 里已无的文件）"
-ssh -o BatchMode=yes "$HOST" "bash -s" -- "$REMOTE_DIR" "$SERVICE" "$COMMIT" <<'REMOTE_SCRIPT'
+{
+printf '%s\n' "$TOKEN"
+cat <<'REMOTE_SCRIPT'
 set -euo pipefail
 
 REMOTE_DIR="$1"
@@ -80,6 +100,96 @@ tar xzf /tmp/beeos-release.tar.gz -C "$STAGE"
 PY_BIN="$REMOTE_DIR/.venv/bin/python"
 [ -x "$PY_BIN" ] || PY_BIN=python3
 
+# 同步之前用暂存区的代码检查 systemd 的配置，备份数据库并执行待应用迁移。
+# 数据库连接串仅由远程服务配置提供。部署令牌不留在后续子进程环境中。
+(
+  cd "$STAGE"
+  "$PY_BIN" - "$SERVICE" "$REMOTE_DIR" "$COMMIT" <<'PREPARE'
+import os
+from pathlib import Path
+import shlex
+import subprocess
+import sys
+import tempfile
+
+from psycopg import pq
+from psycopg.conninfo import conninfo_to_dict
+
+from access.contract import AccessError
+from access.identity import authenticate
+from bootstrap import catalog
+from runtime.persistence.database import Database
+
+service, target, commit = sys.argv[1:]
+token = os.environ.pop("BEEOS_DEPLOY_TOKEN")
+wanted = {"BEEOS_ACCESS_PRINCIPALS", "BEEOS_ORGANIZATION", "BEEOS_DATABASE_URL"}
+for name in wanted:
+    os.environ.pop(name, None)
+
+
+def setting(prop):
+    return subprocess.check_output(
+        ["systemctl", "show", service, "--property", prop, "--value"], text=True
+    ).strip()
+
+
+def configure(pair):
+    key, _, value = pair.partition("=")
+    if key in wanted:
+        os.environ[key] = value
+
+
+for item in shlex.split(setting("Environment")):
+    configure(item)
+for name in shlex.split(setting("EnvironmentFiles")):
+    if not name.startswith("/"):
+        continue
+    path = Path(name)
+    if not path.is_file():
+        continue
+    for line in path.read_text().splitlines():
+        key, _, raw = line.strip().partition("=")
+        if key not in wanted:
+            continue
+        value = raw.strip()
+        if value.startswith(("'", '"')):
+            [value] = shlex.split(value)
+        configure(f"{key}={value}")
+
+if not os.environ.get("BEEOS_ACCESS_PRINCIPALS"):
+    raise SystemExit("✗ 请先为 systemd 服务配置 BEEOS_ACCESS_PRINCIPALS")
+try:
+    actor = authenticate(f"Bearer {token}")
+    actor.require("list_boxes")
+except AccessError as exc:
+    raise SystemExit(f"✗ 部署自检令牌或服务配置无效，{exc}") from None
+if actor.boxes is not None and not catalog.registered_box_ids() <= actor.boxes:
+    raise SystemExit("✗ 自检身份须能读取本次启用的全部盒子")
+
+database = Database.from_env()
+# 使用 libpq 的参数映射，让 pg_dump 和迁移使用同一数据库，避免连接串进入 argv。
+variables = {option.keyword.decode(): option.envvar.decode()
+             for option in pq.Conninfo.get_defaults() if option.envvar}
+pg_env = os.environ.copy()
+for key, value in conninfo_to_dict(database.url).items():
+    if key not in variables:
+        raise SystemExit(f"✗ pg_dump 不支持该连接参数 {key}")
+    pg_env[variables[key]] = value
+backup_dir = Path(target + ".backups")
+backup_dir.mkdir(mode=0o700, exist_ok=True)
+with tempfile.NamedTemporaryFile(dir=backup_dir, prefix=f"{commit}-", suffix=".dump", delete=False) as backup:
+    try:
+        subprocess.run(["pg_dump", "--no-password", "--format=custom"],
+                       env=pg_env, stdout=backup, check=True)
+    except Exception:
+        Path(backup.name).unlink(missing_ok=True)
+        raise
+print("✓ 已备份数据库", backup.name, flush=True)
+print("✓ 已应用迁移", database.apply_migrations(), flush=True)
+PREPARE
+)
+unset BEEOS_DEPLOY_TOKEN
+
 find "$REMOTE_DIR" -name '__pycache__' -type d -exec rm -rf {} + 2>/dev/null || true
 find "$REMOTE_DIR" -name '*.pyc' -type f -delete 2>/dev/null || true
 
@@ -97,40 +207,21 @@ systemctl restart "$SERVICE"
 sleep 3
 systemctl is-active "$SERVICE"
 REMOTE_SCRIPT
+} | ssh -o BatchMode=yes "$HOST" "IFS= read -r BEEOS_DEPLOY_TOKEN && export BEEOS_DEPLOY_TOKEN && exec bash -s -- '$REMOTE_DIR' '$SERVICE' '$COMMIT'"
 
-echo "✓ 已部署 $COMMIT"
-echo
-echo "线上自检："
-# **自检要问对问题**：不是「服务活着吗」，是「**线上是不是缺了东西**」。
-# 页面照常渲染时，缺的那块只是「没画出来」——没有任何报错。
-ssh -o BatchMode=yes "$HOST" "curl -s -o /dev/null -w '  看板 http=%{http_code}\n' http://127.0.0.1:8765/api/data; printf '  服务器记的 commit: '; cat ${REMOTE_DIR}.deployed-commit" 2>/dev/null || true
-
-# **盒子名册对一遍**：本地注册的盒子，线上必须都有
-# 用仓里的 venv python（系统 python3 可能缺依赖）
-LOCAL_PY="python3"
-[ -x .venv/bin/python ] && LOCAL_PY=".venv/bin/python"
-LOCAL_BOXES="$("$LOCAL_PY" -c "
-import sys; sys.path.insert(0, '.')
-from kanban.trigger import BOX_REGISTRY
-print(' '.join(sorted(BOX_REGISTRY.keys())))
-")"
-REMOTE_BOXES="$(ssh -o BatchMode=yes "$HOST" "curl -s http://127.0.0.1:8765/api/data | python3 -c \"
-import json,sys
-d = json.load(sys.stdin)
-print(' '.join(sorted(d.get('boxes') or [])))
-\"" 2>/dev/null || echo "")"
-echo "  本地盒子: $LOCAL_BOXES"
-echo "  线上盒子: $REMOTE_BOXES"
-MISSING=""
-for box in $LOCAL_BOXES; do
-  case " $REMOTE_BOXES " in
-    *" $box "*) ;;
-    *) MISSING="$MISSING $box" ;;
-  esac
-done
-if [ -n "$MISSING" ]; then
-  echo "✗ 线上少了盒子:$MISSING"
-  echo "  页面照常渲染，只是少了一块——别当成功。"
+# 自检使用与客户端相同的认证入口，核对提交快照中的启用清单。
+REMOTE_BOXES="$(
+  printf 'Authorization: Bearer %s\n' "$TOKEN" |
+    ssh -o BatchMode=yes "$HOST" 'curl --fail --silent --show-error --max-time 15 -H @- http://127.0.0.1:8765/api/v1/boxes' |
+    "$LOCAL_PY" -c '
+import json, sys
+print(" ".join(sorted(row["box_id"] for row in json.load(sys.stdin)["boxes"])))
+'
+)"
+echo "  提交中的盒子 $LOCAL_BOXES"
+echo "  服务中的盒子 $REMOTE_BOXES"
+if [ "$LOCAL_BOXES" != "$REMOTE_BOXES" ]; then
+  echo "✗ 服务中的盒子与提交快照不一致。" >&2
   exit 1
 fi
-echo "  ✓ 盒子一致"
+echo "✓ $COMMIT 已部署，授权目录自检通过"

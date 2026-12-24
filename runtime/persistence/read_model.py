@@ -10,7 +10,7 @@
   `succeeded` → `accepted`、`rejected` → `rejected`、其余 → `None`；
 - `human_decision` / `rejection_class` / `observed` / `acceptance_detail` /
   `policy_decision` 都取自最后一条 `@acceptance` 记录的扩展字段；
-- `artifact` = 最后一条 `result_type='artifact'` 结果记录的 `result_content`
+- `artifact` = 人工验收当前待判定的定案产物，其他状态取最后一条 `result_type='artifact'` 的 `result_content`
   （CAS 引用按需还原，读出的内容不再有旧 JSONL 的截断）；
 - `op_trace` = 非内置 op（`op_id` 不以 `@` 开头）按 op 取最新一次尝试；
 - `plugin_trace` 不落这五张表，记录里没有这个键——「未记录」不是「没跑」。
@@ -29,9 +29,10 @@ from runtime.persistence.repository import (
     RuntimeRepository,
     as_uuid,
 )
-from runtime.persistence.statuses import (
-    BUILTIN_OP_ACCEPTANCE,
-)
+from runtime.persistence.statuses import BUILTIN_OP_ACCEPTANCE
+from runtime.persistence.visibility import TaskScope
+from runtime.persistence.waiting import current_action
+from runtime.reporting import task_summary
 
 
 def _iso(value: Any) -> Optional[str]:
@@ -101,7 +102,9 @@ class RuntimeReadModel:
         self,
         database: Database,
         artifact_store: Optional[ContentAddressedStore] = None,
+        *, scope: TaskScope = TaskScope(),
     ) -> None:
+        self.scope = scope
         self.database = database
         self.artifact_store = artifact_store
         self.repository = RuntimeRepository(database)
@@ -126,8 +129,8 @@ class RuntimeReadModel:
         两个都给时取交集。`accepted_only` 按推出来的 `acceptance_status` 过滤；
         `limit` 在过滤之后截断。
         """
-        clauses: list[str] = []
-        params: list[Any] = []
+        predicate, params = self.scope.predicate()
+        clauses = [predicate]
         if box_id is not None:
             clauses.append("AND o.beebox_id = %s")
             params.append(box_id)
@@ -141,6 +144,10 @@ class RuntimeReadModel:
             clauses.append("AND o.task_id = %s")
             params.append(as_uuid(task_id))
         sql = _ORDER_SELECT + " ".join(clauses) + " ORDER BY o.created_at DESC, o.order_id DESC"
+        if limit is not None and not accepted_only:
+            # 指标仅需要最近的样本，先限制履约单，再读取关联记录与产物。
+            sql += " LIMIT %s"
+            params.append(max(0, int(limit)))
         with self.database.transaction() as conn:
             rows = conn.execute(sql, params).fetchall()
             if not rows:
@@ -172,9 +179,10 @@ class RuntimeReadModel:
             oid = as_uuid(order_id)
         except (ValueError, AttributeError, TypeError):
             return None
+        where, params = self.scope.predicate()
         with self.database.transaction() as conn:
             row = conn.execute(
-                _ORDER_SELECT + " AND o.order_id = %s", (oid,)
+                _ORDER_SELECT + " AND o.order_id = %s" + where, [oid, *params]
             ).fetchone()
             if row is None:
                 return None
@@ -251,6 +259,25 @@ class RuntimeReadModel:
             elif acceptance["op_status"] == "rejected":
                 acceptance_status = "rejected"
 
+        action = current_action(row, processes, results)
+        actions = []
+        waiting_reason = None
+        pending = None
+        if action is not None and row["order_status"] != "running":
+            actions.append(action.name)
+            if action.name == "submit_decision":
+                waiting_reason = "acceptance_decision"
+                pending = order_ext["pending_external"]
+            elif action.name == "confirm_order_version":
+                waiting_reason = "version_check"
+                pending = {
+                    "kind": waiting_reason,
+                    "reason": order_ext["version_check"].get("reason"),
+                }
+        detail = acceptance_ext.get("acceptance_detail") or []
+        applicable = [rule for rule in detail if not rule.get("not_applicable")
+                      and rule.get("outcome") != "not_applicable"]
+
         latest_by_op: dict[str, dict[str, Any]] = {}
         op_order: list[str] = []
         for record in processes:
@@ -297,7 +324,7 @@ class RuntimeReadModel:
         artifact_view = None
         artifact_results = [r for r in results if r["result_type"] == "artifact"]
         if artifact_results:
-            latest_result = artifact_results[-1]
+            latest_result = action.result if action and action.result else artifact_results[-1]
             if include_artifact:
                 artifact = unpack_json_value(
                     latest_result["result_content"], self.artifact_store
@@ -338,8 +365,14 @@ class RuntimeReadModel:
             "artifact_truncated": False,
             "artifact_view": artifact_view,
             "observed": acceptance_ext.get("observed") or {},
-            "acceptance_detail": acceptance_ext.get("acceptance_detail") or [],
-            "pending_external": order_ext.get("pending_external"),
+            "acceptance_detail": detail,
+            "acceptance_summary": {
+                "applicable": len(applicable),
+                "passed": sum(rule.get("passed") is True for rule in applicable),
+            },
+            "waiting_reason": waiting_reason,
+            "allowed_actions": actions,
+            "pending_external": pending,
             "policy_decision": acceptance_ext.get("policy_decision"),
             "human_decision": acceptance_ext.get("human_decision"),
             "error_kind": error_kind,
@@ -365,29 +398,31 @@ class RuntimeReadModel:
 
     def list_tasks(self) -> list[dict[str, Any]]:
         """全部未删除任务及其子项、履约单（JSON 就绪）"""
+        where, params = self.scope.predicate()
         with self.database.transaction() as conn:
             tasks = conn.execute(
                 "SELECT task_id, task_type, biz_source, biz_type, biz_id, "
                 "task_name, task_content, task_status, task_ext_json, "
                 "created_at, updated_at, finished_at "
-                "FROM beeos_task WHERE NOT is_deleted "
-                "ORDER BY created_at DESC, task_id DESC"
+                "FROM beeos_task t WHERE NOT is_deleted " + where +
+                " ORDER BY created_at DESC, task_id DESC", params
             ).fetchall()
             if not tasks:
                 return []
+            task_ids = [task["task_id"] for task in tasks]
             items = conn.execute(
                 "SELECT task_item_id, task_id, item_key, item_type, item_name, "
                 "item_desc, pre_item, beebox_id, item_status, item_ext_json, "
                 "created_at, updated_at, finished_at "
-                "FROM beeos_task_item WHERE NOT is_deleted "
-                "ORDER BY created_at ASC, task_item_id ASC"
+                "FROM beeos_task_item WHERE NOT is_deleted AND task_id = ANY(%s) "
+                "ORDER BY created_at ASC, task_item_id ASC", (task_ids,)
             ).fetchall()
             orders = conn.execute(
                 "SELECT order_id, task_item_id, task_id, beebox_id, "
                 "beebox_version, beeline_id, beeline_version, order_status, "
                 "order_ext_json, created_at, updated_at, started_at, finished_at "
-                "FROM beeos_task_fulfillment_order WHERE NOT is_deleted "
-                "ORDER BY created_at ASC, order_id ASC"
+                "FROM beeos_task_fulfillment_order WHERE NOT is_deleted AND task_id = ANY(%s) "
+                "ORDER BY created_at ASC, order_id ASC", (task_ids,)
             ).fetchall()
 
         items_by_task: dict[Any, list[dict[str, Any]]] = {}
@@ -456,6 +491,7 @@ class RuntimeReadModel:
                     "created_at": _iso(task["created_at"]),
                     "updated_at": _iso(task["updated_at"]),
                     "finished_at": _iso(task["finished_at"]),
+                    "summary": task_summary(task, task_items, task_orders),
                     "items": task_items,
                     "orders": task_orders,
                 }

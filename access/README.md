@@ -1,112 +1,63 @@
-# access — 对外接入面
+# Access · 统一接入
 
-> **状态：骨架。实现未落地。** 设计稿见 [agent-integration.md](../docs/agent-integration.md)。
-> 这个目录现在只声明边界，不提供对外能力——**先定契约，再填实现**。
+[动作清单](contract.py)定义 HTTP、命令行和 MCP 的操作名与权限。[AccessService](service.py)在调用 Runtime 前检查身份权限和任务范围。任务受理、履约、验收和存储由 [Runtime](../runtime/README.md) 负责。独立 API 不导入看板或体检台。
 
-## 这是什么
+## 启动与配置
 
-**接入面 = 谁调 BeeOS、凭什么调、调完怎么算。**
+安装项目后，选择一个服务入口运行。两个入口默认监听 127.0.0.1 的 8765 端口。
 
-它是编排层之上的**门面**：不装盒子，也不装机制，
-是同一套 `runtime/` 与编排层对外说话的地方。
+- 独立服务使用 `beeos-api` 或 `python -m access.http`。
+- 同时提供看板与体检台时，先构建前端，再运行 `python -m kanban.web`。页面使用同一套 API，另有授权后的看板和体检台视图。
+- 命令行 `beeos` 和可选的 `beeos-mcp` 通过 HTTP 访问服务。客户端只配置 `BEEOS_API_URL` 和 `BEEOS_ACCESS_TOKEN`。远程服务需使用 HTTPS，令牌通过 Authorization 请求头发送。
 
-## 为什么单独立一个目录
+服务端使用单组织配置。将组织标识存入 `BEEOS_ORGANIZATION`，默认值为 `default`。将以下 JSON 数组格式的配置放入服务环境变量 `BEEOS_ACCESS_PRINCIPALS`。示例中的摘要需要替换。每个主体使用独立的随机令牌，服务端保存其 SHA-256 小写十六进制摘要。
 
-仓库里已经有两个平级的「面」——`kanban/`（盯运行时）和
-`workshop/`（体检台）。接入面是第三个，但**约束方向相反**：
+```json
+[
+  {
+    "subject": "archive-agent",
+    "source": "agent",
+    "token_sha256": "<替换为64位摘要>",
+    "permissions": ["discover", "check", "read", "submit"],
+    "boxes": ["project_archive_box"],
+    "all_tasks": false,
+    "historical": false
+  }
+]
+```
 
-| | 看板 / 工作台 | 接入面 |
+- `source` 可取 human、agent 或 system。服务端确定业务来源、审批人、取消人和版本确认人。v1 拒绝客户端指定这些字段，旧接口忽略它们。
+- 默认只允许访问本人名下且全部子项都在授权盒子范围内的任务。空盒子清单不授予任何盒子，通配清单 `["*"]` 覆盖全部。设置 `all_tasks` 会将已授权操作扩展至同组织其他人的任务。访问缺少归属的历史任务还要启用 `historical`。历史核对账号建议只授予读取和发现权限。不要把此配置用于共享数据库的多租户隔离。
+- 浏览器仅在内存中保存令牌。看板需要 discover、read，体检台另需 inspect。每个 Agent 或 SaaS 接入方单独授权，避免共用操作员身份。
+- 缺少凭证时接口默认拒绝访问。单机开发可显式设置 `BEEOS_TRUSTED_LOCAL=1`，仅适用于未配置凭证的隔离开发环境，授予完整本机权限。HTTP 需环回监听、环回访问和本机 Host。生产、反向代理和共享主机禁止开启。生产应在可信 HTTPS 代理后运行，保留 Authorization 和 Idempotency-Key 请求头。
+- 数据库与对象存储只配置在服务端。已有环境升级前备份数据库，调用 `Database.from_env().apply_migrations()` 应用增量迁移。发布脚本会检查令牌、备份并迁移。详见[持久化说明](../docs/runtime-persistence-model.md)。
+
+## API v1
+
+下表展示完整路径。路径中的 id 对应操作针对的盒子、任务、履约单或任务子项。旧版通用路径沿用 `/api` 前缀，鉴权和范围检查相同。可读旧版提交响应保留原有详情结构。
+
+| 操作 | 方法和路径 | 权限 |
 |---|---|---|
-| 给谁看 | 人 | 程序（外部 agent、脚本、别的系统） |
-| 回答 | 「现在哪儿坏了」 | 「我这次调用成没成、下一跳该做什么」 |
-| 形状稳不稳 | 不稳（跟着页面改） | **要稳**：对外发布之后难改 |
-| 能不能写 | 不能 | 能——但**写只发生在盒内 op 里** |
-| 方向 | 人 → 机器 | 机器 → 机器 |
+| list_boxes | GET /api/v1/boxes | discover |
+| box_manifest | GET /api/v1/boxes/{id} | discover |
+| catalog_health | GET /api/v1/boxes/health | inspect |
+| box_health | GET /api/v1/boxes/{id}/health | inspect |
+| box_metrics | GET /api/v1/boxes/{id}/metrics | inspect |
+| list_artifacts | GET /api/v1/boxes/{id}/artifacts | read |
+| check_intake | POST /api/v1/tasks/check | check |
+| submit_task | POST /api/v1/tasks | submit，默认执行还需 execute |
+| get_task | GET /api/v1/tasks/{id} | read |
+| advance_task | POST /api/v1/tasks/{id}/advance | advance |
+| cancel_task | POST /api/v1/tasks/{id}/cancel | cancel |
+| get_order | GET /api/v1/orders/{id} | read |
+| get_order_report | GET /api/v1/orders/{id}/report | read |
+| execute_order | POST /api/v1/orders/{id}/execute | execute |
+| submit_decision | POST /api/v1/orders/{id}/decision | decide |
+| confirm_order_version | POST /api/v1/orders/{id}/confirm-version | confirm_version |
+| open_refill_order | POST /api/v1/items/{id}/refill | refill |
 
-**为什么不塞进 `kanban/`**：`kanban/web.py` 是给前端画页面的，
-它的返回形状跟着页面走。接入面的形状**必须稳**——
-两个诉求方向相反，混在一起就是「看板改 UI 牵连对外契约」，
-或者「对外契约要稳的要求拖慢看板迭代」。
+预检只验证投料。提交默认同步执行，只有 submit 权限时必须传 `execute=false`。所有 POST 请求使用 JSON 对象，体积上限 32 MiB。产物列表支持 `accepted_only=1`，默认最多返回 20 条，单次上限 200 条。查询、报告、产物、指标和页面使用同一任务范围。
 
-**为什么不是 `agent` 主题目录**：agent 只是调用方的一种。
-按调用方类型建目录，等于把一层的东西按「谁在调」重排——
-来个非 agent 的调用方，这目录名就不准了。
-按**层**放，才对得上仓库现在的结构（`core` 协议 / `runtime` 执行 /
-`boxes` 业务 + 平级的面）。
+响应头 `X-Request-ID` 可关联服务端的结构化审计日志。日志记录组织、主体、操作、请求编号、状态码和适用的目标编号，不记录请求体和令牌。错误响应包含 code、error、request_id。400 表示请求或投料无效，401 表示未认证，403 表示操作未授权，404 表示资源不可见或不存在，409 表示状态或幂等冲突，503 表示服务暂不可用。客户端超时后按原键核对任务，避免换号后产生重复写入。
 
-## 装什么 / 不装什么
-
-| 装 | 不装 |
-|---|---|
-| 对外契约的**版本化定义**（动作清单、请求 / 响应形状、错误语义） | 业务判据、盒子内部形状 |
-| **任务服务**：投料 / 过闸 / 查履约 / 回答升级 / 链计划（唯一真源） | 执行机制（那是 `runtime/` 的事） |
-| **调用方身份与授权**（`decided_by` 的真源） | 模型 provider（那是 `runtime/support/llm.py` 的事） |
-| **幂等键语义** | 幂等台账的持久化实现（`runtime/service.py` 写 PostgreSQL 五张表） |
-| **适配器**：CLI / HTTP / MCP | 目标对象的写权限闸（那是盒内 op 的事） |
-
-## 对外动作清单
-
-契约**只有一份**，三个适配器都调它：
-
-| 动作 | 语义 |
-|---|---|
-| `list_boxes` | 有哪些盒、每只盒能接什么任务 |
-| `box_manifest` | 一只盒的完整自描述（输入 / 产出 / 判据 / 例外） |
-| `check_intake` | **只过契约闸，不执行**——投料前先验形状 |
-| `submit_task` | 提交任务，返回 `task_id` 和已开立的履约单号 `order_id` |
-| `get_order_report` | 按 `order_id` 查履约状态、产出、验收结论和执行轨迹 |
-| `submit_decision` | 回答一次升级（**身份由认证确定**，不由请求体来） |
-| `get_chain` | 看链历史（只读） |
-| `advance_chain` | 驱动链前进（编排层职责） |
-
-`check_intake` 单独暴露是有意的：它让调用方在**不产生履约**的前提下
-知道自己投错了没有。
-
-## 目录布局（拟新增，**都还不存在**）
-
-| 文件 | 职责 |
-|---|---|
-| `contract.py` | 对外契约的版本化定义：动作、请求 / 响应形状、错误语义 |
-| `service.py` | 任务服务：投料 / 过闸 / 查履约 / 答升级 / 链计划（**唯一真源**） |
-| `identity.py` | 调用方身份与授权 |
-| `idempotency.py` | 幂等键语义（同键同载荷 / 同键不同载荷 / 在途 / 终态） |
-| `plan.py` | 链级执行计划对象（声明投影 + 执行状态） |
-| `cli.py` | 适配器：CLI（Codex / Claude Code 这类有 shell 的） |
-| `http.py` | 适配器：HTTP |
-| `mcp.py` | 适配器：MCP（豆包 / 千问办公 这类） |
-
-**不预建空壳模块**：仓里有一条纪律——
-「**不登记没人能执行的插件类型**」（`docs/component-plugin-model.md` §1.3.3）。
-声明一个还没实现的动作，比不声明更坏：**读的人以为它能用**。
-所以这些文件等到各自有实现了再建。
-
-## 六条纪律
-
-1. **一份实现，多个适配器**——CLI / HTTP / MCP 共用任务服务，
-   不许任何适配器自己抄一份调用逻辑。
-2. **契约版本化**——变更走新增版本，不原地改。
-3. **形状来自盒子**——产出形状由盒子的 `result_schema` 决定，
-   **适配器不许知道具体某只盒子的产出字段**。
-4. **身份与授权先于写能力**——授权必须与写能力同一批上线
-   （先开门后装锁 = 没装）。
-5. **写只发生在盒内 op 里**——目标对象的写凭证**不进调用方侧**，
-   那是唯一真拦得住绕过的边界。
-6. **幂等台账与持久化执行一起设计**——没有「先落盘」，
-   外部写成功而服务中断时就无从核对目标状态。
-
-## 当前状态与下一步
-
-| | 状态 |
-|---|---|
-| 接入面这一层的定位与边界 | ✅ 已定（本文 + `docs/agent-integration.md`） |
-| 对外契约的请求 / 响应形状 | ⬜ **下一步**：形状一旦对外发布就难改，先定它 |
-| 任务服务实现 | ⬜ 未开始 |
-| 认证与幂等 | ⬜ 未开始（**必须在写闭环之前**） |
-| 适配器 | ⬜ 未开始（契约定完之后一次做三个） |
-
-## 相关文档
-
-| 文档 | 讲什么 |
-|---|---|
-| [agent-integration.md](../docs/agent-integration.md) | 接入面的完整设计：链路分层、六个决策、对外契约、分期 |
-| [component-plugin-model.md](../docs/component-plugin-model.md) | 身份闸挂 `op.before` 的机制落点（§1.3.2）、M9 登记（§12.15） |
+[Agent 接入与履约示例](../docs/agent-integration.md)

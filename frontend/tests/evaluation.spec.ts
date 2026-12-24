@@ -19,7 +19,7 @@ async function mockData(page: Page) {
 
 test('a rejected historical order keeps its original asset, trace and business context', async ({ page }) => {
   await mockData(page)
-  await page.route('**/api/orders/historical/report', route => route.fulfill({ json: order }))
+  await page.route('**/api/v1/orders/historical/report', route => route.fulfill({ json: order }))
   await page.goto(link)
   const report = page.getByRole('region', { name: '任务履约评测' })
   await expect(report.locator('.badge')).toHaveText('未通过')
@@ -45,7 +45,7 @@ test('execution errors and plugin calls appear on the same order without implyin
     error_reason: '取数超时', op_trace: [{ op_id: 'parse', status: 'failed', error: 'ReadTimeout' }],
     plugin_trace: [{ plugin_id: 'audit', op_id: 'parse', status: 'completed', calls: 1 }],
   }
-  await page.route('**/api/orders/historical/report', route => route.fulfill({ json: failed }))
+  await page.route('**/api/v1/orders/historical/report', route => route.fulfill({ json: failed }))
   await page.goto(link)
   const report = page.getByRole('region', { name: '任务履约评测' })
   await expect(report.locator('.badge')).toHaveText('已失败')
@@ -65,16 +65,17 @@ test('manual decisions post to the fulfillment order decision endpoint', async (
     order_id: 'order-9',
     status: 'waiting_external',
     acceptance_status: 'rejected',
+    waiting_reason: 'acceptance_decision', allowed_actions: ['submit_decision'],
     pending_external: { kind: 'acceptance_decision', question: '这次交付要不要放行？' },
   }
-  await page.route('**/api/orders/order-9/report', route => route.fulfill({ json: waiting }))
-  await page.route('**/api/orders/order-9/decision', route =>
+  await page.route('**/api/v1/orders/order-9/report', route => route.fulfill({ json: waiting }))
+  await page.route('**/api/v1/orders/order-9/decision', route =>
     route.fulfill({ json: { order: { order_status: 'completed' } } }))
   await page.goto('/?box=demo_box&order=order-9')
   const report = page.getByRole('region', { name: '任务履约评测' })
   await expect(report.getByRole('heading', { name: '待人工判定' })).toBeVisible()
   await report.getByLabel('判定意见').fill('人看过，同意')
-  const posted = page.waitForRequest('**/api/orders/order-9/decision')
+  const posted = page.waitForRequest('**/api/v1/orders/order-9/decision')
   await report.getByRole('button', { name: '放行' }).click()
   expect((await posted).postDataJSON()).toEqual({ decision: 'approve', note: '人看过，同意' })
   await expect(report.getByRole('alert')).toHaveCount(0)
@@ -86,7 +87,7 @@ test('four regions keep separate scroll positions and selections across polling'
   await mockData(page)
   const trace = Array.from({ length: 50 }, (_, i) => ({ op_id: 'step-' + i, status: 'completed' }))
   let reads = 0
-  await page.route('**/api/orders/historical/report', route => route.fulfill({ json: {
+  await page.route('**/api/v1/orders/historical/report', route => route.fulfill({ json: {
     ...order, op_trace: trace, plugin_trace: [], originator: 'actor-' + ++reads,
   } }))
   await page.goto(link)
@@ -112,4 +113,45 @@ test('four regions keep separate scroll positions and selections across polling'
   await expect(panel).toHaveJSProperty('scrollTop', 180)
   await expect(page.getByRole('tab', { name: '任务列表' })).toBeInViewport()
   expect(await page.evaluate(() => window.scrollY)).toBe(0)
+})
+
+test('version confirmation uses its own permission, payload and endpoint', async ({ page }) => {
+  await mockData(page)
+  const waiting: OrderReport = {
+    ...order, status: 'waiting_external', acceptance_status: null, waiting_reason: 'version_check',
+    allowed_actions: ['confirm_order_version'], pending_external: { kind: 'version_check', reason: '版本已更新' },
+  }
+  await page.route('**/api/v1/orders/historical/report', route => route.fulfill({ json: waiting }))
+  await page.route('**/api/v1/orders/historical/confirm-version', route => route.fulfill({ json: { order: {} } }))
+  await page.goto(link)
+  await expect(page.getByText(/版本已更新/)).toBeVisible()
+  await expect(page.getByRole('button', { name: '放行' })).toHaveCount(0)
+  await page.getByLabel('确认说明').fill('已核对版本')
+  const posted = page.waitForRequest('**/api/v1/orders/historical/confirm-version')
+  await page.getByRole('button', { name: '确认版本' }).click()
+  expect((await posted).postDataJSON()).toEqual({ note: '已核对版本' })
+})
+
+test('read-only access hides actions and uses the server verdict totals', async ({ page }) => {
+  await page.route('**/api/data', route => route.fulfill({ json: { ...data, allowed_actions: [] } }))
+  await page.route('**/api/v1/orders/historical/report', route => route.fulfill({ json: {
+    ...order, status: 'waiting_external', waiting_reason: 'acceptance_decision', allowed_actions: [],
+    acceptance_detail: [{ metric: 'sample', passed: true }],
+    acceptance_summary: { applicable: 3, passed: 2 },
+  } }))
+  await page.goto(link)
+  await expect(page.locator('.result-summary')).toContainText('2 / 3 项通过')
+  await expect(page.getByRole('button', { name: /放行|拒绝|确认版本|执行履约单|提交任务|提交至/ })).toHaveCount(0)
+})
+
+test('execution is offered only when the order permits it', async ({ page }) => {
+  await mockData(page)
+  await page.route('**/api/v1/orders/historical/report', route => route.fulfill({ json: {
+    ...order, status: 'pending', waiting_reason: null, allowed_actions: ['execute_order'],
+  } }))
+  await page.route('**/api/v1/orders/historical/execute', route => route.fulfill({ json: { order: {} } }))
+  await page.goto(link)
+  const posted = page.waitForRequest('**/api/v1/orders/historical/execute')
+  await page.getByRole('button', { name: '执行履约单' }).click()
+  expect((await posted).postDataJSON()).toEqual({})
 })

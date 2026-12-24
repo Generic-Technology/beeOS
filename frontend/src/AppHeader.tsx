@@ -1,4 +1,5 @@
-import { LayoutDashboard, RefreshCw, Wrench } from 'lucide-react'
+import { LayoutDashboard, LogOut, RefreshCw, Wrench } from 'lucide-react'
+import { accessState, setToken } from './api'
 import { dateTime } from './types'
 
 type Props = {
@@ -29,5 +30,6 @@ export default function AppHeader({ workshop, error, at, refresh, reload }: Prop
     {workshop
       ? <a className="workshop" href="/" aria-label="履约控制台" title="履约控制台"><LayoutDashboard size={16}/><span>履约控制台</span></a>
       : <a className="workshop" href="/workshop" aria-label="体检台" title="Workshop"><Wrench size={16}/><span>体检台</span></a>}
+    {accessState() === 'authenticated' && <button className="tool" title="清除令牌" aria-label="清除令牌" onClick={()=>setToken('')}><LogOut size={16}/></button>}
   </header>
 }

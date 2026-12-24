@@ -829,8 +829,8 @@ def test_legacy_imports_share_the_same_box_and_business_modules():
     assert definition.DECLARATION is DECLARATION
     assert runner is handlers
     assert runner.PROJECT_ARCHIVE_HANDLERS is archive.PROJECT_ARCHIVE_HANDLERS is HANDLERS
-    assert runner.RUNNER is archive.RUNNER
-    assert runner.RUNNER.handlers == archive.BOX.handlers
+    assert not hasattr(runner, "RUNNER")
+    assert not hasattr(archive, "RUNNER")
     assert intranet is intranet_api
     assert publish is publish_api
     assert measure.COMPUTERS is archive.COMPUTERS

@@ -1,24 +1,27 @@
 import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Box as BoxIcon, Boxes, ChevronDown, Database, Maximize, Minimize, X } from 'lucide-react'
-import { inTask, normalizeOrderUrl, orderReportUrl, project, useResource, useSelection } from './data'
+import { normalizeOrderUrl, taskForOrder, project, useResource, useSelection } from './data'
 import { boxName, type Dashboard, type OrderReport, type Task } from './types'
 import { Access, AssetPicker, Empty, Tasks } from './Panels'
 import Evaluation from './Evaluation'
 import Topology from './Topology'
 import Composer from './Composer'
 import Artifact from './Artifact'
+import { api } from './api'
+import AuthGate from './AuthGate'
 import AppHeader from './AppHeader'
 import './style.css'
 
 type ComposeState = {
   initialBox?: string
 }
-type OrderSelection = Pick<OrderReport,'order_id'|'box_id'>
+type OrderSelection = Pick<OrderReport,'task_id'|'order_id'|'box_id'>
 
-function Workspace({ data, refresh, reload }: {data: Dashboard; refresh:number; reload:()=>void}) {
+function Workspace({ data, refresh, refreshing, reload }: {data: Dashboard; refresh:number; refreshing?:boolean; reload:()=>void}) {
   const [route,navigate] = useSelection()
-  const {task, tasks, box: defaultBox, boxes, orderId} = project(data, route)
+  const {task, tasks, box: defaultBox, boxes, orderId, candidates, unresolved} = project(data, route)
+  const canSubmit = data.allowed_actions?.includes('submit_task')
   const [collapsed, setCollapsed] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const [drawer, setDrawer] = useState<'boxes'|'assets'>()
@@ -26,14 +29,14 @@ function Workspace({ data, refresh, reload }: {data: Dashboard; refresh:number; 
   const [artifact, setArtifact] = useState<string>()
   const [section,setSection] = useState(1)
   const [accessHeight, setAccessHeight] = useState<number>()
-  const selected = useResource<OrderReport>(orderId && orderReportUrl(orderId), refresh, true)
+  const selected = useResource<OrderReport>(orderId && api.order(orderId, 'report'), refresh, true)
   const box = route.order && !route.box ? boxes.find(b => b.box_id === selected.data?.box_id) : defaultBox
   const order = selected.data && selected.data.order_id === orderId &&
-    selected.data.box_id === box?.box_id && (!task || inTask(selected.data,task)) ? selected.data : undefined
-  const items = data.recent.filter(r=>boxes.some(b=>b.box_id===r.box_id) && (!task || inTask(r,task)))
+    selected.data.box_id === box?.box_id && (!task || selected.data.task_id === task.task_id) ? selected.data : undefined
+  const items = data.recent.filter(r=>boxes.some(b=>b.box_id===r.box_id) && (!task || r.task_id === task.task_id))
   const records = [...new Map([...items, ...(order ? [order] : [])].map(r=>[r.order_id,r])).values()]
     .sort((a,b)=>b.created_at.localeCompare(a.created_at))
-  const taskRoute = {task:task?.ref,kind:task?.kind}
+  const taskRoute = { task_id: task?.task_id }
   const openAsset = () => { if (orderId) setArtifact(orderId) }
   const viewAsset = artifact && artifact === orderId && order?.artifact
   const mappedBoxes = boxes.map(b => {
@@ -47,19 +50,17 @@ function Workspace({ data, refresh, reload }: {data: Dashboard; refresh:number; 
     navigate({...taskRoute,box:id})
   }
   function selectOrder(row:OrderSelection) {
-    const t = tasks.find(t => t.boxes.some(b=>b.order_id===row.order_id))
-      || tasks.find(t => records.some(r=>r.order_id===row.order_id && inTask(r,t)))
-    navigate({task:t?.ref,kind:t?.kind,box:row.box_id,order:row.order_id})
+    const t = taskForOrder(tasks, row)
+    navigate({task_id:t?.task_id,box:row.box_id,order:row.order_id})
   }
   function choose(t?:Task) {
-    navigate({task:t?.ref, kind:t?.kind})
+    navigate({task_id:t?.task_id})
     setSection(1)
   }
-  function submitted(r:OrderReport) {
+  function submitted(r:OrderSelection) {
     setCompose(undefined)
     setExpanded(false)
-    navigate({box:r.box_id,order:r.order_id,
-      task:r.subject_ref || undefined, kind:r.subject_kind || undefined})
+    navigate({task_id:r.task_id, box:r.box_id, order:r.order_id})
     setSection(2)
     reload()
   }
@@ -77,6 +78,17 @@ function Workspace({ data, refresh, reload }: {data: Dashboard; refresh:number; 
     if (artifact && artifact !== orderId) setArtifact(undefined)
   },[artifact,orderId])
 
+  if (unresolved) {
+    if (refreshing) return <Empty text="正在查找任务"/>
+    return <main className="panel task-choice">
+      <h2>{candidates.length ? '该业务编号对应多个任务，请选择任务' : '未找到对应任务'}</h2>
+      {candidates.map(t=><button className="secondary" key={t.task_id} onClick={()=>choose(t)}>
+        {t.label || t.ref}<small>{t.task_id}</small>
+      </button>)}
+      <button className="action" onClick={()=>choose()}>返回任务总览</button>
+    </main>
+  }
+
   return <>
     <nav className="mobile-nav" aria-label="控制台区域">
       {['任务管理','任务履约','履约评测'].map((label,i)=><button key={label} aria-pressed={section===i}
@@ -84,7 +96,7 @@ function Workspace({ data, refresh, reload }: {data: Dashboard; refresh:number; 
     </nav>
     <main className={'workspace section-' + section}>
       <Tasks tasks={tasks} active={task} boxes={data.box_stats} recent={records} orderId={orderId}
-        choose={choose} selectOrder={r=>{selectOrder(r);setSection(2)}} compose={()=>setCompose({})}/>
+        choose={choose} selectOrder={r=>{selectOrder(r);setSection(2)}} compose={canSubmit ? ()=>setCompose({}) : undefined}/>
       <div className="middle" style={{gridTemplateRows:'minmax(0,1fr) ' + (collapsed?'46px':accessHeight?accessHeight+'px':'clamp(156px, 25%, 255px)')}}>
         <section className={'panel fulfillment' + (expanded?' maximized':'')} aria-label="任务履约">
           <div className="panel-head">
@@ -113,7 +125,7 @@ function Workspace({ data, refresh, reload }: {data: Dashboard; refresh:number; 
                 {drawer === 'boxes' ? boxes.map(b=><button key={b.box_id} aria-pressed={b===box}
                   onClick={()=>selectBox(b.box_id)}>
                   <BoxIcon/><span>{boxName(b)}<small>{b.meta.role}</small></span>
-                </button>) : <AssetPicker key={task?.ref} boxes={boxes} selected={box}
+                </button>) : <AssetPicker key={task?.task_id} boxes={boxes} selected={box}
                   select={(boxId,id)=>{
                     setDrawer(undefined)
                     navigate({...taskRoute,box:boxId,order:id})
@@ -142,7 +154,7 @@ function Workspace({ data, refresh, reload }: {data: Dashboard; refresh:number; 
       </div>
       <Evaluation box={box} order={order} error={selected.error || (selected.data && !order ? '履约记录与所选任务不匹配' : undefined)}
         loading={!!orderId && !selected.data} refresh={reload} openAsset={openAsset}
-        submit={()=>setCompose({initialBox:box?.box_id})}/>
+        submit={canSubmit ? ()=>setCompose({initialBox:box?.box_id}) : undefined}/>
     </main>
     {artifact && !viewAsset && <div role="status" className="toast">
       {selected.error || (selected.data ? '本次履约未记录资产' : '正在加载资产')}
@@ -150,20 +162,20 @@ function Workspace({ data, refresh, reload }: {data: Dashboard; refresh:number; 
     </div>}
     {viewAsset && order && box && <Artifact order={order} box={box}
       onClose={()=>setArtifact(undefined)}/>}
-    {compose && <Composer boxes={boxes} {...compose}
+    {canSubmit && compose && <Composer execute={data.allowed_actions.includes('execute_order')} boxes={boxes} {...compose}
       onClose={()=>setCompose(undefined)} onSubmitted={submitted}/>}
   </>
 }
 
 function App() {
   const [refresh,setRefresh] = useState(0)
-  const {data,error,at} = useResource<Dashboard>('/api/data',refresh,true)
+  const {data,error,at,refreshing} = useResource<Dashboard>(api.dashboard,refresh,true)
   const reload = () => setRefresh(n=>n+1)
   return <>
     <AppHeader error={error} at={at} refresh={refresh} reload={reload}/>
-    {data ? <Workspace data={data} refresh={refresh} reload={reload}/> : <Empty text={error || '正在载入履约控制台'} error={!!error}/>}
+    {data ? <Workspace data={data} refresh={refresh} refreshing={refreshing} reload={reload}/> : <Empty text={error || '正在载入履约控制台'} error={!!error}/>}
   </>
 }
 
 normalizeOrderUrl()
-createRoot(document.getElementById('root')!).render(<App/>)
+createRoot(document.getElementById('root')!).render(<AuthGate><App/></AuthGate>)

@@ -17,6 +17,12 @@
 | [通用支持](support/) | 如何校验投料、检查盒子声明、处理图片和调用模型 | [契约校验](support/validation.py)、[体检](support/box_health.py)、[图片](support/images.py)、[模型调用](support/llm.py) |
 | [持久化](persistence/) | 如何保存和查询事实，如何保证同一张单互斥执行 | [数据库](persistence/database.py)、[仓储](persistence/repository.py)、[只读查询](persistence/read_model.py)、[对象存储](persistence/cas.py) |
 
+## 注册与查询
+
+[启动装配](../bootstrap.py) 加载已启用的业务包。[注册表](registry.py) 绑定契约、路线、插件快照、执行器与指标算法。[目录](catalog.py) 和 [度量](metrics.py) 向各入口提供同一份声明和实测。
+
+[读取范围](persistence/visibility.py) 以整张任务图限定查询，先筛选可见任务，再加载过程、产出和大对象。[汇总](reporting.py) 保留任务状态并区分进行中、等待、失败、取消和完成。[当前待办](persistence/waiting.py) 与状态变更共用判定规则。Access 还会按调用方权限筛选可执行动作。
+
 ## 从受理到交付
 
 ```mermaid
@@ -56,11 +62,11 @@ flowchart TD
 
 ## 查询履约单
 
-- `GET /api/tasks/{task_id}` 获取任务、子项和履约单，定位具体的 `order_id`。
-- `GET /api/orders/{order_id}` 查看原始状态、过程记录与结果记录。
-- `GET /api/orders/{order_id}/report` 获取控制台使用的聚合报告，包含操作轨迹、产出与验收信息。
+- `GET /api/v1/tasks/{task_id}` 获取任务、子项和履约单，定位具体的 `order_id`。
+- `GET /api/v1/orders/{order_id}` 查看原始状态、过程记录与结果记录。
+- `GET /api/v1/orders/{order_id}/report` 获取控制台使用的聚合报告，包含操作轨迹、产出与验收信息。
 
-提交任务与人工判定见 [控制台 API](../kanban/README.md#web-api)。
+提交任务与人工判定见 [统一接入 API](../access/README.md)。
 
 ## 本地验证盒内执行和验收
 

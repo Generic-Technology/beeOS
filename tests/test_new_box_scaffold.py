@@ -11,7 +11,7 @@
 
 **不许真的往仓里写**：盒子生成在临时目录，靠给 `boxes.__path__`
 加一条临时路径让它能被 import（不动真的 `boxes/` 目录，
-也不碰 `kanban/trigger.py`）。
+也不碰 `boxes/enabled.py`）。
 """
 
 from __future__ import annotations
@@ -27,14 +27,8 @@ import tomllib
 
 import pytest
 
-from kanban.trigger import (
-    BOX_REGISTRY,
-    METRIC_COMPUTERS,
-    PLUGIN_CONTEXT_REGISTRY,
-    RUNNER_REGISTRY,
-    list_task_entries,
-    register_box,
-)
+from bootstrap import build_registry, catalog, registry
+from runtime.catalog import BoxCatalog
 from scripts.new_box import (
     apply_registration,
     build_spec,
@@ -84,21 +78,18 @@ def scaffolded(tmp_path, generated_package):
     spec = _spec()
     write_box(spec, tmp_path / "boxes")
     module = importlib.import_module(f"boxes.{spec.module}")
-    registries = (BOX_REGISTRY, METRIC_COMPUTERS, RUNNER_REGISTRY, PLUGIN_CONTEXT_REGISTRY)
-    assert all(spec.box_id not in registry for registry in registries)
+    assert spec.box_id not in registry
+    registry.register(module)
     try:
-        register_box(module)
         yield spec
     finally:
-        for registry in registries:
-            registry.pop(spec.box_id, None)
+        registry._entries.pop(spec.box_id)
 
 
 class TestTheScaffoldedBoxPassesTheRealGuards:
     """**调用真守卫**，不抄一份检查项"""
 
     def test_it_passes_the_declaration_guards(self, scaffolded):
-        from kanban.trigger import box_manifest
         from tests.test_box_standard import TestDeclarationCoherence
 
         guard = TestDeclarationCoherence()
@@ -108,8 +99,8 @@ class TestTheScaffoldedBoxPassesTheRealGuards:
 
         # manifest 里也得指向同一个产出 schema
         # （标准里那条守卫是写死在需求盒上的，所以这里对**新盒子**自己查一遍）
-        definition = BOX_REGISTRY[scaffolded.box_id][0]()
-        assert box_manifest(scaffolded.box_id)["produces"]["schema"] \
+        definition = registry[scaffolded.box_id].definition
+        assert catalog.box_manifest(scaffolded.box_id)["produces"]["schema"] \
             == definition.result.result_schema
 
     def test_it_passes_the_exception_guards(self, scaffolded):
@@ -155,7 +146,7 @@ class TestTheScaffoldedBoxPassesTheRealGuards:
         """
         from tests.test_docs_match_code import _COUNT_KIND, COUNT_PHRASE
 
-        definition = BOX_REGISTRY[scaffolded.box_id][0]()
+        definition = registry[scaffolded.box_id].definition
         acc_n = len(definition.result.acceptance)
         exc_n = len(definition.result.exceptions or [])
         allowed = {0: {acc_n}, 1: {exc_n}}
@@ -187,7 +178,7 @@ class TestTheScaffoldedBoxIsHonestlyRed:
         from runtime.persistence import ContentAddressedStore, RuntimeReadModel
         from runtime.service import RuntimeService
 
-        entry = list_task_entries(scaffolded.box_id)[0]
+        entry = catalog.list_task_entries(scaffolded.box_id)[0]
         service = RuntimeService(
             clean_db, resolve_box_binding, ContentAddressedStore(tmp_path / "cas")
         )
@@ -449,21 +440,21 @@ class TestTheRegistrationInsertion:
     """只在仓库副本上插入，检验当前工作树中的注册方式。"""
 
     def _copies(self, tmp_path):
-        paths = (REPO / "kanban" / "trigger.py", REPO / "README.md", REPO / "pyproject.toml")
+        paths = (REPO / "boxes" / "enabled.py", REPO / "README.md", REPO / "pyproject.toml")
         return tuple(shutil.copyfile(path, tmp_path / path.name) for path in paths)
 
     def test_the_inserted_file_still_parses(self, tmp_path):
         spec = _spec()
-        trigger_copy, readme_copy, pyproject_copy = self._copies(tmp_path)
+        enabled_copy, readme_copy, pyproject_copy = self._copies(tmp_path)
         apply_registration(
             spec,
-            trigger_path=trigger_copy,
+            enabled_path=enabled_copy,
             readme_path=readme_copy,
             pyproject_path=pyproject_copy,
         )
 
         # **插错位置 = 语法错误 = 注册表挂掉 = 整个看板起不来**
-        ast.parse(trigger_copy.read_text(encoding="utf-8"))
+        ast.parse(enabled_copy.read_text(encoding="utf-8"))
 
     def test_it_never_writes_into_the_real_repo(self, tmp_path):
         """跑这段插入**不许碰真的仓文件**
@@ -472,18 +463,18 @@ class TestTheRegistrationInsertion:
         否则每跑一次测试，仓里就多一行 `boxes.<新盒子>`。
         """
         spec = _spec()
-        trigger_copy, readme_copy, pyproject_copy = self._copies(tmp_path)
+        enabled_copy, readme_copy, pyproject_copy = self._copies(tmp_path)
         before = {
             p: p.read_text(encoding="utf-8")
             for p in (
-                REPO / "kanban" / "trigger.py",
+                REPO / "boxes" / "enabled.py",
                 REPO / "README.md",
                 REPO / "pyproject.toml",
             )
         }
         apply_registration(
             spec,
-            trigger_path=trigger_copy,
+            enabled_path=enabled_copy,
             readme_path=readme_copy,
             pyproject_path=pyproject_copy,
         )
@@ -496,10 +487,10 @@ class TestTheRegistrationInsertion:
     def test_the_packaging_list_gets_the_new_package(self, tmp_path, integrations):
         spec = _spec()
         spec.integrations = integrations
-        trigger_copy, readme_copy, pyproject_copy = self._copies(tmp_path)
+        enabled_copy, readme_copy, pyproject_copy = self._copies(tmp_path)
         apply_registration(
             spec,
-            trigger_path=trigger_copy,
+            enabled_path=enabled_copy,
             readme_path=readme_copy,
             pyproject_path=pyproject_copy,
         )
@@ -511,56 +502,61 @@ class TestTheRegistrationInsertion:
         assert spec.box_id in readme_copy.read_text(encoding="utf-8")
 
     def test_auto_registration_resolves_a_complete_box(self, tmp_path, generated_package):
-        """执行注册后的 trigger 副本，确认冻结的插件、度量和执行器都属于生成的盒子。"""
+        """加载注册后的启用清单，确认冻结的插件、度量和执行器都属于生成的盒子。"""
         spec = _spec()
         write_box(spec, tmp_path / "boxes")
-        trigger_copy, readme_copy, pyproject_copy = self._copies(tmp_path)
+        enabled_copy, readme_copy, pyproject_copy = self._copies(tmp_path)
         apply_registration(
             spec,
-            trigger_path=trigger_copy,
+            enabled_path=enabled_copy,
             readme_path=readme_copy,
             pyproject_path=pyproject_copy,
         )
-        trigger = runpy.run_path(str(trigger_copy))
+        local = build_registry(runpy.run_path(str(enabled_copy))["ENABLED_BOXES"])
         package = importlib.import_module(f"boxes.{spec.module}")
-        binding = trigger["resolve_box_binding"](spec.box_id, spec.task_type)
+        binding = local.resolve_box_binding(spec.box_id, spec.task_type)
         assert binding.definition is package.BOX.definition
         assert binding.beeline is package.BOX.beeline
         assert binding.plugin_context is package.BOX.plugin_context
-        assert trigger["METRIC_COMPUTERS"][spec.box_id] == package.COMPUTERS
+        assert local[spec.box_id].computers == package.COMPUTERS
         assert binding.runner.handlers == package.BOX.handlers
         assert binding.runner.run(spec.op_intake, {"subject_ref": "PROBE-1"})["plan"] == "处理 PROBE-1"
-        assert spec.box_id not in BOX_REGISTRY
+        assert spec.box_id not in registry
 
-    def test_cli_registers_multiple_boxes_without_shadowing_trigger(self, tmp_path, generated_package, monkeypatch):
+    def test_cli_registers_multiple_boxes_without_name_collisions(self, tmp_path, generated_package, monkeypatch):
         from scripts import new_box
 
-        trigger_copy, readme_copy, pyproject_copy = self._copies(tmp_path)
+        enabled_copy, readme_copy, pyproject_copy = self._copies(tmp_path)
         monkeypatch.setattr(new_box, "BOXES_DIR", tmp_path / "boxes")
-        monkeypatch.setattr(new_box, "TRIGGER_PATH", trigger_copy)
+        monkeypatch.setattr(new_box, "ENABLED_PATH", enabled_copy)
         monkeypatch.setattr(new_box, "ROOT_README", readme_copy)
         monkeypatch.setattr(new_box, "PYPROJECT_PATH", pyproject_copy)
 
         assert main(["register_box_box", "--integrations", "--apply"]) == 0
         assert main(["box_meta_box", "--apply"]) == 0
-        trigger = runpy.run_path(str(trigger_copy))
-        assert {"register_box_box", "box_meta_box"} <= trigger["registered_box_ids"]()
-        assert callable(trigger["register_box"])
-        assert trigger["box_meta"]("box_meta_box")["display_name"] == "Box Meta Box"
+        local = build_registry(runpy.run_path(str(enabled_copy))["ENABLED_BOXES"])
+        assert {"register_box_box", "box_meta_box"} <= set(local)
+        assert callable(local.register)
+        assert BoxCatalog(local).box_meta("box_meta_box")["display_name"] == "Box Meta Box"
 
     def test_it_refuses_to_register_twice(self, tmp_path):
         spec = _spec()
-        trigger_copy, readme_copy, pyproject_copy = self._copies(tmp_path)
+        enabled_copy, readme_copy, pyproject_copy = self._copies(tmp_path)
         apply_registration(
             spec,
-            trigger_path=trigger_copy,
+            enabled_path=enabled_copy,
             readme_path=readme_copy,
             pyproject_path=pyproject_copy,
         )
         with pytest.raises(SystemExit, match="已经注册过"):
             apply_registration(
                 spec,
-                trigger_path=trigger_copy,
+                enabled_path=enabled_copy,
                 readme_path=readme_copy,
                 pyproject_path=pyproject_copy,
             )
+
+
+def test_box_name_cannot_shadow_the_enable_list():
+    with pytest.raises(ValueError, match="enabled"):
+        parse_box_id("enabled_box")

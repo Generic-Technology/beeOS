@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def test_built_wheel_runs_outside_the_checkout(tmp_path):
     project = tmp_path / "project"
     project.mkdir()
-    for name in ("pyproject.toml", "README.md", "LICENSE"):
+    for name in ("pyproject.toml", "README.md", "LICENSE", "bootstrap.py"):
         shutil.copy2(ROOT / name, project / name)
     config = tomllib.loads((ROOT / "pyproject.toml").read_text())
     roots = {p.split(".")[0] for p in config["tool"]["setuptools"]["packages"]}
@@ -50,6 +50,11 @@ import json
 from pathlib import Path
 import sys
 sys.path.insert(0, sys.argv[1])
+from access.service import AccessService
+from access.identity import Principal
+actor = Principal("installed", "agent", frozenset({"discover"}), None, "default")
+assert AccessService(actor).call("list_boxes")["boxes"]
+assert "kanban" not in sys.modules and "workshop" not in sys.modules
 import kanban.web as web
 import workshop
 from kanban.trigger import BOX_REGISTRY

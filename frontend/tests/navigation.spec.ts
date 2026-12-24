@@ -22,15 +22,16 @@ async function withTasks(page: Page) {
   }
   function add(box_id: string, ref: string, label: string, status: string, acceptance_status: string | null) {
     const target = data.box_stats.find(b => b.box_id === box_id)!
+    const task_id = 'task-' + data.tasks.length
     const order_id = 'order-' + data.tasks.length
     const at = '2026-12-01T10:0' + data.tasks.length + ':00Z'
     const record: OrderReport = {
-      order_id, box_id, subject_ref: ref, subject_kind: 'requirement', created_at: at,
+      task_id, order_id, box_id, subject_ref: ref, subject_kind: 'requirement', created_at: at,
       status, acceptance_status, originator: label, op_trace: [{ op_id: '处理' + label, status }],
     }
     data.recent.unshift(record)
     data.tasks.unshift({
-      ref, label, kind: 'requirement', at, order_count: 1, state: acceptance_status === 'accepted' ? 'done' : 'failed',
+      task_id, ref, label, kind: 'requirement', at, order_count: 1, state: acceptance_status === 'accepted' ? 'done' : 'failed',
       boxes: [{ order_id, box_id, display_name: target.meta.display_name, at, order_count: 1, status, acceptance_status }],
       items: [],
     })
@@ -42,7 +43,7 @@ async function withTasks(page: Page) {
   add('demo_intake_box', 'exercise-2', '每日计算', 'completed', 'accepted')
   add('demo_analysis_box', 'warehouse', '库区管理', 'completed', 'accepted')
   await page.route('**/api/data', route => route.fulfill({ json: data }))
-  await page.route('**/api/orders/*/report', route => {
+  await page.route('**/api/v1/orders/*/report', route => {
     const record = data.recent.find(r => route.request().url().endsWith('/' + r.order_id + '/report'))
     return record ? route.fulfill({ json: record }) : route.fulfill({ status: 404 })
   })
@@ -125,7 +126,7 @@ test('opening a historical asset selects and downloads the corresponding order',
   const historical = data.recent.find(r => r.order_id === 'order-0')!
   historical.artifact = { document: '原始内容' }
   historical.artifact_view = 'generic'
-  await page.route('**/api/boxes/demo_intake_box/artifacts', route =>
+  await page.route('**/api/v1/boxes/demo_intake_box/artifacts', route =>
     route.fulfill({ json: { artifacts: [historical] } }))
   await page.goto('/?box=demo_intake_box')
   await expect(page.locator('.order-header')).toContainText('已通过')
@@ -154,8 +155,8 @@ test('task filters and shared URLs keep a historical order separate from the lat
   await page.locator('.task-row').click()
   const selected = page.url()
   const params = new URL(selected).searchParams
-  expect(params.get('task')).toBe('练习 / 1&2')
-  expect(params.get('kind')).toBe('requirement')
+  expect(params.get('task_id')).toBe('task-0')
+  expect(params.has('task')).toBe(false)
   await page.reload()
   await expect(page.locator('.task-row[aria-pressed=true]')).toContainText('错题复习')
   await expect(page.locator('.topo-box')).toHaveCount(1)
@@ -172,4 +173,38 @@ test('task filters and shared URLs keep a historical order separate from the lat
   await expect(math).toContainText('未通过')
   await page.goForward()
   await expect(math).toContainText('已通过')
+})
+
+test('ambiguous business references require a choice and cannot mix task records', async ({ page }) => {
+  const data = await withTasks(page)
+  data.tasks[1].ref = data.tasks[0].ref
+  data.recent[1].subject_ref = data.tasks[0].ref
+  await page.goto('/?task=warehouse&kind=requirement')
+  await expect(page.getByRole('heading', { name: /多个任务/ })).toBeVisible()
+  await expect(page.locator('.order-header')).toHaveCount(0)
+  await page.getByRole('button', { name: /每日计算/ }).click()
+  await expect(page).toHaveURL('/?task_id=task-1')
+  await expect(page.locator('.access-log .source')).toHaveText(['每日计算'])
+  await page.goto('/?task=warehouse&kind=requirement&run=order-2')
+  await expect(page.locator('.access-log .source')).toHaveText(['库区管理'])
+  await page.goto('/?task_id=task-1&order=order-2')
+  await expect(page.getByRole('alert')).toContainText('履约记录与所选任务不匹配')
+  await page.goto('/?task_id=unknown&task=warehouse')
+  await expect(page.getByRole('heading', { name: '未找到对应任务' })).toBeVisible()
+  await expect(page.locator('.order-header')).toHaveCount(0)
+})
+
+test('all five task states follow the dashboard even when the latest order disagrees', async ({ page }) => {
+  const data = await withTasks(page)
+  data.tasks[0].state = 'waiting'
+  data.tasks[1].state = 'cancelled'
+  data.tasks[2].state = 'in_progress'
+  await page.goto('/')
+  const filter = page.getByLabel('筛选任务')
+  for (const [state, label] of [['waiting','等待处理'],['cancelled','已取消'],['in_progress','履约中']]) {
+    await filter.selectOption(state)
+    await expect(page.locator('.task-row')).toContainText(label)
+  }
+  await filter.selectOption('done')
+  await expect(page.locator('.task-row')).toHaveCount(0)
 })

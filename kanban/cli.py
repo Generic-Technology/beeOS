@@ -39,7 +39,7 @@ from __future__ import annotations
 
 import argparse
 import sys
-from typing import Any, Optional
+from typing import Any
 
 
 def render_dashboard(data: dict[str, Any]) -> str:
@@ -118,8 +118,8 @@ def render_dashboard(data: dict[str, Any]) -> str:
             dur_str = f"{dur}ms" if dur > 0 else "<1ms"
             lines.append(
                 f"  {str(r['order_id'])[:12]:14s}  "
-                f"{str(r['box_id']):18s}  "
-                f"{str(r['status']):10s}  "
+                f"{r['box_id']!s:18s}  "
+                f"{r['status']!s:10s}  "
                 f"{(r.get('acceptance_status') or 'pending'):12s}  "
                 f"{dur_str:>10s}   "
                 f"{(r.get('op_count') or 0):>4d}"
@@ -154,18 +154,19 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    from kanban.trigger import create_runtime_service
+    import os
+
+    from access.contract import AccessError
+    from access.identity import authenticate
+    from access.service import AccessService
     from kanban.read_model import build_dashboard
     from runtime.persistence.errors import DatabaseUrlMissing
-    from runtime.persistence.read_model import RuntimeReadModel
 
     try:
-        service = create_runtime_service()
-        read_model = RuntimeReadModel(
-            service.database, getattr(service, "artifact_store", None)
-        )
-        data = build_dashboard(read_model, box_filter=args.box)
-    except DatabaseUrlMissing as exc:
+        token = os.environ.get("BEEOS_ACCESS_TOKEN")
+        actor = authenticate(f"Bearer {token}" if token else None, local=True)
+        data = AccessService(actor).view(build_dashboard, box_filter=args.box)
+    except (DatabaseUrlMissing, AccessError) as exc:
         print(f"错误：{exc}", file=sys.stderr)
         return 2
     print(render_dashboard(data))

@@ -12,6 +12,7 @@ from runtime.persistence.errors import (
 )
 from runtime.persistence.repository import as_uuid, utcnow
 from runtime.persistence.statuses import TASK_TERMINAL_STATUSES
+from runtime.persistence.waiting import current_action
 from runtime.support.resources import BoxBinding, RuntimeResources
 from runtime.task.graph import item_box_task, unmet_predecessors
 
@@ -120,16 +121,16 @@ def confirm_order_version(
         oid = as_uuid(order_id)
         state = resources.repository.get_state(oid)
         order = state["order"]
-        item = state["item"]
         if order["order_status"] != "waiting_external":
             raise StateConflict(
                 f"履约单不在待核对状态（order_status={order['order_status']!r}）"
             )
-        ext = order.get("order_ext_json") or {}
-        check = ext.get("version_check") if isinstance(ext, dict) else None
-        if not check:
-            raise StateConflict("当前等待的不是版本核对")
-        box_task = ext.get("box_task") if isinstance(ext, dict) else None
+        action = current_action(order, state["process_records"], state["result_records"])
+        if action is None or action.name != "confirm_order_version":
+            raise StateConflict("当前没有待确认的版本核对")
+        ext = order["order_ext_json"]
+        check = ext["version_check"]
+        box_task = ext.get("box_task")
         if not box_task:
             raise StateConflict("履约单缺少 box_task，无法解析版本")
         try:

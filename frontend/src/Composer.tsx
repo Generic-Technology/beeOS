@@ -3,14 +3,15 @@ import type { FormEvent } from 'react'
 import { Camera, CircleAlert, FileImage, LoaderCircle, Send, Upload, X } from 'lucide-react'
 import type { Box, OrderReport, TaskEntry } from './types'
 import { boxName } from './types'
-import { json, orderReportUrl } from './data'
+import { api, post } from './api'
 import './composer.css'
 
 interface ComposerProps {
   boxes: Box[]
   initialBox?: string
+  execute: boolean
   onClose: () => void
-  onSubmitted: (order: OrderReport) => void
+  onSubmitted: (order: Pick<OrderReport, 'task_id'|'order_id'|'box_id'>) => void
 }
 
 type Field = TaskEntry['fields'][number]
@@ -104,9 +105,9 @@ function ExtraField({ field, value, onChange }: {
   )
 }
 
-function TaskForm({ box, entry, onSubmitted, pending, setPending, onClose }: {
+function TaskForm({ box, entry, execute, onSubmitted, pending, setPending, onClose }: {
   box: Box; entry: TaskEntry; pending: boolean; setPending: (value: boolean) => void
-} & Pick<ComposerProps, 'onSubmitted' | 'onClose'>) {
+} & Pick<ComposerProps, 'onSubmitted' | 'onClose' | 'execute'>) {
   const media = entry.media_fields[0]
   const freeText = entry.accepts_free_text
   const fields = entry.fields.filter(f => !f.media)
@@ -122,6 +123,7 @@ function TaskForm({ box, entry, onSubmitted, pending, setPending, onClose }: {
   const camera = useRef<HTMLInputElement>(null)
   const extraFields = useRef<HTMLDetailsElement>(null)
   const fileVersion = useRef(0)
+  const attempt = useRef<{ body: string; id: string } | null>(null)
 
   async function chooseFile(file?: File) {
     if (!file || !media || pending) return
@@ -187,25 +189,24 @@ function TaskForm({ box, entry, onSubmitted, pending, setPending, onClose }: {
       const taskPayload = freeText ? freeTextPayload(entry, text) : payload()
       const description = entry.trigger.split('\n')[0].trim() || entry.task_type
       setPending(true)
-      const data = await json<{ order?: { order_id?: string } }>('/api/tasks', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          biz_source: 'human',
-          biz_type: entry.task_type,
-          biz_id: newBizId(),
-          task_type: entry.task_type,
-          task_name: description,
-          task_content: freeText ? text.trim() : description,
-          box_id: box.box_id,
-          box_task: entry.task_type,
-          payload: taskPayload,
-        }),
-      })
-      const orderId = data.order?.order_id
-      if (!orderId) throw new Error('未返回履约编号，请先核对履约记录。')
-      const record = await json<OrderReport>(orderReportUrl(orderId))
-      onSubmitted(record)
+      const task = {
+        execute,
+        biz_type: entry.task_type,
+        task_type: entry.task_type,
+        task_name: description,
+        task_content: freeText ? text.trim() : description,
+        box_id: box.box_id,
+        box_task: entry.task_type,
+        payload: taskPayload,
+      }
+      const body = JSON.stringify(task)
+      if (attempt.current?.body !== body) attempt.current = { body, id: newBizId() }
+      const { id } = attempt.current
+      const data = await post<{ task_id: string; orders: { order_id: string }[] }>(
+        api.tasks, { ...task, biz_id: id }, id,
+      )
+      if (!data.task_id) throw new Error('未返回任务编号，请先核对任务记录。')
+      onSubmitted({ task_id: data.task_id, box_id: box.box_id, order_id: data.orders[0]?.order_id })
     } catch (err) {
       setError((err as Error).message)
     } finally {
@@ -272,14 +273,14 @@ function TaskForm({ box, entry, onSubmitted, pending, setPending, onClose }: {
       <div className="composer-actions">
         <button type="button" disabled={pending} onClick={onClose}>取消</button>
         <button className="composer-primary" disabled={pending || reading} type="submit">
-          {pending ? <LoaderCircle size={16} /> : <Send size={15} />}{pending ? '履约中…' : '提交任务'}
+          {pending ? <LoaderCircle size={16} /> : <Send size={15} />}{pending ? '提交中…' : '提交任务'}
         </button>
       </div>
     </form>
   )
 }
 
-export default function Composer({ boxes, initialBox, onClose, onSubmitted }: ComposerProps) {
+export default function Composer({ boxes, initialBox, execute, onClose, onSubmitted }: ComposerProps) {
   const targets = boxes.filter(b => b.task_entries.length)
   const [target, setTarget] = useState(() => initialBox
     ?? targets.find(b => b.task_entries.some(t => t.accepts_free_text))?.box_id ?? targets[0]?.box_id)
@@ -317,7 +318,8 @@ export default function Composer({ boxes, initialBox, onClose, onSubmitted }: Co
           </select>
         </label>}
         <small className="composer-description">{entry.trigger.split('\n')[0]}</small>
-        <TaskForm key={box.box_id + ':' + entry.task_type} entry={entry} box={box}
+        {!execute && <small className="composer-description">当前权限仅可提交，履约单将等待执行。</small>}
+        <TaskForm execute={execute} key={box.box_id + ':' + entry.task_type} entry={entry} box={box}
           onSubmitted={onSubmitted} pending={pending} setPending={setPending} onClose={onClose} />
       </> : <p role="alert">没有可用的任务入口。</p>}
     </dialog>

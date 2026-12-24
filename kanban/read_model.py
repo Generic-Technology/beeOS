@@ -12,53 +12,25 @@
 from __future__ import annotations
 
 from collections import Counter
-from typing import Any, Optional
+from typing import Any
 
-from kanban.trigger import (
-    box_context,
-    box_meta,
-    box_maturity,
-    declared_beeline_components,
-    declared_beeline_ops,
-    list_task_entries,
-    registered_box_ids,
-)
+from runtime.reporting import aggregate_metrics, task_state
 
 
-def _aggregate_metrics(records: list[dict[str, Any]]) -> dict[str, Any]:
-    """看板顶层聚合统计（总数 / 通过率 / 平均时长）"""
-    total = len(records)
-    if total == 0:
-        return {"total": 0}
-
-    completed = [r for r in records if r.get("status") == "completed"]
-    failed = [r for r in records if r.get("status") == "failed"]
-    accepted = [r for r in records if r.get("acceptance_status") == "accepted"]
-    rejected = [r for r in records if r.get("acceptance_status") == "rejected"]
-    durations = [
-        r.get("duration_ms") or 0
-        for r in completed
-        if (r.get("duration_ms") or 0) > 0
-    ]
-    avg_duration = sum(durations) / len(durations) if durations else 0
-
-    return {
-        "total": total,
-        "completed": len(completed),
-        "failed": len(failed),
-        "accepted": len(accepted),
-        "rejected": len(rejected),
-        "acceptance_rate": f"{len(accepted) / total * 100:.1f}%",
-        "failure_rate": f"{len(failed) / total * 100:.1f}%",
-        "avg_duration_ms": int(avg_duration),
-    }
+def _display_metrics(records):
+    metrics = aggregate_metrics(records)
+    for field in ("acceptance_rate", "failure_rate"):
+        if field in metrics:
+            metrics[field] = f"{metrics[field]:.1%}"
+    return metrics
 
 
 def _task_payload(
     task: dict[str, Any],
     records: list[dict[str, Any]],
     registered: set[str],
-) -> Optional[dict[str, Any]]:
+    catalog,
+) -> dict[str, Any] | None:
     """一件任务 → 看板任务卡（盒子清单按履约单归出，每只盒子只取最近一次）"""
     task_id = task.get("task_id")
     task_records = [r for r in records if r.get("task_id") == task_id]
@@ -75,7 +47,8 @@ def _task_payload(
         boxes.append(
             {
                 "box_id": bid,
-                "display_name": (box_meta(bid) or {}).get("display_name") or bid,
+                "display_name": (catalog.box_meta(bid) or {}).get("display_name")
+                or bid,
                 "status": record.get("status"),
                 "acceptance_status": record.get("acceptance_status"),
                 "at": record.get("created_at"),
@@ -86,15 +59,19 @@ def _task_payload(
             }
         )
     boxes.sort(key=lambda b: b.get("at") or "")
-    failed = sum(1 for b in boxes if b.get("status") != "completed")
+    failed = sum(1 for b in boxes if b.get("status") in ("failed", "rejected"))
     at = max(
         [r.get("created_at") or "" for r in task_records]
         + [task.get("created_at") or ""]
     )
     items = [
-        item for item in (task.get("items") or [])
+        item
+        for item in (task.get("items") or [])
         if item.get("beebox_id") in registered
     ]
+    summary = task.get("summary") or {
+        "state": task_state(task.get("task_status"), task.get("orders") or [])
+    }
     return {
         "ref": task["biz_id"],
         "kind": task["biz_type"],
@@ -106,17 +83,19 @@ def _task_payload(
         "boxes": boxes,
         "items": items,
         "failed": failed,
-        # 任务整体状态以任务自己的状态为准：全部子项完成 → done，
-        # 其余（进行中 / 失败 / 取消）都归「未完成」。
-        "state": "done" if task.get("task_status") == "completed" else "failed",
+        **summary,
         "at": at,
     }
 
 
 def build_dashboard(
     read_model: Any,
-    box_filter: Optional[str] = None,
-    task_ref: Optional[str] = None,
+    box_filter: str | None = None,
+    task_ref: str | None = None,
+    *,
+    catalog=None,
+    task_id=None,
+    task_kind=None,
 ) -> dict[str, Any]:
     """生成看板 JSON 数据（五张表只读查询层）
 
@@ -125,7 +104,9 @@ def build_dashboard(
     `task_ref` = 选中某件任务时的口径：中间只摆这件任务涉及的盒子，
     右栏只给这件任务的轨迹。
     """
-    all_boxes = sorted(registered_box_ids())
+    if catalog is None:
+        from bootstrap import catalog
+    all_boxes = sorted(catalog.registered_box_ids())
     registered = set(all_boxes)
     all_records = read_model.list_order_records(box_ids=registered)
 
@@ -144,7 +125,8 @@ def build_dashboard(
 
     exceptions = sorted(
         [
-            r for r in scope_records
+            r
+            for r in scope_records
             if (r.get("exception_count") or 0) > 0 or r.get("status") == "failed"
         ],
         key=lambda r: r.get("created_at") or "",
@@ -155,25 +137,28 @@ def build_dashboard(
 
     tasks: list[dict[str, Any]] = []
     for task in read_model.list_tasks():
-        payload = _task_payload(task, all_records, registered)
+        payload = _task_payload(task, all_records, registered, catalog)
         if payload is not None:
             tasks.append(payload)
     if box_filter:
-        tasks = [
-            t for t in tasks
-            if any(b["box_id"] == box_filter for b in t["boxes"])
-        ]
+        tasks = [t for t in tasks if any(b["box_id"] == box_filter for b in t["boxes"])]
     tasks.sort(key=lambda t: t.get("at") or "", reverse=True)
-    task_map = {t["ref"]: t for t in tasks}
-    selected_task = task_map.get(task_ref) if task_ref else None
+    if task_id:
+        matches = [t for t in tasks if t["task_id"] == task_id]
+    else:
+        matches = [
+            t
+            for t in tasks
+            if t["ref"] == task_ref and (not task_kind or t["kind"] == task_kind)
+        ]
+    selected_task = matches[0] if len(matches) == 1 else None
 
     box_stats: list[dict[str, Any]] = []
     if box_filter:
         target_boxes = [box_filter]
     elif selected_task:
         target_boxes = [
-            b["box_id"] for b in selected_task["boxes"]
-            if b["box_id"] in registered
+            b["box_id"] for b in selected_task["boxes"] if b["box_id"] in registered
         ]
     else:
         target_boxes = all_boxes
@@ -195,8 +180,8 @@ def build_dashboard(
         box_stats.append(
             {
                 "box_id": b,
-                "meta": box_meta(b),
-                "maturity": box_maturity(b),
+                "meta": catalog.box_meta(b),
+                "maturity": catalog.box_maturity(b),
                 "total": b_total,
                 "accepted": b_accepted,
                 "rejected": b_rejected,
@@ -218,13 +203,13 @@ def build_dashboard(
                     if order
                     else None
                 ),
-                "task_entries": list_task_entries(b),
-                "box_context": box_context(b, b_records),
+                "task_entries": catalog.list_task_entries(b),
+                "box_context": catalog.box_context(b, b_records),
             }
         )
 
     skeleton_boxes = sorted(
-        b for b in all_boxes if box_maturity(b) == "skeleton"
+        b for b in all_boxes if catalog.box_maturity(b) == "skeleton"
     )
     live_box_ids = [b for b in all_boxes if b not in set(skeleton_boxes)]
     if box_filter:
@@ -242,10 +227,7 @@ def build_dashboard(
             order = task_box_orders.get(b)
             if order and order.get("order_id"):
                 latest = next(
-                    (
-                        r for r in all_records
-                        if r.get("order_id") == order["order_id"]
-                    ),
+                    (r for r in all_records if r.get("order_id") == order["order_id"]),
                     None,
                 )
         else:
@@ -257,16 +239,16 @@ def build_dashboard(
         op_trails.append(
             {
                 "box_id": b,
-                "display_name": (box_meta(b) or {}).get("display_name") or b,
+                "display_name": (catalog.box_meta(b) or {}).get("display_name") or b,
                 "order_id": latest.get("order_id"),
                 "status": latest.get("status"),
                 "acceptance_status": latest.get("acceptance_status"),
                 "at": latest.get("created_at"),
                 "ops": ops,
-                "declared_ops": declared_beeline_ops(
+                "declared_ops": catalog.declared_beeline_ops(
                     b, latest.get("beeline_id")
                 ),
-                "components": declared_beeline_components(
+                "components": catalog.declared_beeline_components(
                     b, latest.get("beeline_id")
                 ),
                 "plugins": latest.get("plugin_trace") or [],
@@ -286,7 +268,7 @@ def build_dashboard(
         "op_trails": op_trails,
         "status_counts": status_counts,
         "acceptance_counts": acceptance_counts,
-        "metrics": _aggregate_metrics(metrics_records),
+        "metrics": _display_metrics(metrics_records),
         "excluded_skeleton_boxes": excluded,
         "recent": recent_all,
         "exceptions": exceptions,

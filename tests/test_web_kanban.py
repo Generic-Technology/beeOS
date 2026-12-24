@@ -38,6 +38,9 @@ from tests.fixtures.sample_box import get_definition as get_sample_def
 from tests.pg_support import clean_db, pg_database, requires_pg  # noqa: F401
 
 
+pytestmark = pytest.mark.usefixtures("trusted_local_access")
+
+
 def _registry_roster() -> list[str]:
     """看板名册 = 注册表按 box_id 排出来的那一串（**从注册表推**，不手抄）"""
     from kanban.trigger import registered_box_ids
@@ -188,18 +191,16 @@ class TestDashboardData:
 
     def test_box_stats_per_box(self, pg_service, monkeypatch):
         """box_stats 只含已注册盒子的聚合数据（未注册盒子隐藏）"""
-        from kanban import trigger as trigger_mod
-        from tests.fixtures.sample_box.runner import RUNNER
+        from dataclasses import replace
+
+        from bootstrap import registry
 
         mod_def = get_sample_def()
         _direct_order(pg_service, "STAT-OK", "s_1")
-        monkeypatch.setitem(
-            trigger_mod.RUNNER_REGISTRY, "sample_box", _unnotified_runner()
-        )
-        try:
+        with monkeypatch.context() as patch:
+            entry = replace(registry["sample_box"], runner=_unnotified_runner())
+            patch.setitem(registry._entries, "sample_box", entry)
             _direct_order(pg_service, "STAT-REJ", "s_2")
-        finally:
-            monkeypatch.setitem(trigger_mod.RUNNER_REGISTRY, "sample_box", RUNNER)
 
         stats = build_dashboard(_read_model(pg_service))["box_stats"]
         # 所有注册盒子都在，哪怕只有 1 只跑过——「没跑过」读成 0 次运行，
@@ -308,10 +309,10 @@ class TestKanbanServer:
         self, pg_server_url: tuple[str, object], monkeypatch
     ):
         """未注册盒子即使有历史记录也不显示"""
-        from kanban import trigger as trigger_mod
+        from bootstrap import registry
 
         url, _ = pg_server_url
-        monkeypatch.delitem(trigger_mod.BOX_REGISTRY, "sample_box")
+        monkeypatch.delitem(registry._entries, "sample_box")
         conn = HTTPConnection(url.replace("http://", ""))
         conn.request("GET", "/api/data?box=sample_box")
         resp = conn.getresponse()
@@ -486,18 +487,16 @@ class TestABoxIsAQueryableUnit:
     def test_the_artifacts_endpoint_answers_what_the_box_produced(
         self, pg_service, monkeypatch
     ):
-        from kanban import trigger as trigger_mod
-        from tests.fixtures.sample_box.runner import RUNNER
+        from dataclasses import replace
+
+        from bootstrap import registry
 
         _direct_order(pg_service, "ART-ACC", "s_1")
         time.sleep(0.01)
-        monkeypatch.setitem(
-            trigger_mod.RUNNER_REGISTRY, "sample_box", _unnotified_runner()
-        )
-        try:
+        with monkeypatch.context() as patch:
+            entry = replace(registry["sample_box"], runner=_unnotified_runner())
+            patch.setitem(registry._entries, "sample_box", entry)
             _direct_order(pg_service, "ART-REJ", "s_2")
-        finally:
-            monkeypatch.setitem(trigger_mod.RUNNER_REGISTRY, "sample_box", RUNNER)
 
         box = get_sample_def()
         server = self._pg_api(monkeypatch, pg_service)

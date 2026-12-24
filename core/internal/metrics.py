@@ -1,21 +1,4 @@
-"""
-core.internal.metrics - 把 definition.metrics 的声明和履约历史里的实测合成「指标读数」
-
-为什么需要这一层：definition.metrics 里写的是 target（目标），
-而目标不是事实。这一层负责把最近 N 次履约的真实信号聚合成 actual，
-让看板显示的每个指标都有出处。
-
-两个方向都得堵死，这是同一族病：
-- 「声明了却没人消费」→ unwired() 点名，测试卡住
-- 「消费了却没声明」   → 读数只从 definition.metrics 出发组装，
-                        算法表里多出来的名字不会自己冒到看板上
-
-所以这里不兜底：某个声明的指标没有采集算法，它不会被悄悄跳过，
-而是被 unwired() 抓到，然后在测试里失败。
-
-窗口 WINDOW 取最近 20 次：太小则噪声大（一次 LLM 抖动就让失败率翻倍），
-太大则指标失去实时性。这是个偏保守的工程取值，不是业务语义。
-"""
+"""指标声明、算法协议和无状态的统计函数。历史窗口与实测由 runtime 管理。"""
 
 from __future__ import annotations
 
@@ -23,9 +6,6 @@ from typing import Any, Callable, Optional
 
 from core.beebox import BeeBoxDefinition, MetricDef
 
-
-# 采集窗口：最近 N 次履约
-WINDOW = 20
 
 # 采集算法签名：吃最近 N 条履约记录，回「实测值 + 参与统计的样本数」
 # 样本数由算法自己报，不能由外面猜——有些指标只认已完成的履约，
@@ -61,49 +41,6 @@ def orphan_computers(definition: BeeBoxDefinition, computers: dict[str, Computer
     """
     names = {m.name for m in declared(definition)}
     return sorted(set(computers) - names)
-
-
-def recent_records(records: list[dict[str, Any]], window: int = WINDOW) -> list[dict[str, Any]]:
-    """最近 window 条履约记录，按时间正序返回"""
-    ordered = sorted(records, key=lambda r: r.get("created_at") or "", reverse=True)
-    return list(reversed(ordered[:window]))
-
-
-def measure(
-    definition: BeeBoxDefinition,
-    records: list[dict[str, Any]],
-    computers: dict[str, Computer],
-    *,
-    window: int = WINDOW,
-) -> list[dict[str, Any]]:
-    """把声明的指标和历史实测合成看板可渲染的读数
-
-    Returns:
-        [{name, definition, target, unit, actual, sample_size, window, at}]
-        actual 为 None 表示窗口内没有足够样本——这不是 0，
-        是「还没测过」，看板上两者必须长得不一样。
-    """
-    sample = recent_records(records, window)
-    readings: list[dict[str, Any]] = []
-
-    for metric in declared(definition):
-        computer = computers.get(metric.name)
-        if computer is None:
-            continue  # 不在读数里出现；由 unwired() 负责点名报错
-        actual, sample_size = computer(sample)
-        readings.append({
-            "name": metric.name,
-            "definition": metric.definition,
-            "target": metric.target,
-            "unit": metric.unit,
-            "direction": metric.direction,
-            "actual": actual,
-            "sample_size": sample_size,
-            "window": window,
-            "at": sample[-1].get("created_at") if sample else None,
-        })
-
-    return readings
 
 
 def ratio_pct(records: list[dict[str, Any]], predicate) -> Measurement:

@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Box, Boxes, CircleAlert, CircleCheck, CircleHelp, Search } from 'lucide-react'
+import { api } from './api'
+import AuthGate from './AuthGate'
 import AppHeader from './AppHeader'
 import { useResource } from './data'
 import { Empty, Tabs } from './Panels'
@@ -223,7 +225,7 @@ function Workshop({ data }: { data: Catalog }) {
 
 function App() {
   const [refresh, setRefresh] = useState(0)
-  const { data, error, at } = useResource<Catalog>('/api/workshop', refresh)
+  const { data, error, at } = useResource<Catalog>(api.workshop, refresh)
   const reload = () => setRefresh(n => n + 1)
   return <>
     <AppHeader workshop error={error} at={at} refresh={refresh} reload={reload}/>
@@ -235,4 +237,4 @@ function App() {
   </>
 }
 
-createRoot(document.getElementById('root')!).render(<App/>)
+createRoot(document.getElementById('root')!).render(<AuthGate><App/></AuthGate>)

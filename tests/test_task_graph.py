@@ -20,7 +20,7 @@ from runtime.service import RuntimeService
 from tests.pg_support import clean_db, pg_database, requires_pg  # noqa: F401
 
 
-pytestmark = requires_pg
+pytestmark = [requires_pg, pytest.mark.usefixtures("trusted_local_access")]
 
 BOX_ID = "sample_box"
 BOX_TASK = "handle_sample_request"

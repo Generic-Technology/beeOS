@@ -24,6 +24,7 @@ from runtime.persistence.statuses import (
     ORDER_TERMINAL_STATUSES,
     TASK_TERMINAL_STATUSES,
 )
+from runtime.persistence.waiting import current_action
 from runtime.support.resources import BoxBinding, RuntimeResources
 from runtime.support.validation import validate_payload
 from runtime.task.graph import unmet_predecessors
@@ -54,8 +55,9 @@ def execute_locked(resources: RuntimeResources, order_id: str) -> dict[str, Any]
     if order["order_status"] == "waiting_external":
         # 等待人工判定 / 版本核对；不自动推进
         return state
-    if order["order_status"] not in ("pending", "running"):
-        raise StateConflict(f"履约单状态不允许执行：{order['order_status']!r}")
+    action = current_action(order, state["process_records"], state["result_records"])
+    if action is None or action.name != "execute_order":
+        raise StateConflict("履约单状态或未处理的待办不允许执行")
 
     # 依赖闸：pre_item 未全部验收通过的子项不许开跑
     # （正常开单已拦一次；这里防的是手工/旧数据绕过开单路径的履约单）

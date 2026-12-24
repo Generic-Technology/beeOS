@@ -1,10 +1,10 @@
-"""项目档案盒。接入层通过 BOX 和 COMPUTERS 注册整只盒子。"""
+"""项目档案盒。运行时通过 BOX 和 COMPUTERS 注册整只盒子。"""
 
 import sys as _sys
 
 from core import Beeline
 from core.beebox import BeeBoxDefinition
-from runtime.execution.runner import HandlerRunner
+from runtime.plugins import queen  # noqa: F401  装配前登记盒子使用的插件类型
 
 # 旧包名继续指向相同的模块，避免重复装配或绕过对外部调用的替换。
 from . import beebox as definition
@@ -29,7 +29,6 @@ ASSEMBLED = BOX
 PROJECT_ARCHIVE_BOX = BOX.definition
 PROJECT_ARCHIVE_BEELINE = BOX.beeline
 PROJECT_ARCHIVE_HANDLERS = runner.PROJECT_ARCHIVE_HANDLERS = runner.HANDLERS
-RUNNER = runner.RUNNER = HandlerRunner(BOX.handlers, owner=BOX.definition.id)
 
 
 def get_definition() -> BeeBoxDefinition:
@@ -50,7 +49,6 @@ __all__ = [
     "PROJECT_ARCHIVE_BEELINE",
     "PROJECT_ARCHIVE_BOX",
     "PROJECT_ARCHIVE_HANDLERS",
-    "RUNNER",
     "get_beeline",
     "get_definition",
 ]

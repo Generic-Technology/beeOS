@@ -7,10 +7,8 @@ from typing import Any, Optional
 from runtime.fulfillment.scheduler import open_ready_orders
 from runtime.persistence.errors import StateConflict
 from runtime.persistence.repository import as_uuid, utcnow
-from runtime.persistence.statuses import (
-    BUILTIN_OP_ACCEPTANCE,
-    BUILTIN_OP_DECISION,
-)
+from runtime.persistence.statuses import BUILTIN_OP_DECISION
+from runtime.persistence.waiting import current_action
 from runtime.support.resources import RuntimeResources
 from runtime.task.lifecycle import apply_item_outcome
 
@@ -56,47 +54,22 @@ def _decide_locked(
     oid = as_uuid(order_id)
     state = resources.repository.get_state(oid)
     order = state["order"]
-    item = state["item"]
-    task = state["task"]
     if order["order_status"] != "waiting_external":
         raise StateConflict(
             f"履约单不在等待外部处理（order_status={order['order_status']!r}）"
         )
-    ext = order.get("order_ext_json") or {}
+    action = current_action(order, state["process_records"], state["result_records"])
     if (
-        isinstance(ext, dict)
-        and ext.get("version_check")
-        and not any(
-            r["op_id"] == BUILTIN_OP_ACCEPTANCE and r["op_status"] == "waiting"
-            for r in state["process_records"]
-        )
+        action is None
+        or action.name != "submit_decision"
+        or action.acceptance is None
+        or action.result is None
     ):
-        raise StateConflict("当前等待的是版本核对，不能按验收判定接回")
-
-    waiting = [
-        r
-        for r in state["process_records"]
-        if r["op_id"] == BUILTIN_OP_ACCEPTANCE and r["op_status"] == "waiting"
-    ]
-    if not waiting:
-        raise StateConflict("找不到等待中的 @acceptance 过程记录")
-    acceptance_record = waiting[-1]
-
-    result_records = list(state["result_records"])
-    chosen_result_id: Optional[str] = None
-    if result_record_id is not None:
-        wanted = str(as_uuid(result_record_id))
-        match = next(
-            (r for r in result_records if str(r["result_record_id"]) == wanted),
-            None,
-        )
-        if match is None:
-            raise StateConflict(
-                f"result_record_id={result_record_id} 不属于履约单 {order_id}"
-            )
-        chosen_result_id = wanted
-    elif result_records:
-        chosen_result_id = str(result_records[-1]["result_record_id"])
+        raise StateConflict("当前没有可判定的人工验收待办")
+    acceptance_record = action.acceptance
+    chosen_result_id = str(action.result["result_record_id"])
+    if result_record_id is not None and str(as_uuid(result_record_id)) != chosen_result_id:
+        raise StateConflict("指定的结果不属于当前验收待办")
 
     approved = decision == "approve"
     now = utcnow()

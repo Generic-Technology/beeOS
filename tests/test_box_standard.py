@@ -401,8 +401,10 @@ class TestSkeletonIsHonest:
             SchemaDef,
             TaskDef,
         )
-        from kanban.trigger import RUNNER_REGISTRY
+        from bootstrap import registry
+        from core.plugins import freeze_plugin_context
         from runtime.execution.runner import HandlerRunner
+        from runtime.registry import RegisteredBox
 
         box_id = "skeleton_sample_box"
         definition = BeeBoxDefinition(
@@ -466,20 +468,15 @@ class TestSkeletonIsHonest:
             return {"note": "骨架盒没实现这条判据"}
 
         monkeypatch.setitem(
-            BOX_REGISTRY,
+            registry._entries,
             box_id,
-            (lambda: definition, {"beeline_skeleton_sample": lambda: beeline}),
-        )
-        monkeypatch.setitem(
-            RUNNER_REGISTRY,
-            box_id,
-            HandlerRunner({"skel_op": _skel_handler}, owner=box_id),
-        )
-        from core.plugins import freeze_plugin_context
-        from kanban import trigger as trigger_mod
-        import runtime.plugins.queen  # noqa: F401
-        monkeypatch.setitem(
-            trigger_mod.PLUGIN_CONTEXT_REGISTRY, box_id, freeze_plugin_context()
+            RegisteredBox(
+                definition=definition,
+                beeline=beeline,
+                runner=HandlerRunner({"skel_op": _skel_handler}, owner=box_id),
+                computers={},
+                plugin_context=freeze_plugin_context(),
+            ),
         )
 
         from kanban.trigger import trigger_task_direct
@@ -695,39 +692,31 @@ def test_the_frontend_names_no_box():
 class TestBoxRegistration:
     """统一注册必须完整成功，冲突或缺失时保留原有绑定。"""
 
-    @pytest.fixture()
-    def indexes(self, monkeypatch):
-        from kanban import trigger
-
-        tables = ("BOX_REGISTRY", "RUNNER_REGISTRY", "METRIC_COMPUTERS", "PLUGIN_CONTEXT_REGISTRY")
-        for name in tables:
-            monkeypatch.setattr(trigger, name, {})
-        return [getattr(trigger, name) for name in tables]
-
-    def test_duplicate_keeps_original_binding(self, indexes):
+    def test_duplicate_keeps_original_binding(self):
         from boxes import project_archive
-        from kanban.trigger import register_box, resolve_box_binding
+        from runtime.registry import BoxRegistry
 
-        register_box(project_archive)
+        registry = BoxRegistry([project_archive])
         box = project_archive.BOX
         box_id = box.definition.id
-        original = [index[box_id] for index in indexes]
+        original = registry[box_id]
         with pytest.raises(ValueError, match=box_id):
-            register_box(project_archive)
-        for index, value in zip(indexes, original, strict=True):
-            assert index[box_id] is value
-        binding = resolve_box_binding(box_id, box.contract.task[0].type)
+            registry.register(project_archive)
+        assert registry[box_id] is original
+        binding = registry.resolve_box_binding(box_id, box.contract.task[0].type)
         assert binding.definition is box.definition
         assert binding.beeline is box.beeline
         assert binding.plugin_context is box.plugin_context
         assert binding.runner.handlers == box.handlers
 
     @pytest.mark.parametrize("missing", [True, False])
-    def test_missing_or_unknown_computer_never_partially_registers(self, indexes, missing):
+    def test_missing_or_unknown_computer_never_partially_registers(self, missing):
         from types import SimpleNamespace
 
         from boxes import project_archive
-        from kanban.trigger import register_box
+        from runtime.registry import BoxRegistry
+
+        registry = BoxRegistry()
 
         computers = dict(project_archive.COMPUTERS)
         key, fn = next(iter(computers.items()))
@@ -736,5 +725,5 @@ class TestBoxRegistration:
         else:
             computers["extra_metric"] = fn
         with pytest.raises(ValueError, match=key if missing else "extra_metric"):
-            register_box(SimpleNamespace(BOX=project_archive.BOX, COMPUTERS=computers))
-        assert all(not index for index in indexes)
+            registry.register(SimpleNamespace(BOX=project_archive.BOX, COMPUTERS=computers))
+        assert not registry

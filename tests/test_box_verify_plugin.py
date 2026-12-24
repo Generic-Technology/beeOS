@@ -16,7 +16,11 @@ from __future__ import annotations
 import itertools
 from typing import Any
 
+from dataclasses import replace
+
 import pytest
+
+from bootstrap import registry
 
 from core.plugins import (
     ExtensionPoint,
@@ -24,9 +28,7 @@ from core.plugins import (
     PluginType,
     freeze_plugin_context,
 )
-from kanban import trigger as trig
 from runtime.plugins.engine import EXTENSION_VERIFY
-from tests.fixtures.sample_box import get_beeline as get_sample_beeline
 from tests.fixtures.sample_box import get_definition as get_sample_definition
 from tests.fixtures.sample_box.runner import RUNNER as SAMPLE_RUNNER
 from tests.pg_support import (  # noqa: F401
@@ -102,14 +104,10 @@ def mount_verify_box(plugin_registry, monkeypatch, sample_box_registered):
                 implementation_key="test.verify",
             ),
         ]})
-        monkeypatch.setitem(
-            trig.BOX_REGISTRY, BOX_ID,
-            (lambda: definition, {"beeline_sample_v1": get_sample_beeline}),
+        entry = replace(
+            registry[BOX_ID], definition=definition, plugin_context=freeze_plugin_context()
         )
-        monkeypatch.setitem(trig.RUNNER_REGISTRY, BOX_ID, SAMPLE_RUNNER)
-        monkeypatch.setitem(
-            trig.PLUGIN_CONTEXT_REGISTRY, BOX_ID, freeze_plugin_context()
-        )
+        monkeypatch.setitem(registry._entries, BOX_ID, entry)
         return definition
 
     return _mount
@@ -331,7 +329,9 @@ class TestFailClosed:
     ):
         """**声明了核验插件却找不到装配快照 → 履约中止**，不静默跳过"""
         mount_verify_box(lambda view, params: None)
-        monkeypatch.delitem(trig.PLUGIN_CONTEXT_REGISTRY, BOX_ID, raising=False)
+        monkeypatch.setitem(
+            registry._entries, BOX_ID, replace(registry[BOX_ID], plugin_context=None)
+        )
         out, record = run_box()
 
         assert record["status"] == "failed"

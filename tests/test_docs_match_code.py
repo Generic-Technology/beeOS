@@ -45,7 +45,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SELF = Path(__file__).resolve()
 
 # 扫描文档时跳过的目录（vendor 里有一堆第三方 README）
-SKIP_DIRS = {".git", ".venv", "node_modules", "__pycache__", "vendor", "dist", "build", ".pytest_cache"}
+SKIP_DIRS = {"test-results", "playwright-report", ".git", ".venv", "node_modules", "__pycache__", "vendor", "dist", "build", ".pytest_cache"}
 
 # 文档里提到的路径，只有这些前缀算「仓库内路径」——别的（如 logs/、flows/）不管
 PATH_PREFIXES = (
@@ -389,9 +389,9 @@ def test_md_referenced_paths_exist(md: Path) -> None:
             # 而 `/api/boxes/health` 是 HTTP 路径——它里面的 `boxes/health`
             # 恰好长得像个仓内路径，于是被误报成「仓库里没有这个路径」。
             #
-            # 豁免只给紧跟在 `api/` 后面的那一段：仓内路径从来不这么写，
+            # 豁免只给紧跟在 `api/` 或 `api/v1/` 后面的那一段：仓内路径从来不这么写，
             # 而 HTTP 接口路径全这么写。所以这条豁免**不会放过真的坏路径**。
-            if line[: match.start()].endswith("api/"):
+            if line[: match.start()].endswith(("api/", "api/v1/")):
                 continue
             raw = token
             if raw in RETIRED_PATHS:
@@ -451,7 +451,7 @@ def test_code_referenced_paths_exist() -> None:
                 raw = match.group(0)
                 if any(ch in raw for ch in "*<>"):
                     continue  # 通配 / 占位符
-                if text[: match.start()].endswith("api/"):
+                if text[: match.start()].endswith(("api/", "api/v1/")):
                     continue  # HTTP 接口路径，不是仓内路径
                 # **只认真路径**：具体文件（.py / .md）或显式目录（结尾是 /）。
                 #

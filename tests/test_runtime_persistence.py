@@ -99,7 +99,9 @@ def test_apply_migrations_is_idempotent(clean_db):
     assert clean_db.apply_migrations() == []
     with clean_db.transaction() as conn:
         rows = conn.execute("SELECT version, checksum FROM schema_version").fetchall()
-    assert len(rows) == 1 and rows[0]["version"] == 1
+    assert {r["version"]: r["checksum"] for r in rows} == {
+        m.version: m.checksum for m in discover_migrations()
+    }
 
 
 def test_applied_migration_file_is_read_only(clean_db):

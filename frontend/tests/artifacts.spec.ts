@@ -6,9 +6,10 @@ import { box, dashboard, entry } from './fixtures'
 async function preview(page: Page, artifact_view: string, artifact: Record<string, unknown>, acceptance_detail: Rule[] = []) {
   const data = dashboard([box('demo_box', '示例盒')])
   await page.route('**/api/data', route => route.fulfill({ json: data }))
-  await page.route('**/api/orders/fixture/report', route => route.fulfill({ json: {
+  await page.route('**/api/v1/orders/fixture/report', route => route.fulfill({ json: {
     order_id: 'fixture', box_id: 'demo_box', created_at: '2026-11-01T16:30:00Z', status: 'completed',
     acceptance_status: 'accepted', artifact_view, artifact, acceptance_detail,
+    acceptance_summary: acceptance_detail.length ? { passed: 1, applicable: 1 } : null,
   }}))
   await page.goto('/?box=demo_box&order=fixture')
   await page.getByRole('button', { name: '查看履约资产' }).click()
@@ -81,10 +82,10 @@ function composerData(): Dashboard {
   return dashboard([plain, text, media])
 }
 
-async function composer(page: Page) {
-  await page.route('**/api/data', route => route.fulfill({ json: composerData() }))
+async function composer(page: Page, data = composerData()) {
+  await page.route('**/api/data', route => route.fulfill({ json: data }))
   // The form must not trigger a live model call, even if it picks the wrong API.
-  await page.route('**/api/tasks', route =>
+  await page.route('**/api/v1/tasks', route =>
     route.fulfill({ status: 400, json: { error: '请核对输入' } }))
   await page.goto('/')
   await page.getByRole('region', { name: '任务管理' }).getByRole('button', { name: '提交任务' }).click()
@@ -97,10 +98,10 @@ test('the declared text capability determines the default destination', async ({
   await expect(target).toHaveValue('text_box')
   await expect(target.locator('option[value="media_box"]')).toHaveCount(1)
   await dialog.getByLabel('任务描述').fill('  处理这段描述  ')
-  const posted = page.waitForRequest('**/api/tasks')
+  const posted = page.waitForRequest('**/api/v1/tasks')
   await dialog.getByRole('button', { name: '提交任务' }).click()
   expect((await posted).postDataJSON()).toEqual({
-    biz_source: 'human',
+    execute: true,
     biz_type: 'handle_text',
     biz_id: expect.any(String),
     task_type: 'handle_text',
@@ -123,7 +124,7 @@ test('media upload uses the declared formats and keeps HEIC bytes for server dec
   await input.setInputFiles({ name: 'sample.heic', mimeType: 'image/heic', buffer })
   await expect(dialog.getByText('sample.heic')).toBeVisible()
   await expect(dialog.locator('img')).toHaveCount(0)
-  const posted = page.waitForRequest('**/api/tasks')
+  const posted = page.waitForRequest('**/api/v1/tasks')
   await dialog.getByRole('button', { name: '提交任务' }).click()
   const body = (await posted).postDataJSON()
   expect(body.box_id).toBe('media_box')
@@ -134,14 +135,20 @@ test('media upload uses the declared formats and keeps HEIC bytes for server dec
 test('a submission is read back through the new fulfillment order', async ({ page }) => {
   const data = composerData()
   await page.route('**/api/data', route => route.fulfill({ json: data }))
-  await page.route('**/api/tasks', route => route.fulfill({ json: {
-    created: true,
-    task: { task_id: 'task-1' },
-    item: { item_key: 'default' },
-    order: { order_id: 'order-1', order_status: 'completed' },
-  } }))
-  await page.route('**/api/orders/order-1/report', route => route.fulfill({ json: {
-    order_id: 'order-1', box_id: 'plain_box', created_at: '2026-12-01T10:00:00Z',
+  await page.route('**/api/v1/tasks', route => {
+    const at = '2026-12-01T10:00:00Z'
+    data.tasks.push({
+      task_id: 'task-1', label: '测试投料', ref: 'biz-1', kind: 'handle_request',
+      state: 'done', at, order_count: 1, items: [],
+      boxes: [{ order_id: 'order-1', box_id: 'plain_box', display_name: '结构化盒', order_count: 1,
+        status: 'completed', acceptance_status: 'accepted', at }],
+    })
+    return route.fulfill({ json: {
+      created: true, task_id: 'task-1', orders: [{ order_id: 'order-1', order_status: 'completed' }],
+    } })
+  })
+  await page.route('**/api/v1/orders/order-1/report', route => route.fulfill({ json: {
+    task_id: 'task-1', order_id: 'order-1', box_id: 'plain_box', created_at: '2026-12-01T10:00:00Z',
     status: 'completed', acceptance_status: 'accepted',
     subject_ref: 'biz-1', subject_kind: 'handle_request',
     intent: 'handle_request', artifact_view: 'generic', op_trace: [],
@@ -153,7 +160,38 @@ test('a submission is read back through the new fulfillment order', async ({ pag
   await dialog.getByRole('combobox', { name: 'BeeBox' }).selectOption('plain_box')
   await dialog.getByLabel('任务参数 · JSON').fill('{"sample_id":"A1"}')
   await dialog.getByRole('button', { name: '提交任务' }).click()
-  await expect(page).toHaveURL(/order=order-1/)
+  await expect(page).toHaveURL('/?task_id=task-1&box=plain_box&order=order-1')
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(page.locator('.order-header')).toContainText('已通过')
+})
+
+test('a retry reuses the submission key while edits or another task get a new key', async ({ page }) => {
+  const dialog = await composer(page)
+  await page.route('**/api/v1/tasks', route => route.fulfill({ status: 503, json: { error: '服务暂不可用' } }))
+  async function attempt(text: string) {
+    await dialog.getByLabel('任务描述').fill(text)
+    const posted = page.waitForRequest('**/api/v1/tasks')
+    await dialog.getByRole('button', { name: '提交任务' }).click()
+    const request = await posted
+    await expect(dialog.getByRole('alert')).toHaveText('服务暂不可用')
+    const key = request.headers()['idempotency-key']
+    expect(key).toBeTruthy()
+    return { key, body: request.postDataJSON() }
+  }
+  const first = await attempt('检查任务')
+  expect(await attempt('检查任务')).toEqual(first)
+  const edited = await attempt('检查改过的任务')
+  expect(edited.key).not.toBe(first.key)
+  await page.keyboard.press('Escape')
+  await page.getByRole('region', { name: '任务管理' }).getByRole('button', { name: '提交任务' }).click()
+  expect((await attempt('检查改过的任务')).key).not.toBe(edited.key)
+})
+
+test('submit permission alone creates a pending order without asking for execution', async ({ page }) => {
+  const dialog = await composer(page, { ...composerData(), allowed_actions: ['submit_task'] })
+  await expect(dialog.getByText(/履约单将等待执行/)).toBeVisible()
+  await dialog.getByLabel('任务描述').fill('等待执行')
+  const posted = page.waitForRequest('**/api/v1/tasks')
+  await dialog.getByRole('button', { name: '提交任务' }).click()
+  expect((await posted).postDataJSON().execute).toBe(false)
 })

@@ -1,6 +1,6 @@
 # Runtime 持久化模型设计
 
-> 任务、子项、履约单、过程记录、结果记录保存在 PostgreSQL 五张表中。
+> 任务、子项、履约单、过程记录、结果记录保存在 PostgreSQL 五张业务表中。辅助表 `beeos_intake_request` 保存显式幂等键与任务的关联。
 > `RuntimeService` 提供统一入口，持久化层负责迁移、事务、互斥与查询。
 > `ExecutionContext` 只在执行期间存在。接管同一张履约单时，Runtime 根据 `order_id` 和已持久化的记录恢复执行。
 > `GET /api/orders/{order_id}` 返回原始状态与记录，`GET /api/orders/{order_id}/report` 返回聚合后的履约报告。
@@ -37,11 +37,11 @@
 | 驱动与迁移 | `psycopg` 驱动；按版本编号的 SQL 迁移文件 + `schema_version` 表，迁移在单事务中执行；不引入 ORM |
 | ID 与时间 | 主键由应用生成 UUID v4（存 PostgreSQL `uuid`）；所有时间字段用 `timestamptz`，存 UTC |
 | 事务与并发 | 隔离级别 `READ COMMITTED`；一次状态变更与对应过程/结果记录在同一事务提交；任务、子项与履约单用 `version` 乐观锁做条件更新；同一履约单的互斥执行由 PostgreSQL 会话级 advisory lock 保证，不写入表字段（§3.3） |
-| 与旧 runtime 的关系 | 新 runtime 只写 PostgreSQL 五张表，不再写 JSONL；**旧 JSONL 代码路径已于 2026-12-21 整体删除**（不再有只读历史视图）。**不沿用旧 runtime 的 9 状态枚举**，新模型状态以本文枚举为准 |
+| 与旧 runtime 的关系 | PostgreSQL 保存运行记录与受理幂等关联。旧 JSONL 代码路径已于 2026-12-21 删除，状态以本文枚举为准 |
 
 ## 1. 设计动因（迁移前旧路径的缺口）
 
-> 旧 JSONL 路径已于 2026-12-21 整体删除（五张表为唯一持久化）。本节保留迁移前的缺口分析，作为五张表设计的依据。
+> 旧 JSONL 路径已于 2026-12-21 整体删除。本节保留迁移前的缺口分析，作为五张表设计的依据。
 
 | 迁移前的缺口 | 对恢复的影响 |
 | --- | --- |
@@ -117,7 +117,7 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 | `task_content` | 任务内容 | 记录原始诉求、任务范围、具体要求和预期交付物 |
 | `task_status` | 任务状态 | 由任务自身的状态机维护，初始值为 `created`（单盒直投受理直接进入 `decomposed`，见 §4.1） |
 | `version` | 任务版本号 | 乐观锁，初始值为 `0`，任务记录每次成功变更后递增 1 |
-| `task_ext_json` | 任务扩展信息 | 可选的 JSON 对象，保存特定业务的补充属性，避免重复存储已有字段 |
+| `task_ext_json` | 任务扩展信息 | 可选 JSON 对象。通过 Access 受理时保存主体作用域 `request_scope` 与请求摘要 `request_hash`，用于判重和读取授权 |
 | `created_at` | 创建时间 | 任务受理时间 |
 | `updated_at` | 更新时间 | 任务记录最近一次变更的时间，创建时与 `created_at` 相同 |
 | `finished_at` | 结束时间 | 进入终态（`completed` / `cancelled`）时与任务状态一起写入，其他状态下为空 |
@@ -400,7 +400,7 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 
 ### 4.1 受理字段、唯一性与幂等
 
-入口（`trigger_task_direct` / `trigger_task_plan` 与 HTTP 触发面）的请求必须提供以下业务字段：
+`RuntimeService.submit_direct` 和 `submit_task` 共用以下任务字段。通过 Access 提交时，接入层根据已认证身份填写 `biz_source` 和 `request_scope`。
 
 | 字段 | 约束 |
 | --- | --- |
@@ -423,15 +423,30 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 **受理规则**
 
 - **一次事务**：同一事务内插入任务（`task_status=decomposed`；跳过 `created`）、全部子项（直投是一个子项，`item_key` 缺省 `"default"`；`item_status=pending`）与已就绪子项的履约单（`order_status=pending`，`order_id` 由应用生成 UUID v4）。任务在首张履约单开始执行时转 `fulfillment_in_progress`。拆解受理时 `items` 为必填非空列表，每项给出 `item_key` / `box_id` / `box_task` / `payload` 与可选的 `pre_item` / `handoff`；`pre_item` 必须指向本次拆解内的子项，自指、悬空前置、成环均整份拒绝。
-- **重投判重**：先按 `(biz_source, biz_type, biz_id)` 查任务（含逻辑删除）。找到 → 直接返回已有任务/子项/履约单的当前状态，不新建也不重跑；同一申请号再次提交的内容不会修改已有任务，要发起新申请必须使用新的 `biz_id`。不能仅凭照片相同合并两次独立申请（不同 `biz_id` 必须各建任务）。
-- **并发受理**：依赖联合唯一索引兜底；两个请求同时插入同一业务申请时，只有一方提交成功，另一方按上述判重返回已有或冲突。
+- **纯预检** 由 `RuntimeService.check_intake` 校验任务字段、依赖图、交接声明、盒子版本和投料契约。预检不查受理台账、不占用业务申请号或幂等键、不写 CAS，也不发起履约。
+- **业务申请号** 使用全局唯一的 `(biz_source, biz_type, biz_id)`，包括逻辑删除的任务。未传 `request_scope` 的内部调用保留按业务申请号返回既有任务的行为。
+- **接入请求** 由 Access 提供 `request_scope`，包含组织、主体和提交动作。直投和计划提交共享作用域。任务字段和规范化的子项列表共同生成 `request_hash`，其中包括投料、依赖、交接、目标盒子和显式指定的版本。未指定的版本不随盒子升级改变请求摘要。`execute` 仅控制首次受理后的执行，重投不会重新执行。
+- **重投判定** 先查业务申请号和可选的显式幂等键。作用域和请求摘要均匹配时，返回原任务与当前履约状态。内容不同、主体不同、任务已逻辑删除或历史任务缺少可验证的归属时，接入请求返回 `StateConflict`。
+- **显式幂等键** 仅用于提交。未提供时由业务申请号判重。提供 `Idempotency-Key` 时，Runtime 对作用域和键的组合计算 SHA-256 摘要。同一作用域内，每个键只能关联一个任务。同一请求可以绑定多个重试键。
+- **并发受理** 由全局业务唯一约束和幂等键主键共同保证。任务、关联、子项与初始履约单在同一数据库事务中提交。并发请求若认领同一幂等键却指向不同任务，后一个事务整体回滚。只有新建成功的一方可以触发执行。
 - **就绪开单**：`pre_item` 全部验收通过前不开单，也不许执行（执行入口有依赖闸兜底）；上游子项验收通过后的同一事务里，把下游就绪子项开出待执行单；`POST /api/tasks/{id}/advance` 可手工触发同一次幂等开单。
 - **盒间接力**：子项 `item_ext_json.handoff = {目标投料字段: 上游 item_key}`，来源必须是它的 `pre_item`，目标字段必须是投料 schema 里的 `ref:` 类型；执行时按目标盒子自己声明的 schema 校验上游子项的已验收产出再接入，缺来源/形状不对/手填与接力同字段冲突都让该履约单失败（`handoff_failed`），不把缺字段的投料往下送。
+
+#### 受理台账迁移
+
+部署前通过 `Database.apply_migrations()` 应用 [002_intake_request.sql](../runtime/persistence/migrations/002_intake_request.sql)。保留已执行的 001 文件与历史任务，不根据业务申请号推断历史归属。
+
+| `beeos_intake_request` 字段 | 约束与用途 |
+| --- | --- |
+| `key_digest` | `text` 主键，保存作用域与显式幂等键的组合摘要 |
+| `task_id` | `uuid` 外键，引用 `beeos_task.task_id`，带索引。物理删除任务时级联删除关联 |
+| `created_at` | `timestamptz`，默认当前事务时间 |
 
 ### 4.2 版本锁定与解析
 
 - 受理时按 `box_id` + `box_task` 解析当前装配出的 `beebox_id` / `beebox_version` / `beeline_id` / `beeline_version`；写入履约单，作为该单的锁定版本（子项只记录承接盒子 `beebox_id`；同一子项重新履约的新履约单重新解析并锁定当时的版本，可不同于原单）。调用方显式提供的版本必须能在当前注册表解析，否则拒绝受理。
 - 开始执行、恢复或等待解除时，重新解析对应版本：与锁定值一致才继续；**不一致或不可解析时不静默升级**，履约单进入 `waiting_external`（待核对）并记录原因，等待人工确认或终止。
+- 版本确认、人工判定和读模型共用 [current_action](../runtime/persistence/waiting.py)。版本核对确认后保留历史记录。后续若进入人工验收，唯一可提交的操作是对当前等待中的 `@acceptance` 作判定，依据为该次 `@finalize_output` 定案的产物。重复确认版本不能恢复执行。存在未结待办的异常 `pending` 单也不能直接执行。
 - 第一阶段不建历史版本仓库：版本号记录为事实，无法解析的旧版本不能被自动重放；历史版本快照留待后续发布体系解决。
 
 ### 4.3 实施分期
@@ -445,7 +460,7 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 
 | 能力 | 实现 | 测试 |
 | --- | --- | --- |
-| 五张表迁移与仓储（事务、乐观锁、执行互斥锁） | [runtime/persistence/](../runtime/persistence/) | [tests/test_runtime_persistence.py](../tests/test_runtime_persistence.py) |
+| 业务表与受理台账迁移、仓储、并发判重 | [runtime/persistence/](../runtime/persistence/) | [test_runtime_persistence.py](../tests/test_runtime_persistence.py)、[test_intake_access.py](../tests/test_intake_access.py) |
 | 单盒直投、履约单生命周期、过程/结果记录、人工判定接回、接管恢复、取消与重新履约 | [服务入口](../runtime/service.py)、[任务管理](../runtime/task/)、[履约管理](../runtime/fulfillment/)、[执行](../runtime/execution/)、[验收](../runtime/acceptance/) | [tests/test_runtime_service.py](../tests/test_runtime_service.py) |
 | `task_item` 图：拆解受理、就绪开单与依赖闸、上游完成后自动开下游单、盒间接力（`handoff` → `assemble_handoff()`） | [依赖图](../runtime/task/graph.py)、[就绪调度](../runtime/fulfillment/scheduler.py)、[盒间接力](../runtime/task/handoff.py) | [tests/test_task_graph.py](../tests/test_task_graph.py) |
 | 入口接线（看板 HTTP：`POST /api/tasks`（直投或 `items` 拆解）、`GET /api/tasks/{id}`、`POST /api/tasks/{id}/advance`、`GET /api/orders/{id}`、`POST /api/orders/{id}/execute`、`POST /api/orders/{id}/decision`、`POST /api/tasks/{id}/cancel`） | [kanban/trigger.py](../kanban/trigger.py)、[kanban/web.py](../kanban/web.py) | [tests/test_runtime_service.py](../tests/test_runtime_service.py)、[tests/test_task_graph.py](../tests/test_task_graph.py) |

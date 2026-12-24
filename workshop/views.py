@@ -9,12 +9,11 @@ from __future__ import annotations
 from collections import Counter
 from typing import Any
 
-from kanban.catalog import box_inspection, catalog_inspections
-from kanban.trigger import box_metrics_readings
+from runtime.metrics import WINDOW
 from runtime.support.box_health import BoxInspection, inspect_box
 
 
-def _box_payload(inspection: BoxInspection, records: list[dict[str, Any]]) -> dict[str, Any]:
+def _box_payload(inspection: BoxInspection, records: list[dict[str, Any]], catalog) -> dict[str, Any]:
     """一只盒子在工作台页面上的全部内容"""
     d = inspection.definition
     return {
@@ -56,7 +55,7 @@ def _box_payload(inspection: BoxInspection, records: list[dict[str, Any]]) -> di
             {"condition": e.condition, "action": e.action, "reason": e.reason}
             for e in d.result.exceptions
         ],
-        "metrics": box_metrics_readings(inspection.box_id, records),
+        "metrics": catalog.box_metrics_readings(inspection.box_id, records),
         "health": inspect_box(inspection).to_dict(),
     }
 
@@ -65,20 +64,22 @@ def _recent_records(source: Any, box_id: str) -> list[dict[str, Any]]:
     """每只盒子最近 20 条履约记录（五张表只读层的 `list_order_records`）"""
     if source is None:
         return []
-    return source.list_order_records(box_id=box_id, limit=20)
+    return source.list_order_records(box_id=box_id, limit=WINDOW)
 
 
-def workshop_payload(source: Any = None) -> dict[str, Any]:
+def workshop_payload(source: Any = None, *, catalog=None) -> dict[str, Any]:
     """从同一次体检结果中提取逐盒明细和目录统计。
 
     `source` 是五张表只读查询层（`RuntimeReadModel`）；留空表示不读历史，
     指标读数停在「还没测过」（actual 为 None）。
     """
-    inspections = catalog_inspections()
+    if catalog is None:
+        from bootstrap import catalog
+    inspections = catalog.catalog_inspections()
     boxes = []
     for inspection in inspections:
         records = _recent_records(source, inspection.box_id)
-        boxes.append(_box_payload(inspection, records))
+        boxes.append(_box_payload(inspection, records, catalog))
 
     verdicts = Counter(box["health"]["verdict"] for box in boxes)
     counts = {
@@ -97,5 +98,6 @@ def workshop_payload(source: Any = None) -> dict[str, Any]:
 
 def health_summary(box_id: str) -> dict[str, Any] | None:
     """单只盒子的体检结论（给 API 用）"""
-    inspection = box_inspection(box_id)
+    from bootstrap import catalog
+    inspection = catalog.box_inspection(box_id)
     return inspect_box(inspection).to_dict() if inspection is not None else None

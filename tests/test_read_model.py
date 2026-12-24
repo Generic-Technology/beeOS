@@ -26,37 +26,18 @@ from runtime.service import RuntimeService
 from tests.pg_support import clean_db, pg_database, requires_pg  # noqa: F401
 
 
-pytestmark = requires_pg
+pytestmark = [requires_pg, pytest.mark.usefixtures("trusted_local_access")]
 
 BOX_ID = "sample_box"
 BOX_TASK = "handle_sample_request"
 
 
 @pytest.fixture(autouse=True)
-def _isolate_box_registries():
-    """本模块用夹具盒验证读模型机制：清空全局注册表，避免真实业务盒子影响断言
+def _isolate_box_registries(monkeypatch):
+    """本模块只看夹具盒的统计，测试完成后自动还原默认注册表。"""
+    from bootstrap import registry
 
-    （全局注册表里已经有真实盒子；这里只关心 sample_box / 临时骨架盒的统计口径。
-    原地清空并恢复：其它模块 `from kanban.trigger import BOX_REGISTRY` 拿的是同一个
-    dict 对象，换成新对象会让它们看不到夹具盒。）
-    """
-    from kanban import trigger as trigger_mod
-
-    registries = [
-        trigger_mod.BOX_REGISTRY,
-        trigger_mod.RUNNER_REGISTRY,
-        trigger_mod.METRIC_COMPUTERS,
-        trigger_mod.PLUGIN_CONTEXT_REGISTRY,
-    ]
-    saved = [dict(r) for r in registries]
-    for registry in registries:
-        registry.clear()
-    try:
-        yield
-    finally:
-        for registry, data in zip(registries, saved):
-            registry.clear()
-            registry.update(data)
+    monkeypatch.setattr(registry, "_entries", {})
 
 
 @pytest.fixture()
@@ -115,16 +96,15 @@ def _runner_with_notified(value: bool):
 
 
 def _rejected_intake(service: RuntimeService, monkeypatch, biz_id: str, sample_id: str):
-    from kanban import trigger as trigger_mod
-    from tests.fixtures.sample_box.runner import RUNNER
+    from dataclasses import replace
 
-    monkeypatch.setitem(
-        trigger_mod.RUNNER_REGISTRY, BOX_ID, _runner_with_notified(False)
-    )
-    try:
+    from bootstrap import registry
+
+    with monkeypatch.context() as patch:
+        patch.setitem(
+            registry._entries, BOX_ID, replace(registry[BOX_ID], runner=_runner_with_notified(False))
+        )
         return _intake(service, biz_id, sample_id=sample_id)
-    finally:
-        monkeypatch.setitem(trigger_mod.RUNNER_REGISTRY, BOX_ID, RUNNER)
 
 
 def _run_ready_chain(service: RuntimeService, task_id, limit: int = 20):
@@ -293,7 +273,8 @@ def test_dashboard_tasks_and_box_stats_come_from_the_five_tables(
     assert [i["item_key"] for i in decomposed["items"]] == ["up", "down"]
 
     pending = tasks_by_ref["RM-T0"]
-    assert pending["state"] == "failed", "未完成的任务归「未完成」"
+    assert pending["state"] == "in_progress"
+    assert pending["failed"] == 0
     assert pending["boxes"][0]["status"] == "pending"
     assert pending["boxes"][0]["acceptance_status"] is None
 
@@ -379,11 +360,10 @@ def test_dashboard_scopes_by_selected_task_and_box(service, read_model):
 def test_skeleton_exclusion_and_unregistered_boxes_are_hidden(
     service, read_model, monkeypatch
 ):
-    from core.plugins import freeze_plugin_context
-    from kanban import trigger as trigger_mod
-    from tests.fixtures.sample_box import get_beeline, get_definition
-    from tests.fixtures.sample_box.measure import COMPUTERS
-    from tests.fixtures.sample_box.runner import RUNNER
+    from dataclasses import replace
+
+    from bootstrap import registry
+    from tests.fixtures.sample_box import get_definition
 
     skeleton = get_definition().model_copy(
         update={
@@ -395,16 +375,7 @@ def test_skeleton_exclusion_and_unregistered_boxes_are_hidden(
         }
     )
     monkeypatch.setitem(
-        trigger_mod.BOX_REGISTRY,
-        "sample_skeleton_box",
-        (lambda: skeleton, {"beeline_sample_v1": get_beeline}),
-    )
-    monkeypatch.setitem(trigger_mod.RUNNER_REGISTRY, "sample_skeleton_box", RUNNER)
-    monkeypatch.setitem(trigger_mod.METRIC_COMPUTERS, "sample_skeleton_box", COMPUTERS)
-    monkeypatch.setitem(
-        trigger_mod.PLUGIN_CONTEXT_REGISTRY,
-        "sample_skeleton_box",
-        freeze_plugin_context(),
+        registry._entries, "sample_skeleton_box", replace(registry[BOX_ID], definition=skeleton)
     )
 
     _intake(service, "RM-LIVE", sample_id="S1")
@@ -421,7 +392,7 @@ def test_skeleton_exclusion_and_unregistered_boxes_are_hidden(
     assert {t["ref"] for t in data["tasks"]} == {"RM-LIVE", "RM-SKEL"}
 
     # 取消注册后，它的履约记录不再进看板（名单来自注册表）
-    monkeypatch.delitem(trigger_mod.BOX_REGISTRY, "sample_skeleton_box")
+    monkeypatch.delitem(registry._entries, "sample_skeleton_box")
     hidden = build_dashboard(read_model)
     assert hidden["boxes"] == [BOX_ID]
     assert {t["ref"] for t in hidden["tasks"]} == {"RM-LIVE"}
@@ -489,7 +460,7 @@ def test_http_read_endpoints_use_postgres(service, monkeypatch):
         assert record["artifact"]["sample_id"] == "S-H1"
 
         status, missing = _get(server, "/api/orders/does-not-exist/report")
-        assert status == 404 and "does-not-exist" in missing["error"]
+        assert status == 404 and missing["code"] == "not_found"
 
         status, row = _get(server, f"/api/boxes/{BOX_ID}/artifacts")
         assert status == 200, row
@@ -544,7 +515,7 @@ def test_read_endpoints_fail_loudly_without_database(monkeypatch):
         for path in ("/api/data", "/api/orders/whatever/report", "/api/workshop"):
             status, body = _get(server, path)
             assert status == 503, (path, status, body)
-            assert "BEEOS_DATABASE_URL" in body["error"]
+            assert body["code"] == "unavailable"
     finally:
         server.shutdown()
         server.server_close()

@@ -14,7 +14,6 @@ from runtime.persistence import Database
 
 TEST_DATABASE_URL = (
     os.environ.get("BEEOS_TEST_DATABASE_URL")
-    or os.environ.get("BEEOS_DATABASE_URL")
     or ""
 ).strip()
 
@@ -52,7 +51,7 @@ def clean_db(pg_database: Database) -> Database:
 @pytest.fixture()
 def pg_service(clean_db: Database, sample_box_registered: str, tmp_path):
     """指向测试库五张表的 `RuntimeService`（夹具盒 sample_box 已临时登记）"""
-    from kanban.trigger import resolve_box_binding
+    from bootstrap import resolve_box_binding
     from runtime.persistence import ContentAddressedStore
     from runtime.service import RuntimeService
 

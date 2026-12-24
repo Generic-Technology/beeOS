@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { ArrowUpRight, Check, CircleCheck, CircleMinus, CircleX, ClipboardCheck, FileBox, Plus, X } from 'lucide-react'
 import { Badge, Empty, Tabs } from './Panels'
 import { boxName, dateTime, tone, type OrderReport, type Box } from './types'
-import { json } from './data'
+import { api, post } from './api'
 
 const terms:Record<string,string> = {
   no_hallucination:'原文一致性',
@@ -22,26 +22,39 @@ function Decision({order, refresh}:{order:OrderReport; refresh:()=>void}) {
   const [note,setNote] = useState('')
   const [pending,setPending] = useState(false)
   const [error,setError] = useState('')
-  async function submit(decision:string) {
+  const actions = order.allowed_actions ?? []
+  const version = order.waiting_reason === 'version_check'
+  const decision = order.waiting_reason === 'acceptance_decision'
+  const execute = actions.includes('execute_order') && !order.waiting_reason
+  const canRespond = version ? actions.includes('confirm_order_version') : decision && actions.includes('submit_decision')
+  const label = version ? '确认说明' : '判定意见'
+  async function submit(action: 'decision' | 'confirm-version' | 'execute', value?: 'approve' | 'reject') {
     setPending(true)
+    setError('')
     try {
-      await json('/api/orders/' + encodeURIComponent(order.order_id) + '/decision', {
-        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({decision,note}),
-      })
+      await post(api.order(order.order_id, action), action === 'execute' ? {} : {decision: value, note})
       refresh()
     } catch(e) {
       setError(String(e))
       setPending(false)
     }
   }
+  if (!order.waiting_reason && !execute) return null
   return <div className="decision">
-    <h3>待人工判定</h3>
-    <pre>{JSON.stringify(order.pending_external,null,2)}</pre>
-    <textarea aria-label="判定意见" value={note} placeholder="判定意见" onChange={e=>setNote(e.target.value)}/>
-    <div>
-      <button disabled={pending} className="action" onClick={()=>submit('approve')}><Check size={16}/>放行</button>
-      <button disabled={pending} className="secondary" onClick={()=>submit('reject')}><X size={16}/>拒绝</button>
-    </div>
+    <h3>{version ? '待确认履约版本' : decision ? '待人工判定' : '待执行'}</h3>
+    {order.pending_external && <pre>{JSON.stringify(order.pending_external,null,2)}</pre>}
+    {canRespond && <>
+      <textarea aria-label={label} value={note} placeholder={label} onChange={e=>setNote(e.target.value)}/>
+      <div>
+        {version
+          ? <button disabled={pending} className="action" onClick={()=>submit('confirm-version')}>确认版本</button>
+          : <>
+            <button disabled={pending} className="action" onClick={()=>submit('decision','approve')}><Check size={16}/>放行</button>
+            <button disabled={pending} className="secondary" onClick={()=>submit('decision','reject')}><X size={16}/>拒绝</button>
+          </>}
+      </div>
+    </>}
+    {execute && <button disabled={pending} className="action" onClick={()=>submit('execute')}>执行履约单</button>}
     {error && <p role="alert">{error}</p>}
   </div>
 }
@@ -51,15 +64,14 @@ function Results({order}:{order:OrderReport}) {
   if (!rules.length && !order.acceptance_status && ['failed','partially_completed'].includes(order.status)) {
     return <><h3>履约中止 · 未进入验收</h3><p className="explain">{order.error_reason || order.error_kind || '未记录错误详情'}</p></>
   }
-  const applicable = rules.filter(rule=>!rule.not_applicable && rule.outcome !== 'not_applicable')
-  const passed = applicable.filter(rule=>rule.passed).length
-  const rate = applicable.length ? Math.round(100*passed/applicable.length) : null
+  const { applicable, passed } = order.acceptance_summary ?? { applicable: 0, passed: 0 }
+  const rate = applicable ? Math.round(100*passed/applicable) : null
   return <>
-    {rules.length > 0 && <div className="result-summary">
+    {order.acceptance_summary && rules.length > 0 && <div className="result-summary">
       <div className="donut" style={{background: 'conic-gradient(var(--brand) ' + (rate || 0) + '%, #dfe9ed 0)'}}>
         <b>{rate == null ? '—' : rate + '%'}</b>
       </div>
-      <div><span>判据通过率</span><strong>{passed} / {applicable.length} 项通过</strong></div>
+      <div><span>判据通过率</span><strong>{passed} / {applicable} 项通过</strong></div>
       <div><span>执行耗时</span><strong>{order.duration_ms == null ? '—' : order.duration_ms < 1000 ? order.duration_ms + ' ms' : (order.duration_ms / 1000).toFixed(2)+' s'}</strong></div>
     </div>}
     {order.human_decision && <p className="explain">人工{order.human_decision.decision === 'approve' ? '放行':'拒绝'} · {order.human_decision.decided_by} {order.human_decision.note}</p>}
@@ -113,7 +125,7 @@ function Exceptions({order}:{order:OrderReport}) {
 }
 
 export default function Evaluation({box,order,loading,error,refresh,openAsset,submit}:{
-  box?:Box; order?:OrderReport; loading:boolean; error?:string; refresh:()=>void; openAsset:()=>void; submit:()=>void
+  box?:Box; order?:OrderReport; loading:boolean; error?:string; refresh:()=>void; openAsset:()=>void; submit?:()=>void
 }) {
   const [tab,setTab] = useState(0)
   return <section className="panel evaluation" aria-label="任务履约评测">
@@ -125,7 +137,7 @@ export default function Evaluation({box,order,loading,error,refresh,openAsset,su
       </div>}
       {error && <Empty error text={error}/>}
       {order ? <>
-        {order.status === 'waiting_external' && <Decision order={order} refresh={refresh}/>}
+        <Decision key={order.waiting_reason} order={order} refresh={refresh}/>
         {tab===0 ? <Results order={order}/> : tab===1 ? <Trace order={order}/> : <Exceptions order={order}/>}
         <details className="facts"><summary>履约详情</summary>
           <dl>{[['履约编号',order.order_id],['业务对象',order.subject_ref],['任务类型',order.intent],['发起来源',order.originator],
@@ -135,8 +147,8 @@ export default function Evaluation({box,order,loading,error,refresh,openAsset,su
     </div>
     {box && <div className="report-actions">
       {order?.artifact && <button className="secondary" onClick={openAsset}><FileBox size={16}/>查看履约资产<ArrowUpRight size={15}/></button>}
-      <button className={order?.artifact ? 'tool' : 'secondary'} disabled={!box.task_entries.length}
-        title={'提交至' + boxName(box)} onClick={submit}><Plus/>{!order?.artifact && '提交至' + boxName(box)}</button>
+      {submit && <button className={order?.artifact ? 'tool' : 'secondary'} disabled={!box.task_entries.length}
+        title={'提交至' + boxName(box)} onClick={submit}><Plus/>{!order?.artifact && '提交至' + boxName(box)}</button>}
     </div>}
   </section>
 }

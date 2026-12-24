@@ -32,12 +32,12 @@ test('Workshop shows the declared maturity, zero readings, units and sample size
 test('old artifacts use the manifest while unknown views keep the original JSON', async ({ page }) => {
   const data = dashboard([box('flow_box', '流程盒')])
   await page.route('**/api/data', route => route.fulfill({ json: data }))
-  await page.route('**/api/boxes/flow_box', route =>
+  await page.route('**/api/v1/boxes/flow_box', route =>
     route.fulfill({ json: { produces: { view: 'flow_graph' } } }))
   const artifact = { nodes: [{ node_id: '1', action: '入库核对' }] }
   for (const view of ['future_view', undefined]) {
     const id = view ?? 'old_record'
-    await page.route('**/api/orders/' + id + '/report', route => route.fulfill({ json: {
+    await page.route('**/api/v1/orders/' + id + '/report', route => route.fulfill({ json: {
       order_id: id, box_id: 'flow_box', status: 'completed', acceptance_status: 'accepted',
       created_at: '2026-10-01T00:00:00Z', artifact, artifact_view: view,
     } }))

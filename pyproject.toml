@@ -19,7 +19,13 @@ dependencies = [
     "psycopg[binary]>=3.2",
 ]
 
+[project.scripts]
+beeos = "access.cli:main"
+beeos-api = "access.http:main"
+beeos-mcp = "access.mcp:main"
+
 [project.optional-dependencies]
+mcp = ["mcp>=1.12,<2"]
 dev = [
     "pytest>=8.0",
     "build>=1.2",
@@ -32,6 +38,7 @@ requires = ["setuptools>=61.0"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
+py-modules = ["bootstrap"]
 # **这份清单必须跟磁盘上的包一一对应**：
 # 少了 → 打包出来的 wheel 里没有那个包（装了也 import 不到）；
 # 多了 → 指向一个不存在的目录（打包直接报错）。

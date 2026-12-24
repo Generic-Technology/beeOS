@@ -20,11 +20,12 @@ from runtime.persistence import (
     StateConflict,
 )
 from runtime.persistence.cas import unpack_json_value
+from runtime.persistence.read_model import RuntimeReadModel
 from runtime.service import RuntimeService
 from tests.pg_support import clean_db, pg_database, requires_pg  # noqa: F401
 
 
-pytestmark = requires_pg
+pytestmark = [requires_pg, pytest.mark.usefixtures("trusted_local_access")]
 
 BOX_ID = "sample_box"
 BOX_TASK = "handle_sample_request"
@@ -354,6 +355,69 @@ def test_version_mismatch_waits_and_explicit_confirmation_upgrades(
 
     done = service.execute_order(order_id)
     assert done["order"]["order_status"] == "completed"
+
+
+def test_confirmed_version_cannot_bypass_a_later_human_review(
+    clean_db, sample_box_registered, tmp_path
+):
+    resolve = _escalating_resolver()
+    version = 1
+
+    def resolver(box_id, box_task):
+        return dataclasses.replace(resolve(box_id, box_task), beebox_version=version)
+
+    store = ContentAddressedStore(tmp_path / "cas")
+    service = RuntimeService(clean_db, resolver, store)
+    reader = RuntimeReadModel(clean_db, store)
+    oid = _intake(service, "B-version-human")["order"]["order_id"]
+    version = 2
+    service.execute_order(oid)
+    assert reader.get_order_record(oid)["allowed_actions"] == ["confirm_order_version"]
+    service.confirm_order_version(oid, confirmed_by="ops")
+    waiting = service.execute_order(oid)
+    record = reader.get_order_record(oid)
+    assert record["waiting_reason"] == "acceptance_decision"
+    assert record["allowed_actions"] == ["submit_decision"]
+    with pytest.raises(StateConflict):
+        service.confirm_order_version(oid)
+    assert service.execute_order(oid) == waiting
+
+    # 同单其他操作产生的记录不能充当人工判定依据。
+    unrelated = service.repository.append_result_record(
+        oid,
+        waiting["process_records"][0]["process_record_id"],
+        result_type="external_change",
+        result_key="external",
+        result_content={"event": "example"},
+    )
+    with pytest.raises(StateConflict):
+        service.decide_order(oid, "approve", result_record_id=unrelated["result_record_id"])
+    completed = service.decide_order(oid, "approve")
+    assert completed["order"]["order_status"] == "completed"
+    decision = completed["process_records"][-1]
+    assert decision["input"]["result_record_id"] == str(
+        waiting["result_records"][0]["result_record_id"]
+    )
+    assert reader.get_order_record(oid)["allowed_actions"] == []
+
+
+def test_stale_pending_order_cannot_execute_while_acceptance_waits(
+    clean_db, sample_box_registered, tmp_path
+):
+    store = ContentAddressedStore(tmp_path / "cas")
+    service = RuntimeService(clean_db, _escalating_resolver(), store)
+    oid = _intake(service, "B-stale-pending")["order"]["order_id"]
+    waiting = service.execute_order(oid)
+    # 模拟历史数据中被重复版本确认错误恢复到 pending 的履约单。
+    with clean_db.transaction() as conn:
+        conn.execute(
+            "UPDATE beeos_task_fulfillment_order SET order_status='pending' WHERE order_id=%s",
+            (oid,),
+        )
+    assert RuntimeReadModel(clean_db, store).get_order_record(oid)["allowed_actions"] == []
+    with pytest.raises(StateConflict):
+        service.execute_order(oid)
+    assert service.get_state(oid)["process_records"] == waiting["process_records"]
 
 
 # ============================================================

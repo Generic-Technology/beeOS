@@ -18,6 +18,7 @@ import pytest
 
 from core import metrics as m
 from kanban.trigger import box_metrics_readings
+from runtime.metrics import WINDOW
 from tests.fixtures.sample_box import get_definition as get_sample_definition
 from tests.fixtures.sample_box.measure import COMPUTERS as SAMPLE_COMPUTERS
 from tests.pg_support import (  # noqa: F401
@@ -149,7 +150,7 @@ class TestAggregation:
         r = self._reading(records, "sample_duration_ms")
         # 窗口 20 > 样本 8，全取；均值 1..8 = 4.5 秒
         assert r["actual"] == pytest.approx(4.5)
-        assert r["window"] == m.WINDOW
+        assert r["window"] == WINDOW
 
     def test_window_drops_older_runs(self, sample_box_registered):
         """窗口只取最近 N 条——最早的几条不该混进均值"""

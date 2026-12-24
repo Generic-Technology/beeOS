@@ -71,30 +71,17 @@ def _read_model(service):
 
 
 @pytest.fixture
-def register_boxes(monkeypatch):
+def register_boxes(monkeypatch, sample_box_registered):
     """把 sample_box 的定义以不同 box_id 登记成多只盒子（用于多盒任务）"""
-    from core.plugins import freeze_plugin_context
-    from kanban import trigger as trigger_mod
-    from tests.fixtures.sample_box import get_beeline as get_sample_beeline
-    from tests.fixtures.sample_box.measure import COMPUTERS as SAMPLE_COMPUTERS
-    from tests.fixtures.sample_box.runner import RUNNER as SAMPLE_RUNNER
-    import runtime.plugins.queen  # noqa: F401
+    from dataclasses import replace
+
+    from bootstrap import registry
 
     def _register(*box_ids: str):
         for bid in box_ids:
             definition = get_sample_definition().model_copy(update={"id": bid})
-            monkeypatch.setitem(
-                trigger_mod.BOX_REGISTRY,
-                bid,
-                (lambda d=definition: d, {"beeline_sample_v1": get_sample_beeline}),
-            )
-            monkeypatch.setitem(trigger_mod.RUNNER_REGISTRY, bid, SAMPLE_RUNNER)
-            monkeypatch.setitem(
-                trigger_mod.METRIC_COMPUTERS, bid, SAMPLE_COMPUTERS
-            )
-            monkeypatch.setitem(
-                trigger_mod.PLUGIN_CONTEXT_REGISTRY, bid, freeze_plugin_context()
-            )
+            entry = replace(registry[sample_box_registered], definition=definition)
+            monkeypatch.setitem(registry._entries, bid, entry)
         return list(box_ids)
 
     return _register
@@ -173,22 +160,18 @@ def test_a_failed_order_is_not_blamed_on_the_claim_and_still_leaves_a_record(
     失败的履约没有产出，但受理时的工作项号仍在——记录照旧归到那件工作项下，
     报的原因必须是真正的失败原因，不能被「认领不到」盖掉。
     """
-    from kanban import trigger as trigger_mod
+    from dataclasses import replace
+
+    from bootstrap import registry
     from runtime.execution.runner import HandlerRunner
-    from tests.fixtures.sample_box.runner import RUNNER
 
     def _boom(input_data):
         raise RuntimeError("simulated outage")
 
-    monkeypatch.setitem(
-        trigger_mod.RUNNER_REGISTRY,
-        BOX_ID,
-        HandlerRunner({"sample_classify": _boom}, owner=BOX_ID),
-    )
-    try:
+    with monkeypatch.context() as patch:
+        runner = HandlerRunner({"sample_classify": _boom}, owner=BOX_ID)
+        patch.setitem(registry._entries, BOX_ID, replace(registry[BOX_ID], runner=runner))
         result = _intake(pg_service, "ITEM-2", sample_id="s_item_2")
-    finally:
-        monkeypatch.setitem(trigger_mod.RUNNER_REGISTRY, BOX_ID, RUNNER)
 
     read_model = _read_model(pg_service)
     record = read_model.get_order_record(result["order"]["order_id"])
