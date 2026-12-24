@@ -302,3 +302,77 @@ def test_organization_upgrade_preserves_legacy_rows_and_retry_keys(clean_db):
             "creator_id": None,
         }
         conn.execute("DROP SCHEMA org_upgrade_check CASCADE")
+
+
+def test_retire_m1_refuses_unrelated_tables(clean_db):
+    """在私有 schema 中模拟旧表不完整或同名异构，确认不误删。"""
+    migration = next(m.sql for m in discover_migrations() if m.version == 5)
+    with clean_db.transaction() as conn:
+        conn.execute("CREATE SCHEMA retire_check")
+        conn.execute("SET LOCAL search_path = retire_check")
+        conn.execute(migration)
+        conn.execute("CREATE TABLE users (id int)")
+        with pytest.raises(psycopg.errors.RaiseException, match="Incomplete M1"), conn.transaction():
+            conn.execute(migration)
+        conn.execute("""
+            CREATE TABLE jobs (id int);
+            CREATE TABLE credentials (id int);
+            CREATE TABLE pollen (id int);
+            CREATE TABLE box_manifests (id int);
+            CREATE TABLE audit_log (id int);
+        """)
+        with pytest.raises(psycopg.errors.RaiseException, match="Unexpected M1"), conn.transaction():
+            conn.execute(migration)
+        assert conn.execute(
+            "SELECT count(*) AS n FROM pg_tables WHERE schemaname='retire_check'"
+        ).fetchone()["n"] == 6
+        conn.execute("DROP SCHEMA retire_check CASCADE")
+
+
+def test_retire_m1_only_drops_idle_legacy_tables(clean_db):
+    migration = next(m.sql for m in discover_migrations() if m.version == 5)
+    with clean_db.transaction() as conn:
+        conn.execute("""
+            CREATE SCHEMA retire_idle;
+            SET LOCAL search_path = retire_idle;
+            CREATE TABLE beeos_user (username text);
+            INSERT INTO beeos_user VALUES ('current');
+            CREATE TABLE audit_log (
+                id bigserial, ts timestamptz, actor varchar, action varchar,
+                resource varchar, payload jsonb, prev_hash varchar, curr_hash varchar);
+            CREATE TABLE box_manifests (
+                box_id uuid, box_type varchar, version varchar, modules jsonb,
+                activated boolean, activated_at timestamptz);
+            CREATE TABLE credentials (
+                credential_id uuid, name varchar, kind varchar, ciphertext bytea,
+                metadata jsonb, created_at timestamptz, updated_at timestamptz,
+                rotated_at timestamptz);
+            CREATE TABLE jobs (
+                job_id uuid PRIMARY KEY, bee_type varchar, status varchar, params jsonb,
+                context_id uuid, started_at timestamptz, finished_at timestamptz,
+                result jsonb, error jsonb, created_at timestamptz, progress float8,
+                current_step varchar);
+            CREATE TABLE pollen (
+                context_id uuid, job_id uuid REFERENCES jobs ON DELETE SET NULL,
+                payload jsonb, expires_at timestamptz, created_at timestamptz);
+            CREATE TABLE users (
+                user_id uuid, username varchar, email varchar, display_name varchar,
+                password_hash varchar, role varchar, is_active boolean,
+                created_at timestamptz, last_login_at timestamptz);
+            INSERT INTO jobs (job_id, status)
+                VALUES ('00000000-0000-0000-0000-000000000001', 'Running');
+        """)
+        with pytest.raises(psycopg.errors.RaiseException, match="unfinished jobs"), conn.transaction():
+            conn.execute(migration)
+        conn.execute("UPDATE jobs SET status='Done'")
+        conn.execute("CREATE VIEW job_history AS SELECT job_id FROM jobs")
+        with pytest.raises(psycopg.errors.DependentObjectsStillExist), conn.transaction():
+            conn.execute(migration)
+        conn.execute("DROP VIEW job_history")
+        conn.execute(migration)
+        conn.execute(migration)
+        assert conn.execute(
+            "SELECT tablename FROM pg_tables WHERE schemaname='retire_idle'"
+        ).fetchall() == [{"tablename": "beeos_user"}]
+        assert conn.execute("SELECT username FROM beeos_user").fetchone()["username"] == "current"
+        conn.execute("DROP SCHEMA retire_idle CASCADE")
