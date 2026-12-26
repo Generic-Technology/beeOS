@@ -24,10 +24,10 @@ NEW = "用于验证企业用户的新登录密码"
 @pytest.fixture
 def accounts(clean_db):  # noqa: F811
     with clean_db.transaction() as conn:
-        conn.execute("""INSERT INTO beeos_organization (organization_id, name, boxes)
+        conn.execute("""INSERT INTO beeos_identity_organization (organization_id, name, boxes)
                         VALUES ('test', '测试企业', ARRAY['sample_box'])""")
         conn.execute(
-            """INSERT INTO beeos_user
+            """INSERT INTO beeos_identity_user
                            (user_id, organization_id, username, password_hash, role, must_change_password)
                          VALUES ('u1','test','alice',%s,'member',true)""",
             (hash_password(PASSWORD),),
@@ -67,7 +67,7 @@ def test_session_rotates_on_login_only_hash_persisted(accounts):
     assert token != other and user["csrf_token"] != again["csrf_token"]
     assert user == session_user(accounts, token)
     with accounts.transaction() as conn:
-        rows = conn.execute("SELECT * FROM beeos_session").fetchall()
+        rows = conn.execute("SELECT * FROM beeos_identity_session").fetchall()
     assert {row["token_hash"] for row in rows} == {
         hashlib.sha256(t.encode()).hexdigest() for t in (token, other)
     }
@@ -83,7 +83,7 @@ def test_session_rotates_on_login_only_hash_persisted(accounts):
         assert error.value.status == 401
     assert session_user(accounts, other) == again
     with accounts.transaction() as conn:
-        conn.execute("UPDATE beeos_session SET expires_at=now()-interval '1 second'")
+        conn.execute("UPDATE beeos_identity_session SET expires_at=now()-interval '1 second'")
     with pytest.raises(AccessError):
         session_user(accounts, other)
 
@@ -91,11 +91,11 @@ def test_session_rotates_on_login_only_hash_persisted(accounts):
 def test_authority_is_read_fresh_and_disabled_accounts_are_denied(accounts):
     token, _ = login(accounts, "alice", PASSWORD)
     with accounts.transaction() as conn:
-        conn.execute("UPDATE beeos_user SET can_decide=true")
-        conn.execute("UPDATE beeos_organization SET boxes='{}'")
+        conn.execute("UPDATE beeos_identity_user SET can_decide=true")
+        conn.execute("UPDATE beeos_identity_organization SET boxes='{}'")
     user = session_user(accounts, token)
     assert user["can_decide"] and not user["boxes"]
-    for table in ("beeos_organization", "beeos_user"):
+    for table in ("beeos_identity_organization", "beeos_identity_user"):
         with accounts.transaction() as conn:
             conn.execute(f"UPDATE {table} SET enabled=false")
         with pytest.raises(AccessError):
@@ -136,13 +136,13 @@ def test_concurrent_failures_counted_and_lock_expires(accounts):
     assert rejected("alice", PASSWORD) == expected
     with accounts.transaction() as conn:
         attempt = conn.execute(
-            "SELECT failed_attempts, locked_until > now() AS locked FROM beeos_user"
+            "SELECT failed_attempts, locked_until > now() AS locked FROM beeos_identity_user"
         ).fetchone()
         assert attempt == {"failed_attempts": 5, "locked": True}
-        conn.execute("UPDATE beeos_user SET locked_until=now()-interval '1 minute'")
+        conn.execute("UPDATE beeos_identity_user SET locked_until=now()-interval '1 minute'")
     assert rejected("alice", NEW) == expected
     assert login(accounts, "alice", PASSWORD)[1]["user_id"] == "u1"
     with accounts.transaction() as conn:
         assert conn.execute(
-            "SELECT failed_attempts, locked_until FROM beeos_user"
+            "SELECT failed_attempts, locked_until FROM beeos_identity_user"
         ).fetchone() == {"failed_attempts": 0, "locked_until": None}

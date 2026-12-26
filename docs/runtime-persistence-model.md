@@ -119,7 +119,7 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 | `task_status` | 任务状态 | 由任务自身的状态机维护，初始值为 `created`（单盒直投受理直接进入 `decomposed`，见 §4.1） |
 | `version` | 任务版本号 | 乐观锁，初始值为 `0`，任务业务状态变更后递增 1 |
 | `task_ext_json` | 任务扩展信息 | 可选 JSON 对象。通过 Access 受理时保存主体作用域 `request_scope` 与请求摘要 `request_hash`，用于判重和读取授权 |
-| `organization_id` | 所属组织 | 引用 `beeos_organization.organization_id`。未核实归属的旧任务为空 |
+| `organization_id` | 所属组织 | 引用 `beeos_identity_organization.organization_id`。未核实归属的旧任务为空 |
 | `creator_type` | 创建人类型 | `user`、`agent` 或 `system`，历史未知时为空 |
 | `creator_id` | 创建人编号 | 由接入层根据登录身份填写。历史未知时为空 |
 | `created_at` | 创建时间 | 任务受理时间 |
@@ -541,7 +541,7 @@ R1 可供有权限的判定人查看，O1 放行前不允许交接。放行复�
 
 ## 旧版 M1 表清理
 
-[005 迁移](../runtime/persistence/migrations/005_retire_m1_tables.sql) 删除早期 ORM 创建的 `audit_log`、`box_manifests`、`credentials`、`jobs`、`pollen` 和 `users`。现用账号保存在 `beeos_user`。清理后保留 10 张 BeeOS 业务表和 `schema_version`。
+[005 迁移](../runtime/persistence/migrations/005_retire_m1_tables.sql) 删除早期 ORM 创建的 `audit_log`、`box_manifests`、`credentials`、`jobs`、`pollen` 和 `users`。现用账号保存在 `beeos_identity_user`。清理后保留 10 张 BeeOS 业务表和 `schema_version`。
 
 迁移前备份数据库，在独立库验证恢复并核对历史数据。六张旧表都不存在时直接跳过。旧表不全、字段不匹配、仍有账号、凭证、盒子声明或未完成作业时，迁移会停止。删除使用 `RESTRICT`，若其他表的外键或视图依赖旧表，事务会回滚。
 

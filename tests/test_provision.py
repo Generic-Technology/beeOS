@@ -127,8 +127,8 @@ def test_conflict_rolls_back_accounts_and_assignments(run, tasks, clean_db):  # 
         assert not conn.execute(
             "SELECT 1 FROM beeos_task WHERE organization_id IS NOT NULL"
         ).fetchone()
-        assert not conn.execute("SELECT 1 FROM beeos_user").fetchone()
-        assert not conn.execute("SELECT 1 FROM beeos_organization").fetchone()
+        assert not conn.execute("SELECT 1 FROM beeos_identity_user").fetchone()
+        assert not conn.execute("SELECT 1 FROM beeos_identity_organization").fetchone()
         conn.execute(
             "UPDATE beeos_task_item SET beebox_id='other' WHERE task_id=%s",
             (tasks[1]["task_id"],),
@@ -165,7 +165,7 @@ def test_machine_key_scope_and_revocation(run, clean_db, monkeypatch):  # noqa: 
     issued = run("issue-key", KEY)
     assert issued["token"].startswith("bee_")
     with clean_db.transaction() as conn:
-        row = conn.execute("SELECT * FROM beeos_api_key").fetchone()
+        row = conn.execute("SELECT * FROM beeos_identity_api_key").fetchone()
         assert (
             row["token_sha256"] == hashlib.sha256(issued["token"].encode()).hexdigest()
         )

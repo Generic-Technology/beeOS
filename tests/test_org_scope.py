@@ -22,7 +22,7 @@ SCOPE = "A:alice:submit_task"
 def service(pg_service):  # noqa: F811
     with pg_service.database.transaction() as conn:
         conn.execute(
-            "INSERT INTO beeos_organization (organization_id, name) VALUES ('A','甲'), ('B','乙')"
+            "INSERT INTO beeos_identity_organization (organization_id, name) VALUES ('A','甲'), ('B','乙')"
         )
     return pg_service
 

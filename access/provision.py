@@ -127,12 +127,12 @@ def initialize(db: Database, request: Init) -> dict:
     created, assigned = [], []
     with db.transaction() as conn:
         conn.execute(
-            """INSERT INTO beeos_organization(organization_id,name,boxes) VALUES (%s,%s,%s)
+            """INSERT INTO beeos_identity_organization(organization_id,name,boxes) VALUES (%s,%s,%s)
                ON CONFLICT (organization_id) DO NOTHING""",
             (org, request.name, request.boxes),
         )
         existing = conn.execute(
-            "SELECT name,boxes,enabled FROM beeos_organization WHERE organization_id=%s FOR UPDATE",
+            "SELECT name,boxes,enabled FROM beeos_identity_organization WHERE organization_id=%s FOR UPDATE",
             (org,),
         ).fetchone()
         _require(
@@ -147,7 +147,7 @@ def initialize(db: Database, request: Init) -> dict:
         for user in sorted(request.users, key=lambda u: u.username.lower()):
             username = user.username.lower()
             previous = conn.execute(
-                """SELECT organization_id,role,enabled FROM beeos_user
+                """SELECT organization_id,role,enabled FROM beeos_identity_user
                    WHERE username=%s FOR UPDATE""",
                 (username,),
             ).fetchone()
@@ -160,7 +160,7 @@ def initialize(db: Database, request: Init) -> dict:
                 )
                 continue
             conn.execute(
-                """INSERT INTO beeos_user
+                """INSERT INTO beeos_identity_user
                     (user_id, organization_id, username, password_hash, role, must_change_password)
                     VALUES (%s,%s,%s,%s,%s,true)""",
                 (
@@ -189,7 +189,7 @@ def issue_key(db: Database, request: IssueKey) -> dict:
     token, key_id = "bee_" + secrets.token_urlsafe(32), str(uuid4())
     with db.transaction() as conn:
         org = conn.execute(
-            "SELECT boxes FROM beeos_organization WHERE organization_id=%s AND enabled FOR SHARE",
+            "SELECT boxes FROM beeos_identity_organization WHERE organization_id=%s AND enabled FOR SHARE",
             (request.organization_id,),
         ).fetchone()
         _require(
@@ -197,7 +197,7 @@ def issue_key(db: Database, request: IssueKey) -> dict:
             "请核对组织、启用状态与盒子范围",
         )
         conn.execute(
-            """INSERT INTO beeos_api_key
+            """INSERT INTO beeos_identity_api_key
                (key_id,organization_id,name,source,token_sha256,permissions,boxes)
                VALUES (%s,%s,%s,%s,%s,%s,%s)""",
             (
@@ -216,7 +216,7 @@ def issue_key(db: Database, request: IssueKey) -> dict:
 def revoke_key(db: Database, request: RevokeKey) -> dict:
     with db.transaction() as conn:
         updated = conn.execute(
-            """UPDATE beeos_api_key SET enabled=false WHERE key_id=%s AND organization_id=%s""",
+            """UPDATE beeos_identity_api_key SET enabled=false WHERE key_id=%s AND organization_id=%s""",
             (request.key_id, request.organization_id),
         )
         _require(updated.rowcount == 1, "请核对机器凭证所属企业与编号")

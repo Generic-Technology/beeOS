@@ -145,7 +145,7 @@ def machine_actor(db, token: str) -> Principal:
             """
             SELECT k.key_id,k.source,k.organization_id,k.boxes,k.permissions,
                    o.boxes AS enabled_boxes
-            FROM beeos_api_key k JOIN beeos_organization o USING (organization_id)
+            FROM beeos_identity_api_key k JOIN beeos_identity_organization o USING (organization_id)
             WHERE k.token_sha256=%s AND k.enabled AND o.enabled
         """,
             (sha256(token.encode()).hexdigest(),),

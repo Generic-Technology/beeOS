@@ -21,7 +21,7 @@ _USER = """
            u.must_change_password, o.name AS organization_name, o.boxes
 """
 _ACTIVE = """
-    FROM beeos_user u JOIN beeos_organization o ON o.organization_id = u.organization_id
+    FROM beeos_identity_user u JOIN beeos_identity_organization o ON o.organization_id = u.organization_id
     WHERE u.enabled AND o.enabled
 """
 
@@ -95,7 +95,7 @@ def _authenticate(
     matched = _matches(password, user.pop("password_hash"))
     failures = 0 if matched else failed + 1
     conn.execute(
-        """UPDATE beeos_user SET failed_attempts = %s,
+        """UPDATE beeos_identity_user SET failed_attempts = %s,
                   locked_until = CASE WHEN %s >= %s THEN clock_timestamp() + interval '15 minutes' END
            WHERE user_id = %s""",
         (failures, failures, _MAX_FAILURES, user["user_id"]),
@@ -118,9 +118,9 @@ def login(db: Database, username: str, password: str) -> tuple[str, dict]:
         user = _authenticate(conn, username=name, password=password)
         if user:
             token = secrets.token_urlsafe(32)
-            conn.execute("DELETE FROM beeos_session WHERE expires_at <= now()")
+            conn.execute("DELETE FROM beeos_identity_session WHERE expires_at <= now()")
             conn.execute(
-                """INSERT INTO beeos_session(token_hash, user_id, expires_at)
+                """INSERT INTO beeos_identity_session(token_hash, user_id, expires_at)
                    VALUES (%s, %s, now() + %s * interval '1 second')""",
                 (_digest(token), user["user_id"], SESSION_SECONDS),
             )
@@ -137,7 +137,7 @@ def session_user(db: Database, token: str) -> dict:
             user = conn.execute(
                 _USER
                 + _ACTIVE
-                + """ AND u.user_id = (SELECT user_id FROM beeos_session
+                + """ AND u.user_id = (SELECT user_id FROM beeos_identity_session
                          WHERE token_hash = %s AND expires_at > now())""",
                 (_digest(token),),
             ).fetchone()
@@ -150,7 +150,7 @@ def logout(db: Database, token: str) -> None:
     if token and re.fullmatch(r"[A-Za-z0-9_-]{43}", token):
         with db.transaction() as conn:
             conn.execute(
-                "DELETE FROM beeos_session WHERE token_hash = %s", (_digest(token),)
+                "DELETE FROM beeos_identity_session WHERE token_hash = %s", (_digest(token),)
             )
 
 
@@ -163,10 +163,10 @@ def change_password(
         user = _authenticate(conn, user_id=user_id, password=current_password)
         if user:
             conn.execute(
-                """UPDATE beeos_user SET password_hash = %s, must_change_password = FALSE,
+                """UPDATE beeos_identity_user SET password_hash = %s, must_change_password = FALSE,
                       updated_at = now() WHERE user_id = %s""",
                 (hash_password(new_password), user_id),
             )
-            conn.execute("DELETE FROM beeos_session WHERE user_id = %s", (user_id,))
+            conn.execute("DELETE FROM beeos_identity_session WHERE user_id = %s", (user_id,))
             return
     raise AccessError(400, "invalid_password", "原密码有误或账号已锁定")
