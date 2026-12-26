@@ -75,7 +75,6 @@ export function Tasks({ tasks, active, boxes, recent, orderId, choose, selectOrd
   tasks: Task[]; active?: Task; boxes: Box[]; recent: OrderReport[]; orderId?: string
   choose:(t?:Task)=>void; selectOrder:(r:Summary)=>void; compose?:()=>void
 }) {
-  const [tab,setTab] = useState(0)
   const [search,setSearch] = useState('')
   const [filter,setFilter] = useState('')
   const filtered = tasks.filter(t => (!filter || t.state === filter) &&
@@ -106,32 +105,27 @@ export function Tasks({ tasks, active, boxes, recent, orderId, choose, selectOrd
       <h2><ClipboardList/>任务管理</h2>
       {compose && <button className="action" onClick={compose}><Plus size={16}/>提交任务</button>}
     </div>
-    <Tabs options={['任务列表','任务子项','履约单']} current={tab} onChange={setTab}/>
-    {tab === 0 && <>
-      <div className="search-row">
-        <label><Search size={16}/><input aria-label="搜索任务" placeholder="搜索任务名称或编号" value={search}
-          onChange={e=>setSearch(e.target.value)}/>{search && <button className="tool" title="清空" onClick={()=>setSearch('')}><X/></button>}</label>
-        <label className={'select-icon' + (filter ? ' active' : '')} title="筛选任务">
-          <Filter size={16}/><select aria-label="筛选任务" value={filter} onChange={e=>setFilter(e.target.value)}>
-            <option value="">全部任务</option>
-            {Object.entries(taskStates).map(([state,[label]])=><option key={state} value={state}>{label}</option>)}
-          </select>
-        </label>
-      </div>
-      <div className="list-scroll" key={search + filter}>
-        {filtered.map(t => <button key={t.task_id} className="task-row" aria-pressed={t === active}
-          title={[t.label,t.ref,t.task_id].filter(Boolean).join(' · ')} onClick={()=>choose(t === active ? undefined : t)}>
-          <i className={'dot ' + taskStates[t.state][1]} aria-hidden="true"/>
-          <span className="task-text">{t.label || t.ref}</span>
-          <span className="task-meta"><Boxes size={13}/>{t.boxes.length} 个 BeeBox · {taskStates[t.state][0]} <time>{dateTime(t.at)}</time></span>
-        </button>)}
-        {!filtered.length && <Empty text={tasks.length ? '没有匹配的任务' : '暂无任务'}/>}
-      </div>
-    </>}
-    {tab !== 0 && active && <div className="filter-tag"><span>{active.label || active.ref}</span>
-      <button className="tool" title="取消任务选择" onClick={()=>choose()}><X/></button></div>}
-    {tab === 1 && <div className="list-scroll">
-      {active ? <>
+    <div className="search-row">
+      <label><Search size={16}/><input aria-label="搜索任务" placeholder="搜索任务名称或编号" value={search}
+        onChange={e=>setSearch(e.target.value)}/>{search && <button className="tool" title="清空" onClick={()=>setSearch('')}><X/></button>}</label>
+      <label className={'select-icon' + (filter ? ' active' : '')} title="筛选任务">
+        <Filter size={16}/><select aria-label="筛选任务" value={filter} onChange={e=>setFilter(e.target.value)}>
+          <option value="">全部任务</option>
+          {Object.entries(taskStates).map(([state,[label]])=><option key={state} value={state}>{label}</option>)}
+        </select>
+      </label>
+    </div>
+    <div className="list-scroll" key={search + filter}>
+      {filtered.map(t => <button key={t.task_id} className="task-row" aria-pressed={t === active}
+        title={[t.label,t.ref,t.task_id].filter(Boolean).join(' · ')} onClick={()=>choose(t === active ? undefined : t)}>
+        <i className={'dot ' + taskStates[t.state][1]} aria-hidden="true"/>
+        <span className="task-text">{t.label || t.ref}</span>
+        <span className="task-meta"><Boxes size={13}/>{t.boxes.length} 个 BeeBox · {taskStates[t.state][0]} <time>{dateTime(t.at)}</time></span>
+      </button>)}
+      {!filtered.length && <Empty text={tasks.length ? '没有匹配的任务' : '暂无任务'}/>}
+      {active && <div className="task-detail">
+        <div className="filter-tag"><span>任务详情 · {active.label || active.ref}</span>
+          <button className="tool" title="取消任务选择" onClick={()=>choose()}><X/></button></div>
         <div className="list-caption">任务子项 · {active.items?.length || 0}</div>
         {(active.items || []).map(item => {
           const box = boxes.find(b => b.box_id === item.beebox_id)
@@ -148,33 +142,31 @@ export function Tasks({ tasks, active, boxes, recent, orderId, choose, selectOrd
           </div>
         })}
         {!(active.items?.length) && <Empty text="当前任务暂无任务子项记录"/>}
-      </> : <Empty text="尚未选择任务"/>}
-    </div>}
-    {tab === 2 && <div className="list-scroll">
-      <div className="list-caption">最近履约</div>
-      {[...orders.values()].sort((a,b)=>b.created_at.localeCompare(a.created_at)).map(r=>{
-        const box = boxes.find(b=>b.box_id===r.box_id)
-        const task = taskForOrder(tasks,r)
-        const item = task?.items?.find(i => i.task_item_id === r.task_item_id)
-          ?? task?.items?.find(i => i.item_key === r.item_key && i.beebox_id === r.box_id)
-          ?? task?.items?.find(i => i.beebox_id === r.box_id)
-        const taskLabel = task?.label || r.subject_ref || '未识别任务'
-        const taskMeta = [task?.ref || r.subject_ref, task?.kind || r.subject_kind].filter(Boolean).join(' · ')
-        const itemLabel = item?.item_name || item?.item_key || r.item_key || '—'
-        return box && <button key={r.order_id} className="order-row" aria-pressed={orderId===r.order_id}
-          onClick={()=>selectOrder(r)} title={r.order_id}>
-          <div className="order-head">
-            <strong>{taskLabel}</strong><Badge {...r}/>
-          </div>
-          <div className="order-facts">
-            <small><b>任务</b><span>{taskMeta || '—'}</span></small>
-            <small><b>子项</b><span>{itemLabel}{item?.item_key && item.item_key !== itemLabel ? ' · ' + item.item_key : ''}</span></small>
-            <small><b>履约单</b><span>{boxName(box)} · {r.order_id.slice(0,8)} · {dateTime(r.created_at)}</span></small>
-          </div>
-        </button>
-      })}
-      {!orders.size && <Empty text="暂无履约单"/>}
-    </div>}
+        <div className="list-caption">履约单 · {[...orders.values()].length}</div>
+        {[...orders.values()].sort((a,b)=>b.created_at.localeCompare(a.created_at)).map(r=>{
+          const box = boxes.find(b=>b.box_id===r.box_id)
+          const task = taskForOrder(tasks,r)
+          const item = task?.items?.find(i => i.task_item_id === r.task_item_id)
+            ?? task?.items?.find(i => i.item_key === r.item_key && i.beebox_id === r.box_id)
+            ?? task?.items?.find(i => i.beebox_id === r.box_id)
+          const taskLabel = task?.label || r.subject_ref || '未识别任务'
+          const taskMeta = [task?.ref || r.subject_ref, task?.kind || r.subject_kind].filter(Boolean).join(' · ')
+          const itemLabel = item?.item_name || item?.item_key || r.item_key || '—'
+          return box && <button key={r.order_id} className="order-row" aria-pressed={orderId===r.order_id}
+            onClick={()=>selectOrder(r)} title={r.order_id}>
+            <div className="order-head">
+              <strong>{taskLabel}</strong><Badge {...r}/>
+            </div>
+            <div className="order-facts">
+              <small><b>任务</b><span>{taskMeta || '—'}</span></small>
+              <small><b>子项</b><span>{itemLabel}{item?.item_key && item.item_key !== itemLabel ? ' · ' + item.item_key : ''}</span></small>
+              <small><b>履约单</b><span>{boxName(box)} · {r.order_id.slice(0,8)} · {dateTime(r.created_at)}</span></small>
+            </div>
+          </button>
+        })}
+        {!orders.size && <Empty text="当前任务暂无履约单"/>}
+      </div>}
+    </div>
   </section>
 }
 

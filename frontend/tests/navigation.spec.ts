@@ -50,7 +50,7 @@ async function withTasks(page: Page) {
   return data
 }
 
-test('task items tab lists the selected task items', async ({ page }) => {
+test('selected task details show its items and fulfillment orders', async ({ page }) => {
   const data = await withTasks(page)
   const target = data.tasks.find(t => t.ref === 'warehouse')!
   target.items = [{
@@ -62,14 +62,13 @@ test('task items tab lists the selected task items', async ({ page }) => {
   }]
   await page.goto('/')
   await page.locator('.task-row').filter({ hasText: '库区管理' }).click()
-  await page.getByRole('tab', { name: '任务子项' }).click()
-  await expect(page.locator('.item-row')).toHaveCount(1)
-  await expect(page.locator('.item-row')).toContainText('库区管理任务子项')
-  await expect(page.locator('.item-row')).toContainText('分析盒')
-  await expect(page.locator('.item-row')).toContainText('已完成')
-  await expect(page.locator('.list-caption')).toContainText('任务子项 · 1')
-  await page.getByRole('tab', { name: '履约单' }).click()
-  const order = page.locator('.order-row')
+  const detail = page.locator('.task-detail')
+  await expect(detail.locator('.item-row')).toHaveCount(1)
+  await expect(detail.locator('.item-row')).toContainText('库区管理任务子项')
+  await expect(detail.locator('.item-row')).toContainText('分析盒')
+  await expect(detail.locator('.item-row')).toContainText('已完成')
+  await expect(detail.locator('.list-caption').nth(0)).toContainText('任务子项 · 1')
+  const order = detail.locator('.order-row')
   await expect(order).toHaveCount(1)
   await expect(order).toContainText('库区管理')
   await expect(order).toContainText('warehouse · requirement')
@@ -163,7 +162,6 @@ test('task filters and shared URLs keep a historical order separate from the lat
   await expect(math).toContainText('未通过')
   await expect(page.locator('.order-header')).toContainText('未通过')
   await expect(page.locator('.access-log .source')).toHaveText(['错题复习'])
-  await page.getByRole('tab', { name: '履约单' }).click()
   await expect(page.locator('.order-row')).toHaveCount(1)
   await page.getByRole('button', { name: '返回任务总览' }).click()
   await expect(page.locator('.topo-box')).toHaveCount(data.boxes.length)

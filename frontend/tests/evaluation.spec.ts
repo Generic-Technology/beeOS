@@ -111,7 +111,7 @@ test('four regions keep separate scroll positions and selections across polling'
   await expect(page.locator('.access-log')).toContainText('actor-2')
   await expect(page.getByRole('tab', { name: '操作记录' })).toHaveAttribute('aria-selected', 'true')
   await expect(panel).toHaveJSProperty('scrollTop', 180)
-  await expect(page.getByRole('tab', { name: '任务列表' })).toBeInViewport()
+  await expect(page.getByRole('region', { name: '任务管理' })).toBeInViewport()
   expect(await page.evaluate(() => window.scrollY)).toBe(0)
 })
 
