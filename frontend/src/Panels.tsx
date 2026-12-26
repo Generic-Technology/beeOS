@@ -117,63 +117,87 @@ export function Tasks({ tasks, active, boxes, recent, orderId, choose, selectOrd
     </div>
     <div className="list-scroll" key={search + filter}>
       {filtered.map(t => {
-        const summary = <>
+        if (t !== active) return <button key={t.task_id} className="task-row" aria-pressed={false}
+          title={[t.label,t.ref,t.task_id].filter(Boolean).join(' · ')} onClick={()=>choose(t)}>
           <i className={'dot ' + taskStates[t.state][1]} aria-hidden="true"/>
           <span className="task-text">{t.label || t.ref}</span>
-          <span className="task-meta"><Boxes size={13}/>{t.boxes.length} 个 BeeBox · {t.items?.length || 0} 个子任务 · {taskStates[t.state][0]} <time>{dateTime(t.at)}</time></span>
-        </>
-        if (t !== active) return <button key={t.task_id} className="task-row" aria-pressed={false}
-          title={[t.label,t.ref,t.task_id].filter(Boolean).join(' · ')} onClick={()=>choose(t)}>{summary}</button>
+          <span className="task-meta"><Boxes size={13}/>{t.boxes.length} 个 BeeBox · {t.items?.length || 0} 个子任务 · {t.order_count || 0} 个履约单 · {taskStates[t.state][0]} <time>{dateTime(t.at)}</time></span>
+        </button>
 
         const taskOrders = [...orders.values()]
           .filter(order => order.task_id === t.task_id || taskForOrder(tasks, order)?.task_id === t.task_id)
           .sort((a,b)=>b.created_at.localeCompare(a.created_at))
+        const taskItems = active?.items || []
+        const ordersByItem = new Map<string, Summary[]>()
+        const ungroupedOrders: Summary[] = []
+        const itemForOrder = (order: Summary) => {
+          const exact = order.task_item_id && taskItems.find(item => item.task_item_id === order.task_item_id)
+          if (exact) return exact
+          const keyed = order.item_key && taskItems.find(item => item.item_key === order.item_key && item.beebox_id === order.box_id)
+          if (keyed) return keyed
+          const sameBox = taskItems.filter(item => item.beebox_id === order.box_id)
+          return !order.task_item_id && !order.item_key && sameBox.length === 1 ? sameBox[0] : undefined
+        }
+        for (const order of taskOrders) {
+          const item = itemForOrder(order)
+          if (!item) {
+            ungroupedOrders.push(order)
+            continue
+          }
+          ordersByItem.set(item.task_item_id, [...(ordersByItem.get(item.task_item_id) || []), order])
+        }
+        const renderOrder = (r: Summary) => {
+          const box = boxes.find(b => b.box_id === r.box_id)
+          const name = box ? boxName(box) : r.box_id
+          return <button key={r.order_id} className="order-row relation-row relation-order" aria-pressed={orderId===r.order_id}
+            onClick={()=>selectOrder(r)} title={r.order_id}>
+            <div className="relation-line">
+              <span className="relation-kind">履约单</span>
+              <strong>{name}</strong>
+              <Badge {...r}/>
+            </div>
+            <div className="item-meta"><span>{r.order_id.slice(0,8)}</span><time>{dateTime(r.created_at)}</time></div>
+          </button>
+        }
         return <article key={t.task_id} className="task-card" aria-label={`任务详情 ${t.label || t.ref}`}>
           <div className="task-card-summary">
             <button className="task-row" aria-pressed={true}
-              title={[t.label,t.ref,t.task_id].filter(Boolean).join(' · ')} onClick={()=>choose()}>{summary}</button>
+              title={[t.label,t.ref,t.task_id].filter(Boolean).join(' · ')} onClick={()=>choose()}>
+              <i className={'dot ' + taskStates[t.state][1]} aria-hidden="true"/>
+              <span className="task-text">{t.label || t.ref}</span>
+              <span className="task-meta"><Boxes size={13}/>{t.boxes.length} 个 BeeBox · {taskItems.length} 个子任务 · {taskOrders.length} 个履约单 · {taskStates[t.state][0]} <time>{dateTime(t.at)}</time></span>
+            </button>
             <button className="tool task-card-close" title="取消任务选择" aria-label="取消任务选择" onClick={()=>choose()}><X/></button>
           </div>
           <div className="task-detail task-card-detail">
-            <section className="task-section" data-kind="items">
-              <div className="list-caption"><span>子任务</span><b>{active.items?.length || 0}</b></div>
-              {(active.items || []).map(item => {
+            <section className="task-section" data-kind="items" aria-label="履约链路">
+              <div className="list-caption relation-caption"><strong>履约链路</strong><span>{taskItems.length} 个子任务 · {taskOrders.length} 个履约单</span></div>
+              <div className="task-chain">
+              {taskItems.map(item => {
                 const box = boxes.find(b => b.box_id === item.beebox_id)
                 const meta = [
                   item.item_key,
                   item.item_type && item.item_type !== item.item_key ? item.item_type : '',
                   box ? boxName(box) : item.beebox_id,
                 ].filter(Boolean).join(' · ')
-                return <div key={item.task_item_id} className="item-row" title={item.task_item_id}>
-                  <div className="item-head"><strong>{item.item_name || item.item_key}</strong>
+                return <div key={item.task_item_id} className="task-chain-group">
+                  <div className="item-row relation-row relation-subtask" title={item.task_item_id}>
+                    <div className="relation-line"><span className="relation-kind">子任务</span><strong>{item.item_name || item.item_key}</strong>
                     <span className={'badge ' + tone(item.item_status)}><i className="dot"/>{itemStateText(item.item_status)}</span></div>
-                  <div className="item-meta"><span>{meta}</span><time>{dateTime(item.finished_at || item.updated_at || item.created_at)}</time></div>
+                    <div className="item-meta"><span>{meta}</span><time>{dateTime(item.finished_at || item.updated_at || item.created_at)}</time></div>
+                  </div>
+                  <div className="task-chain-orders">
+                    {(ordersByItem.get(item.task_item_id) || []).map(renderOrder)}
+                    {!(ordersByItem.get(item.task_item_id)?.length) && <div className="relation-empty">暂无履约单</div>}
+                  </div>
                 </div>
               })}
-              {!(active.items?.length) && <Empty text="当前任务暂无子任务记录"/>}
-            </section>
-            <section className="task-section" data-kind="orders">
-              <div className="list-caption"><span>履约单</span><b>{taskOrders.length}</b></div>
-              {taskOrders.map(r=>{
-                const box = boxes.find(b=>b.box_id===r.box_id)
-                const task = taskForOrder(tasks,r)
-                const item = task?.items?.find(i => i.task_item_id === r.task_item_id)
-                  ?? task?.items?.find(i => i.item_key === r.item_key && i.beebox_id === r.box_id)
-                  ?? task?.items?.find(i => i.beebox_id === r.box_id)
-                const taskLabel = task?.label || r.subject_ref || '未识别任务'
-                const taskMeta = [task?.ref || r.subject_ref, task?.kind || r.subject_kind].filter(Boolean).join(' · ')
-                const itemLabel = item?.item_name || item?.item_key || r.item_key || '—'
-                return box && <button key={r.order_id} className="order-row" aria-pressed={orderId===r.order_id}
-                  onClick={()=>selectOrder(r)} title={r.order_id}>
-                  <div className="order-head"><strong>{taskLabel}</strong><Badge {...r}/></div>
-                  <div className="order-facts">
-                    <span><b>任务</b>{taskMeta || '—'}</span>
-                    <span><b>子任务</b>{itemLabel}{item?.item_key && item.item_key !== itemLabel ? ' · ' + item.item_key : ''}</span>
-                    <span><b>履约单</b>{boxName(box)} · {r.order_id.slice(0,8)} · {dateTime(r.created_at)}</span>
-                  </div>
-                </button>
-              })}
-              {!taskOrders.length && <Empty text="当前任务暂无履约单"/>}
+              {ungroupedOrders.length > 0 && <div className="task-chain-group task-chain-unlinked">
+                <div className="relation-unlinked-label">未关联子任务</div>
+                <div className="task-chain-orders">{ungroupedOrders.map(renderOrder)}</div>
+              </div>}
+              {!taskItems.length && !taskOrders.length && <Empty text="当前任务暂无履约链路"/>}
+              </div>
             </section>
           </div>
         </article>
