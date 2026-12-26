@@ -109,14 +109,30 @@ time,.sync,.donut { font-variant-numeric: tabular-nums }
 .task-row[aria-pressed=true],.order-row[aria-pressed=true],.drawer>button[aria-pressed=true] {
   background:var(--active); box-shadow:inset 3px 0 var(--brand); color:#08695c;
 }
-.task-card { background:#fff; border-bottom:1px solid var(--line); overflow:hidden }
+.task-card { margin:8px 10px 12px; background:#fff; border:1px solid var(--border); border-radius:8px; overflow:hidden; box-shadow:0 1px 2px #2738440a }
 .task-card-summary { position:relative; background:var(--active); box-shadow:inset 3px 0 var(--brand) }
 .task-card-summary .task-row { border-bottom:0; background:transparent; padding-right:42px; box-shadow:none; color:#08695c }
 .task-card-close { position:absolute; right:8px; top:50%; z-index:1; transform:translateY(-50%) }
 .task-card .task-detail { border-top:1px solid var(--line) }
-.task-card .list-caption { padding:12px 18px 0 28px; font-weight:600; color:#627582 }
-.task-card .item-row,.task-card .order-row { padding-left:28px; padding-right:18px }
+.task-card-detail { padding:4px 0 6px; position:relative }
+.task-card-detail::before { content:''; position:absolute; left:18px; top:18px; bottom:18px; border-left:1px solid #cfe1df }
+.task-section { position:relative; padding:0 0 3px }
+.task-section + .task-section { border-top:1px solid #edf2f2 }
+.task-card .list-caption { display:flex; align-items:center; gap:6px; padding:9px 16px 4px 30px; font-weight:600; color:#627582 }
+.task-card .list-caption b { min-width:18px; padding:1px 5px; border-radius:10px; background:#eff4f4; color:var(--brand); text-align:center; font-size:11px }
+.task-card .item-row,.task-card .order-row { margin:0; padding:8px 16px 9px 30px; border-bottom:0; background:transparent }
+.task-card .item-row:hover,.task-card .order-row:hover { background:#f7fbfb }
 .task-card .item-row:last-child,.task-card .order-row:last-child { border-bottom:0 }
+.item-head,.item-meta { display:flex; align-items:center; justify-content:space-between; gap:8px; min-width:0 }
+.item-head strong { font-weight:550; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.item-meta { margin-top:4px; color:var(--muted); font-size:11px }
+.item-meta>span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.item-meta time { flex:none; white-space:nowrap }
+.task-card .order-head { gap:8px }
+.task-card .order-head strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:550 }
+.task-card .order-facts { display:flex; flex-wrap:wrap; gap:3px 10px; margin-top:4px; font-size:11px; color:var(--muted) }
+.task-card .order-facts span { display:inline-flex; gap:3px; white-space:nowrap; overflow:visible; text-overflow:clip }
+.task-card .order-facts b { width:auto; color:#8a9aa4; font-weight:500 }
 .list-caption { padding:12px 18px 0; color:var(--muted); font-size:12px }
 .filter-tag { padding:4px 15px; justify-content:space-between; background:var(--active); color:var(--brand); font-size:13px }
 .filter-tag span,.access-line>span { text-overflow:ellipsis; white-space:nowrap; overflow:hidden }
