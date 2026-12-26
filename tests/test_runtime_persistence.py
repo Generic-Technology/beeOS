@@ -271,8 +271,7 @@ def test_inline_threshold_and_large_content_go_to_cas(tmp_path):
         unpack_json_value(ref, None)
 
 
-def test_organization_upgrade_preserves_legacy_rows_and_retry_keys(clean_db):
-    """从已有任务和幂等键的独立旧表升级，验证数据原样保留。"""
+def test_organization_upgrade_preserves_legacy_rows(clean_db):
     with clean_db.transaction() as conn:
         conn.execute("CREATE SCHEMA org_upgrade_check")
         conn.execute("SET LOCAL search_path = org_upgrade_check")
@@ -286,14 +285,10 @@ def test_organization_upgrade_preserves_legacy_rows_and_retry_keys(clean_db):
             "VALUES (%s, 'sample', 'human', 'sample', 'job', 'example', 'content', now(), now())",
             (task_id,),
         )
-        conn.execute(
-            "INSERT INTO beeos_intake_request (key_digest, task_id) VALUES ('old', %s)",
-            (task_id,),
-        )
         conn.execute(migrations[4])
         row = conn.execute(
             "SELECT task_id, organization_id, creator_type, creator_id FROM beeos_task "
-            "JOIN beeos_intake_request USING (task_id) WHERE key_digest = 'old'"
+            "WHERE task_id = %s", (task_id,)
         ).fetchone()
         assert row == {
             "task_id": task_id,
@@ -304,37 +299,66 @@ def test_organization_upgrade_preserves_legacy_rows_and_retry_keys(clean_db):
         conn.execute("DROP SCHEMA org_upgrade_check CASCADE")
 
 
-def test_task_key_upgrade_preserves_aliases_and_unkeyed_tasks(clean_db):  # noqa: F811
+def test_task_key_upgrade_preserves_unkeyed_tasks(clean_db):  # noqa: F811
     with clean_db.transaction() as conn:
         conn.execute("CREATE SCHEMA task_key_upgrade")
         conn.execute("SET LOCAL search_path = task_key_upgrade")
         migrations = {m.version: m.sql for m in discover_migrations()}
         for version in range(1, 6):
             conn.execute(migrations[version])
-        keyed, unkeyed = uuid.uuid4(), uuid.uuid4()
+        unkeyed = uuid.uuid4()
         conn.execute(
             "INSERT INTO beeos_task (task_id, task_type, biz_source, biz_type, biz_id, "
             "task_name, task_content, created_at, updated_at) VALUES "
             "(%s, 'sample', 'human', 'sample', 'one', 'name', 'content', now(), now()), "
             "(%s, 'sample', 'human', 'sample', 'two', 'name', 'content', now(), now())",
-            (keyed, unkeyed),
-        )
-        conn.execute(
-            "INSERT INTO beeos_intake_request (key_digest, task_id, created_at) VALUES "
-            "('c', %s, now()), ('b', %s, now()), ('a', %s, now() + interval '1 second')",
-            (keyed, keyed, keyed),
+            (uuid.uuid4(), unkeyed),
         )
         conn.execute(migrations[6])
         assert conn.execute(
             "SELECT task_id, idempotency_key FROM beeos_task ORDER BY biz_id"
         ).fetchall() == [
-            {"task_id": keyed, "idempotency_key": "b"},
+            {"task_id": conn.execute(
+                "SELECT task_id FROM beeos_task WHERE biz_id = 'one'"
+            ).fetchone()["task_id"], "idempotency_key": None},
             {"task_id": unkeyed, "idempotency_key": None},
         ]
-        assert conn.execute("SELECT count(*) AS n FROM beeos_intake_request").fetchone()["n"] == 3
-        with pytest.raises(psycopg.errors.UniqueViolation), conn.transaction():
-            conn.execute("UPDATE beeos_task SET idempotency_key = 'b' WHERE task_id = %s", (unkeyed,))
         conn.execute("DROP SCHEMA task_key_upgrade CASCADE")
+
+
+def test_retire_intake_request_requires_empty_table(clean_db):  # noqa: F811
+    with clean_db.transaction() as conn:
+        conn.execute("CREATE SCHEMA retire_intake")
+        conn.execute("SET LOCAL search_path = retire_intake")
+        migrations = {m.version: m.sql for m in discover_migrations()}
+        for version in range(1, 7):
+            conn.execute(migrations[version])
+        conn.execute(migrations[7])
+        assert conn.execute(
+            "SELECT to_regclass('retire_intake.beeos_intake_request') AS table_name"
+        ).fetchone()["table_name"] is None
+        conn.execute("DROP SCHEMA retire_intake CASCADE")
+
+    with clean_db.transaction() as conn:
+        conn.execute("CREATE SCHEMA retire_intake_block")
+        conn.execute("SET LOCAL search_path = retire_intake_block")
+        migrations = {m.version: m.sql for m in discover_migrations()}
+        for version in range(1, 7):
+            conn.execute(migrations[version])
+        task_id = uuid.uuid4()
+        conn.execute(
+            "INSERT INTO beeos_task (task_id, task_type, biz_source, biz_type, biz_id, "
+            "task_name, task_content, created_at, updated_at) VALUES "
+            "(%s, 'sample', 'human', 'sample', 'old', 'name', 'content', now(), now())",
+            (task_id,),
+        )
+        conn.execute(
+            "INSERT INTO beeos_intake_request (key_digest, task_id) VALUES "
+            "('old', %s)", (task_id,)
+        )
+        with pytest.raises(psycopg.errors.RaiseException, match="must be empty"), conn.transaction():
+            conn.execute(migrations[7])
+        conn.execute("DROP SCHEMA retire_intake_block CASCADE")
 
 
 def test_retire_m1_refuses_unrelated_tables(clean_db):

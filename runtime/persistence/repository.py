@@ -194,25 +194,6 @@ class RuntimeRepository:
     # 受理：一次事务写入任务 + 子项 + 履约单
     # ------------------------------------------------------------------
 
-    @staticmethod
-    def _bind_request(conn: Any, key_digest: str | None, task_id: uuid_module.UUID) -> None:
-        """首个事务认领幂等键。竞争失败且任务不同，回滚整个受理事务。"""
-        if key_digest is None:
-            return
-        inserted = conn.execute(
-            "INSERT INTO beeos_intake_request (key_digest, task_id) VALUES (%s, %s) "
-            "ON CONFLICT (key_digest) DO NOTHING RETURNING task_id",
-            (key_digest, task_id),
-        ).fetchone()
-        if inserted is None:
-            # 独立语句可读到 ON CONFLICT 所等待的并发事务提交的行。
-            existing = conn.execute(
-                "SELECT task_id FROM beeos_intake_request WHERE key_digest = %s",
-                (key_digest,),
-            ).fetchone()
-            if existing is None or existing["task_id"] != task_id:
-                raise StateConflict("幂等键已绑定其他任务")
-
     def _replay_intake(
         self,
         conn: Any,
@@ -238,8 +219,11 @@ class RuntimeRepository:
                 # 旧记录没有可验证的主体和摘要，不能由重新提交来推定归属。
                 raise StateConflict("业务申请号或幂等键与既有请求冲突")
         tid = existing["task_id"]
-        if key_digest is not None and existing["idempotency_key"] is None:
-            # 和新建任务保持相同的加锁顺序，先写任务再绑定关联表，避免并发抢键时死锁。
+        stored_key = existing["idempotency_key"]
+        if key_digest is not None and stored_key not in (None, key_digest):
+            raise StateConflict("幂等键与既有任务冲突")
+        if key_digest is not None and stored_key is None:
+            # 首次提交未带键时，后续重试可以补上唯一的任务幂等键。
             try:
                 updated = conn.execute(
                     f"UPDATE {_TASK_TABLE} SET idempotency_key = %s "
@@ -251,7 +235,8 @@ class RuntimeRepository:
                     raise
                 raise StateConflict("幂等键已绑定其他任务") from None
             existing = updated or self.get_task(tid, conn=conn)
-        self._bind_request(conn, key_digest, tid)
+            if existing["idempotency_key"] != key_digest:
+                raise StateConflict("幂等键与既有任务冲突")
         return {
             "created": False,
             "task": existing,
@@ -260,7 +245,7 @@ class RuntimeRepository:
         }
 
     def replay_intake(
-        self, task: dict[str, Any], key_digest: str | None, legacy_digest: str | None = None
+        self, task: dict[str, Any], key_digest: str | None
     ) -> dict[str, Any] | None:
         """在解析当前盒子版本、写入对象存储之前查找已受理的外部请求。"""
         with self.database.transaction() as conn:
@@ -268,23 +253,30 @@ class RuntimeRepository:
                 f"SELECT * FROM {_TASK_TABLE} "
                 "WHERE organization_id IS NOT DISTINCT FROM %(organization_id)s "
                 "AND ((biz_source = %(biz_source)s AND biz_type = %(biz_type)s AND biz_id = %(biz_id)s) "
-                "OR idempotency_key IN (%(key)s, %(legacy)s) "
-                "OR task_id IN (SELECT task_id FROM beeos_intake_request "
-                "WHERE key_digest IN (%(key)s, %(legacy)s)))",
+                "OR idempotency_key = %(key)s)",
                 {
                     "organization_id": task.get("organization_id"),
                     "biz_source": task["biz_source"],
                     "biz_type": task["biz_type"],
                     "biz_id": task["biz_id"],
                     "key": key_digest,
-                    "legacy": legacy_digest,
                 },
             ).fetchall()
             if not existing:
+                if key_digest is not None:
+                    key_owner = conn.execute(
+                        f"SELECT task_id FROM {_TASK_TABLE} "
+                        "WHERE idempotency_key = %(key)s LIMIT 1",
+                        {"key": key_digest},
+                    ).fetchone()
+                    if key_owner is not None:
+                        raise StateConflict("幂等键与既有任务冲突")
                 return None
             if len(existing) != 1:
                 raise StateConflict("幂等键已绑定其他任务")
-            return self._replay_intake(conn, existing[0], task, key_digest)
+            return self._replay_intake(
+                conn, existing[0], task, key_digest
+            )
 
     def accept_task(
         self,
@@ -351,8 +343,6 @@ class RuntimeRepository:
                 if existing_task is None:
                     raise StateConflict("业务申请号或幂等键与既有请求冲突")
                 return self._replay_intake(c, existing_task, task, key_digest)
-
-            self._bind_request(c, key_digest, task_id)
             item_rows: list[dict[str, Any]] = []
             for item in items:
                 item_rows.append(

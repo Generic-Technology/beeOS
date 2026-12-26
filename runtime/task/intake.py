@@ -295,25 +295,25 @@ def intake_task(
     if task["creator_type"] not in (None, "user", "agent", "system"):
         raise IntakeError("creator_type 只能是 user / agent / system")
 
-    key_digest = legacy_digest = None
+    key_digest = None
     if request_scope is not None:
         request_scope = _require_text("request_scope", request_scope)
     if idempotency_key is not None:
         if request_scope is None:
             raise IntakeError("幂等键必须绑定已认证的请求作用域")
         key = _require_text("idempotency_key", idempotency_key)
-        key_digest = _digest([request_scope, key])
-        if organization_id is not None:
-            # 补录组织后仍识别旧键。只在同一组织内查找，新的键包含显式组织。
-            legacy_digest = key_digest
-            key_digest = _digest([task["organization_id"], request_scope, key])
+        key_digest = _digest(
+            [organization_id, request_scope, key]
+            if organization_id is not None
+            else [request_scope, key]
+        )
     if request_scope is not None:
         # 摘要只涵盖调用方指定的版本。相同请求在盒子升级后仍可取回原单。
         task["task_ext_json"] = {
             "request_scope": request_scope,
             "request_hash": _digest([fields, normalized]),
         }
-        replay = resources.repository.replay_intake(task, key_digest, legacy_digest)
+        replay = resources.repository.replay_intake(task, key_digest)
         if replay is not None:
             return replay
 

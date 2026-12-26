@@ -121,12 +121,10 @@ def test_retry_key_stays_bound_after_assigning_organization(service):
             "WHERE task_id=%s",
             (original["task"]["task_id"],),
         )
+    changed = service.intake_direct(**{**request, **OWNER, "biz_id": "different"})
+    assert changed["task"]["task_id"] != original["task"]["task_id"]
     with pytest.raises(StateConflict):
-        service.intake_direct(**{**request, **OWNER, "biz_id": "different"})
-    retry = service.intake_direct(**request, **OWNER)
-    assert not retry["created"]
-    assert retry["task"]["task_id"] == original["task"]["task_id"]
-    assert retry["task"]["idempotency_key"] == original["task"]["idempotency_key"]
+        service.intake_direct(**request, **OWNER)
 
 
 def test_internal_call_cannot_replay_another_creator(service):

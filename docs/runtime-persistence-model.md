@@ -1,6 +1,6 @@
 # Runtime 持久化模型设计
 
-> 任务、子项、履约单、过程记录、结果记录保存在 PostgreSQL 五张业务表中。辅助表 `beeos_intake_request` 保存显式幂等键与任务的关联。
+> 任务、子项、履约单、过程记录、结果记录保存在 PostgreSQL 五张业务表中。任务表的 `idempotency_key` 保存显式请求的幂等摘要。
 > `RuntimeService` 提供统一入口，持久化层负责迁移、事务、互斥与查询。
 > `ExecutionContext` 只在执行期间存在。接管同一张履约单时，Runtime 根据 `order_id` 和已持久化的记录恢复执行。
 > `GET /api/orders/{order_id}` 返回原始状态与记录，`GET /api/orders/{order_id}/report` 返回聚合后的履约报告。
@@ -431,25 +431,19 @@ Human、Agent 和 System 均可发起任务。创建时无需指定 BeeBox、作
 - **业务申请号** 在组织内按 `(biz_source, biz_type, biz_id)` 判重，包括逻辑删除的任务。不同组织可以使用相同申请号。同一组织的不同创建人提交同一申请号时返回冲突。未指定组织和作用域的内部调用仍可重投同类未归属任务。
 - **接入请求** 由 Access 提供 `request_scope`，包含组织、主体和提交动作。直投和计划提交共享作用域。任务字段和规范化的子项列表共同生成 `request_hash`，其中包括投料、依赖、交接、目标盒子和显式指定的版本。未指定的版本不随盒子升级改变请求摘要。`execute` 仅控制首次受理后的执行，重投不会重新执行。
 - **重投判定** 先查业务申请号和可选的显式幂等键。作用域和请求摘要均匹配时，返回原任务与当前履约状态。内容不同、主体不同、任务已逻辑删除或历史任务缺少可验证的归属时，接入请求返回 `StateConflict`。
-- **显式幂等键** 仅用于提交。未提供时由业务申请号判重。提供 `Idempotency-Key` 时，Runtime 对组织、作用域和键的组合计算 SHA-256 摘要。无组织调用沿用原先的作用域与键摘要。补录组织后的重试会在该组织内兼查旧摘要。同一作用域内，每个键只能关联一个任务。同一请求可以绑定多个重试键。
-- **保存与查询** `beeos_task.idempotency_key` 保留首次绑定的摘要，`beeos_intake_request` 保留全部键与任务的对应关系。查询同时核对业务编号、任务表中的摘要和关联表中的重试键。首次提交未带键时，字段留空。后续请求通过身份和内容校验后可以补绑首个键，不改变任务状态、版本或更新时间。之后的键只追加关联，不覆盖首键。
-- **并发受理** 通过业务唯一索引、任务幂等键唯一索引和关联表主键共同约束。任务、关联、子项与初始履约单在同一数据库事务中提交。并发请求若认领同一幂等键却指向不同任务，后一个事务整体回滚。只有新建成功的一方可以触发执行。
+- **显式幂等键** 仅用于提交。未提供时由业务申请号判重。提供 `Idempotency-Key` 时，Runtime 对组织、作用域和键的组合计算 SHA-256 摘要。一个幂等键只能关联一个任务，一个任务只保留一个幂等键。
+- **保存与查询** `beeos_task.idempotency_key` 保存任务唯一的显式请求幂等摘要。查询核对业务编号和任务表中的摘要。首次提交未带键时，字段留空。后续请求通过身份和内容校验后可以补绑幂等键，不改变任务状态、版本或更新时间。
+- **并发受理** 通过业务唯一索引和任务幂等键唯一索引共同约束。任务、子项与初始履约单在同一数据库事务中提交。并发请求若认领同一幂等键却指向不同任务，后一个事务整体回滚。只有新建成功的一方可以触发执行。
 - **就绪开单**：`pre_item` 全部验收通过前不开单，也不许执行（执行入口有依赖闸兜底）；上游子项验收通过后的同一事务里，把下游就绪子项开出待执行单；`POST /api/tasks/{id}/advance` 可手工触发同一次幂等开单。
 - **盒间接力**：子项 `item_ext_json.handoff = {目标投料字段: 上游 item_key}`，来源必须是它的 `pre_item`，目标字段必须是投料 schema 里的 `ref:` 类型；执行时按目标盒子自己声明的 schema 校验上游子项的已验收产出再接入，缺来源/形状不对/手填与接力同字段冲突都让该履约单失败（`handoff_failed`），不把缺字段的投料往下送。
 
 #### 受理台账迁移
 
-部署前通过 `Database.apply_migrations()` 依次应用 [002 受理键](../runtime/persistence/migrations/002_intake_request.sql)、[003 账号与组织](../runtime/persistence/migrations/003_accounts.sql) 和 [004 任务归属](../runtime/persistence/migrations/004_task_organization.sql)。已执行的迁移文件保持原样。004 保留历史任务及所有重试键，归属字段默认留空。
+部署前通过 `Database.apply_migrations()` 依次应用 [003 账号与组织](../runtime/persistence/migrations/003_accounts.sql) 和 [004 任务归属](../runtime/persistence/migrations/004_task_organization.sql)。已执行的迁移文件保持原样。004 保留历史任务，归属字段默认留空。
 
-[006 任务幂等键](../runtime/persistence/migrations/006_task_idempotency_key.sql) 从关联表回填每个任务最早的键摘要。创建时间相同时，取按 `key_digest` 升序排列的第一条。没有关联的历史任务保持 `NULL`。
+[006 任务幂等键](../runtime/persistence/migrations/006_task_idempotency_key.sql) 为任务增加幂等键摘要。没有幂等键的历史任务保持 `NULL`。[007 迁移](../runtime/persistence/migrations/007_retire_intake_request.sql) 只在旧受理表为空时删除它。
 
 任务列表和单据报告都返回任务的三个归属字段。查询先在数据库中核对组织和整张任务图的盒子范围，再读取子项、凭证和产物。指定 `request_scope` 时还须匹配当前主体。平台管理员可使用 `organization=None` 查询全部组织。只有旧令牌显式启用 `legacy=True` 才会按旧作用域匹配无组织任务，读取连作用域也没有的历史任务还需要 `historical=True` 和跨主体权限。已明确归属的任务始终以组织列为准。
-
-| `beeos_intake_request` 字段 | 约束与用途 |
-| --- | --- |
-| `key_digest` | `text` 主键，保存作用域与显式幂等键的组合摘要 |
-| `task_id` | `uuid` 外键，引用 `beeos_task.task_id`，带索引。物理删除任务时级联删除关联 |
-| `created_at` | `timestamptz`，默认当前事务时间 |
 
 ### 4.2 版本锁定与解析
 
