@@ -109,6 +109,14 @@ time,.sync,.donut { font-variant-numeric: tabular-nums }
 .task-row[aria-pressed=true],.order-row[aria-pressed=true],.drawer>button[aria-pressed=true] {
   background:var(--active); box-shadow:inset 3px 0 var(--brand); color:#08695c;
 }
+.task-card { background:#fff; border-bottom:1px solid var(--line); overflow:hidden }
+.task-card-summary { position:relative; background:var(--active); box-shadow:inset 3px 0 var(--brand) }
+.task-card-summary .task-row { border-bottom:0; background:transparent; padding-right:42px; box-shadow:none; color:#08695c }
+.task-card-close { position:absolute; right:8px; top:50%; z-index:1; transform:translateY(-50%) }
+.task-card .task-detail { border-top:1px solid var(--line) }
+.task-card .list-caption { padding:12px 18px 0 28px; font-weight:600; color:#627582 }
+.task-card .item-row,.task-card .order-row { padding-left:28px; padding-right:18px }
+.task-card .item-row:last-child,.task-card .order-row:last-child { border-bottom:0 }
 .list-caption { padding:12px 18px 0; color:var(--muted); font-size:12px }
 .filter-tag { padding:4px 15px; justify-content:space-between; background:var(--active); color:var(--brand); font-size:13px }
 .filter-tag span,.access-line>span { text-overflow:ellipsis; white-space:nowrap; overflow:hidden }
