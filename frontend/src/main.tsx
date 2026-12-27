@@ -115,13 +115,10 @@ function Workspace({ data, refresh, refreshing, reload }: {data: Dashboard; refr
           </div>
           <div className="canvas">
             <div className="choice-bar">
-              {task && <label className="scope-picker">
-                <span>履约对象</span>
-                <select aria-label="履约对象" value={route.item || ''} onChange={e=>chooseItem(task.items.find(item=>item.task_item_id===e.target.value))}>
-                  <option value="">任务整体</option>
-                  {task.items.map(item=><option key={item.task_item_id} value={item.task_item_id}>{item.item_name || item.item_key}</option>)}
-                </select>
-              </label>}
+              {task && <div className="scope-context" aria-label="当前履约范围">
+                <span>当前范围</span>
+                <strong>{item ? '子任务 · ' + (item.item_name || item.item_key) : '任务整体'}</strong>
+              </div>}
               <button className="secondary" aria-expanded={drawer==='boxes'} onClick={()=>setDrawer(drawer==='boxes'?undefined:'boxes')}>
                 <BoxIcon/>BeeBox <b>{boxes.length}</b><ChevronDown/>
               </button>

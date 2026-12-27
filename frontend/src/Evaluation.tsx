@@ -138,7 +138,7 @@ export default function Evaluation({task,item,box,order,loading,error,refresh,op
       {!order && task && !item && !error && <div className="task-evaluation-summary">
         <div className="scope-title"><strong>{task.label || task.ref}</strong><span className={'badge ' + (task.state === 'done' ? 'good' : task.state === 'failed' ? 'bad' : 'info')}><i className="dot"/>{({done:'已完成',failed:'已失败',cancelled:'已取消',waiting:'等待处理',in_progress:'履约中'} as Record<string,string>)[task.state]}</span></div>
         <small>任务整体 · {task.boxes.length} 个 BeeBox · {task.items.length} 个子任务</small>
-        <p>这里展示任务整体的履约概览。选择中间的子任务后，可查看对应履约单的详细评测。</p>
+        <p>这里展示任务整体的履约概览。选择左侧的子任务后，可查看对应履约单的详细评测。</p>
       </div>}
       {!order && task && item && !error && <div className="task-evaluation-summary">
         <div className="scope-title"><strong>{item.item_name || item.item_key}</strong><span className={'badge ' + (item.item_status === 'completed' ? 'good' : item.item_status === 'failed' ? 'bad' : 'info')}><i className="dot"/>{item.item_status === 'completed' ? '已完成' : item.item_status === 'failed' ? '已失败' : item.item_status || '未开始'}</span></div>

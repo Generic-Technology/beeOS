@@ -161,9 +161,9 @@ time,.sync,.donut { font-variant-numeric: tabular-nums }
 .fulfillment.maximized { position:fixed; inset:8px; z-index:8; box-shadow:0 0 0 10px #dce5e9 }
 .canvas { position:relative; flex:1; min-height:0; display:flex; flex-direction:column; background:#fbfdfd }
 .choice-bar { padding:12px 14px 2px; justify-content:space-between; z-index:1 }
-.scope-picker { display:flex; align-items:center; gap:7px; height:30px; padding:0 9px; border:1px solid var(--border); border-radius:6px; color:var(--muted); background:#fff; font-size:12px }
-.scope-picker span { white-space:nowrap }
-.scope-picker select { min-width:100px; max-width:240px; border:0; background:transparent; color:#304955; font-weight:550; outline:none }
+.scope-context { display:flex; align-items:center; gap:8px; min-width:0; height:30px; padding:0 9px; border:1px solid var(--border); border-radius:6px; color:var(--muted); background:#fff; font-size:12px }
+.scope-context span { white-space:nowrap }
+.scope-context strong { min-width:0; max-width:300px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#304955; font-weight:550 }
 .choice-bar .secondary { font-size:12px; gap:7px; height:30px; padding:0 9px; box-shadow:0 1px 2px #27384409 }
 .choice-bar svg:first-child { color:var(--brand) }
 .choice-bar b { font-weight:500; color:var(--muted) }

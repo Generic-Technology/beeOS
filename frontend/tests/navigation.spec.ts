@@ -73,9 +73,10 @@ test('selected task details show its items and task-scoped fulfillment view', as
   await expect(detail.locator('[data-kind="items"] .list-caption')).toContainText('子任务')
   await expect(detail.locator('[data-kind="items"] .list-caption')).toContainText('1 个')
   await expect(detail.locator('.order-row')).toHaveCount(0)
-  await expect(page.getByLabel('履约对象')).toHaveValue('')
-  await page.getByLabel('履约对象').selectOption('item-warehouse')
+  await expect(page.getByLabel('当前履约范围')).toContainText('任务整体')
+  await detail.locator('.item-row').click()
   await expect(page).toHaveURL(/item=item-warehouse/)
+  await expect(page.getByLabel('当前履约范围')).toContainText('库区管理任务子项')
   await expect(page.getByRole('region', { name: '任务履约评测' })).toContainText('分析盒')
 })
 
