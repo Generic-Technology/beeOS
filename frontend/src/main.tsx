@@ -108,17 +108,16 @@ function Workspace({ data, refresh, refreshing, reload }: {data: Dashboard; refr
       <div className="middle" style={{gridTemplateRows:'minmax(0,1fr) ' + (collapsed?'46px':accessHeight?accessHeight+'px':'clamp(156px, 25%, 255px)')}}>
         <section className={'panel fulfillment' + (expanded?' maximized':'')} aria-label="任务履约">
           <div className="panel-head">
-            <h2><Boxes/>任务履约</h2>
+            <h2><Boxes/><span>任务履约</span>{task && <span className="scope-context" aria-label="当前履约范围">
+              <span>· 当前范围：</span>
+              <strong>{item ? '子任务 · ' + (item.item_name || item.item_key) : '任务整体'}</strong>
+            </span>}</h2>
             <button className="tool" title={expanded?'退出全屏':'放大履约区'} onClick={()=>setExpanded(!expanded)}>
               {expanded ? <Minimize/>:<Maximize/>}
             </button>
           </div>
           <div className="canvas">
             <div className="choice-bar">
-              {task && <div className="scope-context" aria-label="当前履约范围">
-                <span>当前范围</span>
-                <strong>{item ? '子任务 · ' + (item.item_name || item.item_key) : '任务整体'}</strong>
-              </div>}
               <button className="secondary" aria-expanded={drawer==='boxes'} onClick={()=>setDrawer(drawer==='boxes'?undefined:'boxes')}>
                 <BoxIcon/>BeeBox <b>{boxes.length}</b><ChevronDown/>
               </button>
