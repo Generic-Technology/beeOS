@@ -33,6 +33,7 @@ export type Selection = {
   task_id?: string
   task?: string
   kind?: string
+  item?: string
   box?: string
   order?: string
 }
@@ -54,6 +55,7 @@ function selection(): Selection {
     task_id: query.get('task_id') || undefined,
     task: query.get('task') || undefined,
     kind: query.get('kind') || undefined,
+    item: query.get('item') || undefined,
     box: query.get('box') || undefined,
     order: query.get('order') || undefined,
   }
@@ -96,8 +98,10 @@ export function project(data: Dashboard, route: Selection) {
     const sample = task?.boxes.find(b => b.box_id === box.box_id)
     if (!task || sample) boxes.push({ ...box, order: sample ?? null })
   }
+  const item = task?.items.find(item => item.task_item_id === route.item)
+  const scopedBoxes = item ? boxes.filter(box => box.box_id === item.beebox_id) : boxes
   const time = (b: Box) => b.order?.at || b.last_order_at || ''
-  const box = boxes.find(b => b.box_id === route.box) ?? [...boxes].sort((a,b) => time(b).localeCompare(time(a)))[0]
+  const box = scopedBoxes.find(b => b.box_id === route.box) ?? [...scopedBoxes].sort((a,b) => time(b).localeCompare(time(a)))[0]
   const orderId = unresolved ? undefined : route.order || box?.order?.order_id || (!task && box?.last_order_id) || undefined
-  return { task, tasks, boxes, box, orderId, unresolved, candidates }
+  return { task, tasks, boxes: scopedBoxes, box, item, orderId, unresolved, candidates }
 }

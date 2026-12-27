@@ -50,7 +50,7 @@ async function withTasks(page: Page) {
   return data
 }
 
-test('selected task details show its items and fulfillment orders', async ({ page }) => {
+test('selected task details show its items and task-scoped fulfillment view', async ({ page }) => {
   const data = await withTasks(page)
   const target = data.tasks.find(t => t.ref === 'warehouse')!
   target.items = [{
@@ -70,15 +70,13 @@ test('selected task details show its items and fulfillment orders', async ({ pag
   await expect(detail.locator('.item-row')).toContainText('库区管理任务子项')
   await expect(detail.locator('.item-row')).toContainText('分析盒')
   await expect(detail.locator('.item-row')).toContainText('已完成')
-  await expect(detail.locator('[data-kind="items"] .list-caption')).toContainText('履约链路')
-  await expect(detail.locator('[data-kind="items"] .list-caption')).toContainText('1 个子任务')
-  await expect(detail.locator('[data-kind="items"] .list-caption')).toContainText('1 个履约单')
-  const order = detail.locator('.order-row')
-  await expect(order).toHaveCount(1)
-  await expect(order).toContainText('分析盒')
-  await expect(order).toContainText('order-2')
-  await expect(order).toContainText('履约单')
-  await expect(order).not.toContainText('库区管理任务子项')
+  await expect(detail.locator('[data-kind="items"] .list-caption')).toContainText('子任务')
+  await expect(detail.locator('[data-kind="items"] .list-caption')).toContainText('1 个')
+  await expect(detail.locator('.order-row')).toHaveCount(0)
+  await expect(page.getByLabel('履约对象')).toHaveValue('')
+  await page.getByLabel('履约对象').selectOption('item-warehouse')
+  await expect(page).toHaveURL(/item=item-warehouse/)
+  await expect(page.getByRole('region', { name: '任务履约评测' })).toContainText('分析盒')
 })
 
 test('tasks, map, trace and access stay in sync', async ({ page }) => {
@@ -103,7 +101,7 @@ test('a saved link upgrades in place and preserves the original task, filters an
     task: '练习 / 1&2', kind: 'requirement', box: 'demo_intake_box', run: 'order-0', filter: 'a&b',
   })
   await page.goto('/?' + query + '#details')
-  await expect(page.locator('.order-header')).toContainText('未通过')
+  await expect(page.locator('.topo-box[data-box=demo_intake_box]')).toContainText('未通过')
   const url = new URL(page.url())
   expect(Object.fromEntries(url.searchParams)).toEqual({
     task: '练习 / 1&2', kind: 'requirement', box: 'demo_intake_box', order: 'order-0', filter: 'a&b',
@@ -118,7 +116,7 @@ test('order-only links select the matching box and an explicit order wins over a
   await page.goto('/?run=order-0')
   await expect(page).toHaveURL('/?order=order-0')
   await expect(page.locator('.order-header')).toContainText('需求盒')
-  await expect(page.locator('.order-header')).toContainText('未通过')
+  await expect(page.getByRole('region', { name: '任务履约评测' })).toContainText('未通过')
   await page.goto('/?run=order-0&order=order-1')
   await expect(page).toHaveURL('/?order=order-1')
   await expect(page.locator('.order-header')).toContainText('已通过')
@@ -164,10 +162,9 @@ test('task filters and shared URLs keep a historical order separate from the lat
   await expect(page.locator('.task-row[aria-pressed=true]')).toContainText('错题复习')
   await expect(page.locator('.topo-box')).toHaveCount(1)
   await expect(math).toContainText('未通过')
-  await expect(page.locator('.order-header')).toContainText('未通过')
+  await expect(page.getByRole('region', { name: '任务履约评测' })).toContainText('已失败')
   await expect(page.locator('.access-log .source')).toHaveText(['错题复习'])
-  await expect(page.locator('.task-card .order-row')).toHaveCount(1)
-  await page.getByRole('button', { name: '返回任务总览' }).click()
+  await page.getByRole('button', { name: '取消任务选择' }).click()
   await expect(page.locator('.topo-box')).toHaveCount(data.boxes.length)
   await expect(math).toContainText('已通过')
   await page.goBack()

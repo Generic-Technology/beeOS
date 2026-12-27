@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { ArrowUpRight, Check, CircleCheck, CircleMinus, CircleX, ClipboardCheck, FileBox, Plus, X } from 'lucide-react'
 import { Badge, Empty, Tabs } from './Panels'
-import { boxName, dateTime, tone, type OrderReport, type Box } from './types'
+import { boxName, dateTime, tone, type OrderReport, type Box, type Task, type TaskItem } from './types'
 import { api, post } from './api'
 
 const terms:Record<string,string> = {
@@ -124,16 +124,26 @@ function Exceptions({order}:{order:OrderReport}) {
   </>
 }
 
-export default function Evaluation({box,order,loading,error,refresh,openAsset,submit}:{
-  box?:Box; order?:OrderReport; loading:boolean; error?:string; refresh:()=>void; openAsset:()=>void; submit?:()=>void
+export default function Evaluation({task,item,box,order,loading,error,refresh,openAsset,submit}:{
+  task?:Task; item?:TaskItem; box?:Box; order?:OrderReport; loading:boolean; error?:string; refresh:()=>void; openAsset:()=>void; submit?:()=>void
 }) {
   const [tab,setTab] = useState(0)
   return <section className="panel evaluation" aria-label="任务履约评测">
     <div className="panel-head"><h2><ClipboardCheck/>任务履约评测</h2></div>
     <Tabs options={['评测结果','操作记录','异常记录']} current={tab} onChange={setTab}/>
     <div className="list-scroll report" key={order?.order_id + '-' + tab}>
-      {box && <div className="order-header"><div><strong>{boxName(box)}</strong>{order && <Badge {...order}/>}</div>
+      {box && (!task || item || order) && <div className="order-header"><div><strong>{boxName(box)}</strong>{order && <Badge {...order}/>}</div>
         <small title={order?.order_id}>{box.meta.display_name} {order && '· ' + dateTime(order.created_at)}</small>
+      </div>}
+      {!order && task && !item && !error && <div className="task-evaluation-summary">
+        <div className="scope-title"><strong>{task.label || task.ref}</strong><span className={'badge ' + (task.state === 'done' ? 'good' : task.state === 'failed' ? 'bad' : 'info')}><i className="dot"/>{({done:'已完成',failed:'已失败',cancelled:'已取消',waiting:'等待处理',in_progress:'履约中'} as Record<string,string>)[task.state]}</span></div>
+        <small>任务整体 · {task.boxes.length} 个 BeeBox · {task.items.length} 个子任务</small>
+        <p>这里展示任务整体的履约概览。选择中间的子任务后，可查看对应履约单的详细评测。</p>
+      </div>}
+      {!order && task && item && !error && <div className="task-evaluation-summary">
+        <div className="scope-title"><strong>{item.item_name || item.item_key}</strong><span className={'badge ' + (item.item_status === 'completed' ? 'good' : item.item_status === 'failed' ? 'bad' : 'info')}><i className="dot"/>{item.item_status === 'completed' ? '已完成' : item.item_status === 'failed' ? '已失败' : item.item_status || '未开始'}</span></div>
+        <small>子任务履约 · {box ? boxName(box) : item.beebox_id}</small>
+        <p>{loading ? '正在读取履约评测' : '当前子任务暂无可用的履约评测。'}</p>
       </div>}
       {error && <Empty error text={error}/>}
       {order ? <>
@@ -143,7 +153,7 @@ export default function Evaluation({box,order,loading,error,refresh,openAsset,su
           <dl>{[['履约编号',order.order_id],['业务对象',order.subject_ref],['任务类型',order.intent],['发起来源',order.originator],
             ['执行状态',order.status],['验收结论',order.acceptance_status]].map(([key,val])=>
               <div key={key}><dt>{key}</dt><dd>{val || '—'}</dd></div>)}</dl></details>
-      </> : !error && <Empty text={loading ? '正在读取履约记录' : '暂无履约记录'}/>}
+      </> : !error && !task && <Empty text={loading ? '正在读取履约记录' : '暂无履约记录'}/>}
     </div>
     {box && <div className="report-actions">
       {order?.artifact && <button className="secondary" onClick={openAsset}><FileBox size={16}/>查看履约资产<ArrowUpRight size={15}/></button>}

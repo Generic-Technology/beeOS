@@ -130,6 +130,9 @@ time,.sync,.donut { font-variant-numeric: tabular-nums }
 .relation-line strong { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:560 }
 .relation-line .badge { margin-left:auto; flex:none }
 .relation-subtask { background:#f8fbfb }
+.task-item-nav { width:100%; text-align:left }
+.task-item-nav:hover { background:#f0f8f6 }
+.task-item-nav[aria-pressed=true] { background:var(--active); box-shadow:inset 2px 0 var(--brand) }
 .relation-subtask .item-meta { padding-left:45px }
 .task-chain-orders { position:relative; margin:2px 0 0 14px; padding-left:10px }
 .task-chain-orders::before { content:''; position:absolute; left:0; top:0; bottom:8px; border-left:1px solid #dbe8e6 }
@@ -146,6 +149,11 @@ time,.sync,.donut { font-variant-numeric: tabular-nums }
 .task-chain-unlinked::before { top:17px }
 .task-chain-unlinked .task-chain-orders { margin-top:0 }
 .task-card .item-row strong { min-width:0 }
+.task-evaluation-summary { padding:20px 18px; border-bottom:1px solid var(--line); background:#fbfdfd }
+.scope-title { display:flex; align-items:center; justify-content:space-between; gap:8px; min-width:0 }
+.scope-title strong { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:16px }
+.task-evaluation-summary>small { display:block; margin-top:6px }
+.task-evaluation-summary>p { margin:16px 0 0; color:var(--muted); font-size:13px; line-height:1.7 }
 .list-caption { padding:12px 18px 0; color:var(--muted); font-size:12px }
 .filter-tag { padding:4px 15px; justify-content:space-between; background:var(--active); color:var(--brand); font-size:13px }
 .filter-tag span,.access-line>span { text-overflow:ellipsis; white-space:nowrap; overflow:hidden }
@@ -153,6 +161,9 @@ time,.sync,.donut { font-variant-numeric: tabular-nums }
 .fulfillment.maximized { position:fixed; inset:8px; z-index:8; box-shadow:0 0 0 10px #dce5e9 }
 .canvas { position:relative; flex:1; min-height:0; display:flex; flex-direction:column; background:#fbfdfd }
 .choice-bar { padding:12px 14px 2px; justify-content:space-between; z-index:1 }
+.scope-picker { display:flex; align-items:center; gap:7px; height:30px; padding:0 9px; border:1px solid var(--border); border-radius:6px; color:var(--muted); background:#fff; font-size:12px }
+.scope-picker span { white-space:nowrap }
+.scope-picker select { min-width:100px; max-width:240px; border:0; background:transparent; color:#304955; font-weight:550; outline:none }
 .choice-bar .secondary { font-size:12px; gap:7px; height:30px; padding:0 9px; box-shadow:0 1px 2px #27384409 }
 .choice-bar svg:first-child { color:var(--brand) }
 .choice-bar b { font-weight:500; color:var(--muted) }
