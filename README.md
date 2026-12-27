@@ -267,6 +267,7 @@ Python 测试验证服务与数据契约，Playwright 测试使用构建后的�
   - `support/box_health.py` — 盒子声明体检
   - `support/images.py` — 图片格式归一
   - `support/llm.py` — 模型调用与响应解析
+  - `assets/projection.py` — 将履约结果投影为企业资产视图
   - `persistence/database.py` — PostgreSQL 连接、迁移、履约单执行互斥锁
   - `persistence/repository.py` — 任务、子项、履约单、过程、结果及重试键的读写与乐观锁更新
   - `persistence/read_model.py` — 任务总览、履约报告与盒子产出

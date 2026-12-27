@@ -15,6 +15,7 @@
 | [验收](acceptance/) | 产出是否符合契约，哪些判据通过，命中哪些例外 | [产出核验](acceptance/finalize.py)、[评估](acceptance/evaluator.py)、[例外处理](acceptance/exceptions.py) |
 | [插件](plugins/) | 如何调用扩展点，处理升级决策和超时 | [插件引擎](plugins/engine.py)、[Queen](plugins/queen.py)、[看门狗](plugins/watchdog.py) |
 | [通用支持](support/) | 如何校验投料、检查盒子声明、处理图片和调用模型 | [契约校验](support/validation.py)、[体检](support/box_health.py)、[图片](support/images.py)、[模型调用](support/llm.py) |
+| [企业资产](assets/) | 将验收后的履约结果投影为企业资产视图 | [资产投影](assets/projection.py) |
 | [持久化](persistence/) | 如何保存和查询事实，如何保证同一张单互斥执行 | [数据库](persistence/database.py)、[仓储](persistence/repository.py)、[只读查询](persistence/read_model.py)、[对象存储](persistence/cas.py) |
 
 ## 注册与查询
