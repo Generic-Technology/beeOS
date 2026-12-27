@@ -13,6 +13,12 @@ export const api = {
   tasks: '/api/v1/tasks',
   box: (id: string) => '/api/v1/boxes/' + encodeURIComponent(id),
   artifacts: (id: string) => api.box(id) + '/artifacts',
+  assets: (params: Record<string, string | number | undefined> = {}) => {
+    const query = new URLSearchParams()
+    for (const [key, value] of Object.entries(params)) if (value != null && value !== '') query.set(key, String(value))
+    const suffix = query.toString()
+    return '/api/v1/assets' + (suffix ? '?' + suffix : '')
+  },
   order: (id: string, action: 'report' | 'decision' | 'confirm-version' | 'execute') =>
     '/api/v1/orders/' + encodeURIComponent(id) + '/' + action,
 }

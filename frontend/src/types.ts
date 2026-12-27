@@ -136,6 +136,26 @@ export type OrderReport = State & {
   }[]
 }
 
+export type AssetView = {
+  asset_type: 'system' | 'document' | string
+  asset_ref?: string | null
+  name: string
+  status?: string | null
+  acceptance_status?: string | null
+  relation?: string | null
+  materialized?: boolean
+  source: {
+    result_record_id?: string | null
+    order_id?: string | null
+    task_id?: string | null
+    task_item_id?: string | null
+    box_id?: string | null
+  }
+  content?: Record<string, unknown> | null
+  created_at: string
+  updated_at?: string | null
+}
+
 export type Dashboard = {
   allowed_actions: string[]
   boxes: string[]

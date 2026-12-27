@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { ArrowUpRight, Bot, Boxes, ChevronDown, ChevronUp, CircleAlert, ClipboardList, Filter, Inbox, Plus, Search, X } from 'lucide-react'
-import { boxName, dateTime, stateText, tone, type Box, type OrderReport, type Task } from './types'
+import { boxName, dateTime, stateText, tone, type AssetView, type Box, type OrderReport, type Task, type TaskItem } from './types'
 import { api } from './api'
 import { useResource } from './data'
 
@@ -34,20 +34,42 @@ function itemStateText(status?: string | null) {
   return status || '未开始'
 }
 
-export function AssetPicker({boxes,selected,select}: {
-  boxes: Box[]; selected?: Box; select:(boxId:string,orderId:string)=>void
+export function AssetPicker({boxes,selected,task,item,select}: {
+  boxes: Box[]; selected?: Box; task?: Task; item?: TaskItem; select:(boxId:string,orderId:string)=>void
 }) {
   const [assetType,setAssetType] = useState<'system'|'document'>('document')
   const [id,setId] = useState(selected?.box_id)
   const box = boxes.find(b=>b.box_id===id)
-  // The history endpoint has no subject identity. Only a known order belongs to a selected task.
-  const taskOrder = box?.order
-  const history = useResource<{artifacts: OrderReport[]}>(assetType === 'document' && box && !taskOrder
-    ? api.artifacts(box.box_id) : undefined, 0)
-  const latest = useResource<OrderReport>(assetType === 'document' && taskOrder ? api.order(taskOrder.order_id, 'report') : undefined, 0)
-  const error = latest.error || history.error
-  const rows = taskOrder ? latest.data ? latest.data.artifact ? [latest.data] : [] : undefined : history.data?.artifacts
-  const unique = new Map(rows?.map(r=>[r.order_id,r]))
+  const assets = useResource<{items: AssetView[]; next_cursor?: string | null}>(api.assets({
+    type: assetType,
+    task_id: task?.task_id,
+    task_item_id: item?.task_item_id,
+    box_id: box?.box_id,
+    limit: 100,
+  }), 0)
+  const error = assets.error
+  const rows = assets.data?.items
+  const assetRows = rows?.map(r=>{
+    const orderId = r.source.order_id
+    const order: OrderReport = {
+      order_id: orderId || r.source.result_record_id || r.asset_ref || r.name,
+      box_id: r.source.box_id || box?.box_id || '',
+      task_id: r.source.task_id || undefined,
+      task_item_id: r.source.task_item_id || undefined,
+      status: r.status || 'completed',
+      acceptance_status: r.acceptance_status || 'accepted',
+      created_at: r.created_at,
+    }
+    return {asset: r, order, orderId}
+  })
+  const assetList = (assetRows && !assetRows.length) ? <Empty text={`暂无${assetType === 'system' ? '系统' : '文档'}资产`}/> : assetRows?.map(({asset:r,order,orderId})=>
+    <button key={r.source.result_record_id || r.asset_ref || r.name + r.created_at} className="asset-row" title={r.asset_ref || r.name}
+      disabled={!orderId || !r.source.box_id}
+      onClick={()=>orderId && r.source.box_id && select(r.source.box_id,orderId)}>
+      <span>{r.name}<small>{dateTime(r.created_at)}{orderId ? ' · ' + orderId.slice(0,8) : ''}</small></span>
+      <Badge {...order}/><ArrowUpRight size={15}/>
+    </button>
+  )
   return <>
     <div className="asset-types" role="tablist" aria-label="企业资产类型">
       <button role="tab" aria-selected={assetType==='system'} onClick={()=>setAssetType('system')}>系统资产</button>
@@ -55,7 +77,7 @@ export function AssetPicker({boxes,selected,select}: {
     </div>
     {assetType === 'system' ? <div className="asset-type-empty">
       <strong>系统资产</strong>
-      <Empty text="暂无已登记系统资产"/>
+      {error ? <Empty error text={error}/> : !rows ? <Empty text="正在读取系统资产"/> : assetList}
     </div> : <>
       <div className="asset-type-label">文档资产</div>
       <label className="asset-picker">
@@ -65,13 +87,7 @@ export function AssetPicker({boxes,selected,select}: {
         </select>
         <small>{box?.box_context.produces.result_schema}</small>
       </label>
-      {error ? <Empty error text={error}/> : !rows ? <Empty text="正在读取文档资产"/> :
-        !unique.size ? <Empty text="暂无文档资产"/> :
-          [...unique.values()].map(r=><button key={r.order_id} className="asset-row" title={r.order_id}
-            onClick={()=>select(box!.box_id,r.order_id)}>
-            <span>{dateTime(r.created_at)}<small>{r.order_id.slice(0,8)}</small></span>
-            <Badge {...r}/><ArrowUpRight size={15}/>
-          </button>)}
+      {error ? <Empty error text={error}/> : !rows ? <Empty text="正在读取文档资产"/> : assetList}
     </>}
   </>
 }

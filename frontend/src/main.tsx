@@ -134,7 +134,7 @@ function Workspace({ data, refresh, refreshing, reload }: {data: Dashboard; refr
                 {drawer === 'boxes' ? boxes.map(b=><button key={b.box_id} aria-pressed={b===box}
                   onClick={()=>selectBox(b.box_id)}>
                   <BoxIcon/><span>{boxName(b)}<small>{b.meta.role}</small></span>
-                </button>) : <AssetPicker key={task?.task_id + '-' + (item?.task_item_id || 'task')} boxes={boxes} selected={box}
+                </button>) : <AssetPicker key={task?.task_id + '-' + (item?.task_item_id || 'task')} boxes={boxes} selected={box} task={task} item={item}
                   select={(boxId,id)=>{
                     setDrawer(undefined)
                     navigate({...taskRoute,box:boxId,order:id})
