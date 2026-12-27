@@ -12,7 +12,7 @@ async function preview(page: Page, artifact_view: string, artifact: Record<strin
     acceptance_summary: acceptance_detail.length ? { passed: 1, applicable: 1 } : null,
   }}))
   await page.goto('/?box=demo_box&order=fixture')
-  await page.getByRole('button', { name: '查看履约资产' }).click()
+  await page.getByRole('button', { name: '查看企业资产' }).click()
   return page.getByRole('dialog')
 }
 

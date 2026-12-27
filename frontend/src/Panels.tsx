@@ -37,30 +37,42 @@ function itemStateText(status?: string | null) {
 export function AssetPicker({boxes,selected,select}: {
   boxes: Box[]; selected?: Box; select:(boxId:string,orderId:string)=>void
 }) {
+  const [assetType,setAssetType] = useState<'system'|'document'>('document')
   const [id,setId] = useState(selected?.box_id)
   const box = boxes.find(b=>b.box_id===id)
   // The history endpoint has no subject identity. Only a known order belongs to a selected task.
   const taskOrder = box?.order
-  const history = useResource<{artifacts: OrderReport[]}>(box && !taskOrder
+  const history = useResource<{artifacts: OrderReport[]}>(assetType === 'document' && box && !taskOrder
     ? api.artifacts(box.box_id) : undefined, 0)
-  const latest = useResource<OrderReport>(taskOrder ? api.order(taskOrder.order_id, 'report') : undefined, 0)
+  const latest = useResource<OrderReport>(assetType === 'document' && taskOrder ? api.order(taskOrder.order_id, 'report') : undefined, 0)
   const error = latest.error || history.error
   const rows = taskOrder ? latest.data ? latest.data.artifact ? [latest.data] : [] : undefined : history.data?.artifacts
   const unique = new Map(rows?.map(r=>[r.order_id,r]))
   return <>
-    <label className="asset-picker">
-      <select aria-label="资产来源" value={id} onChange={e=>setId(e.target.value)}>
-        {boxes.map(b=><option key={b.box_id} value={b.box_id}>{boxName(b)}</option>)}
-      </select>
-      <small>{box?.box_context.produces.result_schema}</small>
-    </label>
-    {error ? <Empty error text={error}/> : !rows ? <Empty text="正在读取资产"/> :
-      !unique.size ? <Empty text="暂无履约资产"/> :
-        [...unique.values()].map(r=><button key={r.order_id} className="asset-row" title={r.order_id}
-          onClick={()=>select(box!.box_id,r.order_id)}>
-          <span>{dateTime(r.created_at)}<small>{r.order_id.slice(0,8)}</small></span>
-          <Badge {...r}/><ArrowUpRight size={15}/>
-        </button>)}
+    <div className="asset-types" role="tablist" aria-label="企业资产类型">
+      <button role="tab" aria-selected={assetType==='system'} onClick={()=>setAssetType('system')}>系统资产</button>
+      <button role="tab" aria-selected={assetType==='document'} onClick={()=>setAssetType('document')}>文档资产</button>
+    </div>
+    {assetType === 'system' ? <div className="asset-type-empty">
+      <strong>系统资产</strong>
+      <Empty text="暂无已登记系统资产"/>
+    </div> : <>
+      <div className="asset-type-label">文档资产</div>
+      <label className="asset-picker">
+        <span>履约产出来源</span>
+        <select aria-label="文档资产来源" value={id} onChange={e=>setId(e.target.value)}>
+          {boxes.map(b=><option key={b.box_id} value={b.box_id}>{boxName(b)}</option>)}
+        </select>
+        <small>{box?.box_context.produces.result_schema}</small>
+      </label>
+      {error ? <Empty error text={error}/> : !rows ? <Empty text="正在读取文档资产"/> :
+        !unique.size ? <Empty text="暂无文档资产"/> :
+          [...unique.values()].map(r=><button key={r.order_id} className="asset-row" title={r.order_id}
+            onClick={()=>select(box!.box_id,r.order_id)}>
+            <span>{dateTime(r.created_at)}<small>{r.order_id.slice(0,8)}</small></span>
+            <Badge {...r}/><ArrowUpRight size={15}/>
+          </button>)}
+    </>}
   </>
 }
 

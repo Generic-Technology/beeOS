@@ -122,14 +122,14 @@ function Workspace({ data, refresh, refreshing, reload }: {data: Dashboard; refr
                 <BoxIcon/>BeeBox <b>{boxes.length}</b><ChevronDown/>
               </button>
               <button className="secondary" aria-expanded={drawer==='assets'} onClick={()=>setDrawer(drawer==='assets'?undefined:'assets')}>
-                <Database/>资产<ChevronDown/>
+                <Database/>企业资产<ChevronDown/>
               </button>
             </div>
             <Topology boxes={mappedBoxes} selected={box?.box_id} onSelect={selectBox}/>
             {drawer && <>
               <div className="scrim" onClick={()=>setDrawer(undefined)}/>
               <div className={'drawer ' + drawer}>
-                <div><strong>{drawer==='boxes'?'BeeBox':'最近履约资产'}</strong>
+                <div><strong>{drawer==='boxes'?'BeeBox':'企业资产'}</strong>
                   <button className="tool" title="关闭" onClick={()=>setDrawer(undefined)}><X/></button></div>
                 {drawer === 'boxes' ? boxes.map(b=><button key={b.box_id} aria-pressed={b===box}
                   onClick={()=>selectBox(b.box_id)}>
@@ -167,7 +167,7 @@ function Workspace({ data, refresh, refreshing, reload }: {data: Dashboard; refr
         submit={canSubmit ? ()=>setCompose({initialBox:box?.box_id}) : undefined}/>
     </main>
     {artifact && !viewAsset && <div role="status" className="toast">
-      {selected.error || (selected.data ? '本次履约未记录资产' : '正在加载资产')}
+      {selected.error || (selected.data ? '本次履约未记录企业资产' : '正在加载企业资产')}
       <button className="tool" title="关闭" onClick={()=>setArtifact(undefined)}><X/></button>
     </div>}
     {viewAsset && order && box && <Artifact order={order} box={box}

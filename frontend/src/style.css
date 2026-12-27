@@ -176,7 +176,15 @@ time,.sync,.donut { font-variant-numeric: tabular-nums }
 .drawer>button { width:100%; display:flex; gap:9px; align-items:center; padding:10px 14px; text-align:left; overflow-wrap:anywhere }
 .drawer>button svg { width:17px; color:var(--brand) }
 .drawer small { display:block }
+.asset-types { display:flex; gap:4px; padding:8px 10px 0; border-bottom:1px solid var(--line) }
+.asset-types button { position:relative; padding:7px 8px 8px; color:var(--muted); font-size:12px; font-weight:550 }
+.asset-types button[aria-selected=true] { color:var(--brand) }
+.asset-types button[aria-selected=true]::after { position:absolute; left:0; right:0; bottom:-1px; height:2px; background:var(--brand); content:'' }
+.asset-type-label { padding:10px 14px 0; color:#304955; font-size:12px; font-weight:650 }
+.asset-type-empty { display:flex; min-height:170px; flex-direction:column; padding:14px; color:#304955; font-size:12px }
+.asset-type-empty .empty { min-height:120px; padding:8px 0 }
 .asset-picker { display:grid; padding:10px 14px; gap:6px; border-bottom:1px solid var(--line); overflow-wrap:anywhere }
+.asset-picker>span { color:#627582; font-size:11px }
 .asset-picker select { width:100%; border:1px solid var(--border); border-radius:5px; background:white; padding:6px }
 .asset-row .badge { margin-left:auto }
 .drawer .asset-row { border-bottom:1px solid var(--line); font-size:13px }

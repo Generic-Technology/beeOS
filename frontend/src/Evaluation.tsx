@@ -156,7 +156,7 @@ export default function Evaluation({task,item,box,order,loading,error,refresh,op
       </> : !error && !task && <Empty text={loading ? '正在读取履约记录' : '暂无履约记录'}/>}
     </div>
     {box && <div className="report-actions">
-      {order?.artifact && <button className="secondary" onClick={openAsset}><FileBox size={16}/>查看履约资产<ArrowUpRight size={15}/></button>}
+      {order?.artifact && <button className="secondary" onClick={openAsset}><FileBox size={16}/>查看企业资产<ArrowUpRight size={15}/></button>}
       {submit && <button className={order?.artifact ? 'tool' : 'secondary'} disabled={!box.task_entries.length}
         title={'提交至' + boxName(box)} onClick={submit}><Plus/>{!order?.artifact && '提交至' + boxName(box)}</button>}
     </div>}

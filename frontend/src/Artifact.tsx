@@ -192,7 +192,7 @@ export default function Artifact({ order, box, onClose }: Props) {
     onCancel={e => { e.preventDefault(); onClose() }}>
     <header>
       <FileText size={18} />
-      <h2 id="artifact-title">{boxName(box)} · 资产详情</h2>
+      <h2 id="artifact-title">{boxName(box)} · 企业资产详情</h2>
       <button type="button" aria-label="关闭" title="关闭" onClick={onClose}><X size={18} /></button>
     </header>
     <div className="art-meta">
