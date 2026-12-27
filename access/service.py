@@ -205,6 +205,24 @@ class AccessService:
         if path.startswith("/boxes"):
             return self._boxes(action, key, query or {})
 
+        if action == "list_assets":
+            query = query or {}
+            try:
+                limit = min(200, max(1, int(query.get("limit", 50))))
+            except (TypeError, ValueError):
+                limit = 50
+            assets = self.reader.list_assets(
+                asset_type=query.get("type") or query.get("asset_type"),
+                task_id=query.get("task_id"),
+                task_item_id=query.get("task_item_id"),
+                box_id=query.get("box_id"),
+                order_id=query.get("order_id"),
+                status=query.get("status"),
+                limit=limit,
+                include_pending=query.get("include_pending") == "1",
+            )
+            return {"items": assets, "next_cursor": None}
+
         if action == "get_order_report":
             report = self.reader.get_order_record(key)
             if report is None:

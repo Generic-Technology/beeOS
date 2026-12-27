@@ -13,6 +13,7 @@ class Endpoint:
 PREFIX = "/api/v1"
 ENDPOINTS = {
     "list_boxes": Endpoint("GET", "/boxes", "discover"),
+    "list_assets": Endpoint("GET", "/assets", "read"),
     "box_manifest": Endpoint("GET", "/boxes/{box_id}", "discover"),
     "catalog_health": Endpoint("GET", "/boxes/health", "inspect"),
     "box_health": Endpoint("GET", "/boxes/{box_id}/health", "inspect"),

@@ -32,6 +32,7 @@ from runtime.persistence.repository import (
 from runtime.persistence.statuses import BUILTIN_OP_ACCEPTANCE
 from runtime.persistence.visibility import TaskScope
 from runtime.persistence.waiting import current_action
+from runtime.assets.projection import project_result_asset
 from runtime.reporting import task_summary
 
 
@@ -210,6 +211,124 @@ class RuntimeReadModel:
             and (not accepted_only or r.get("acceptance_status") == "accepted")
         ]
         return rows[: max(0, int(limit))]
+
+    def list_assets(
+        self,
+        *,
+        asset_type: str | None = None,
+        task_id: str | None = None,
+        task_item_id: str | None = None,
+        box_id: str | None = None,
+        order_id: str | None = None,
+        status: str | None = None,
+        limit: int = 50,
+        include_pending: bool = False,
+    ) -> list[dict[str, Any]]:
+        """从履约结果记录读取企业资产视图。
+
+        这是首期资产目录的只读投影。结果记录仍是不可变事实来源，资产实体
+        尚未落库。默认仅返回已验收结果，``include_pending`` 用于履约过程检查。
+        """
+        if asset_type is not None:
+            asset_type = str(asset_type).strip().lower()
+            if asset_type not in {"system", "document"}:
+                return []
+        predicate, params = self.scope.predicate()
+        clauses = [predicate]
+        if asset_type is not None:
+            clauses.append(
+                "AND (r.result_ext_json->'asset'->>'asset_type' = %s "
+                "OR r.result_ext_json->'asset'->>'type' = %s "
+                "OR (%s = 'document' AND r.result_type = 'artifact' "
+                "AND NOT (r.result_ext_json ? 'asset')))"
+            )
+            params.extend([asset_type, asset_type, asset_type])
+        if task_id is not None:
+            try:
+                task_id = as_uuid(task_id)
+            except (ValueError, AttributeError, TypeError):
+                return []
+            clauses.append("AND t.task_id = %s")
+            params.append(task_id)
+        if task_item_id is not None:
+            try:
+                task_item_id = as_uuid(task_item_id)
+            except (ValueError, AttributeError, TypeError):
+                return []
+            clauses.append("AND i.task_item_id = %s")
+            params.append(task_item_id)
+        if box_id is not None:
+            clauses.append("AND o.beebox_id = %s")
+            params.append(box_id)
+        if order_id is not None:
+            try:
+                order_id = as_uuid(order_id)
+            except (ValueError, AttributeError, TypeError):
+                return []
+            clauses.append("AND o.order_id = %s")
+            params.append(order_id)
+        if not include_pending:
+            clauses.append("AND a.op_status = 'succeeded'")
+            clauses.append("AND o.order_status = 'completed'")
+        sql = """
+            SELECT r.result_record_id, r.result_type, r.result_key,
+                   r.result_content, r.result_ext_json, r.created_at, r.updated_at,
+                   o.order_id, o.order_status, o.beebox_id,
+                   i.task_item_id, t.task_id, t.organization_id,
+                   a.op_status AS acceptance_op_status,
+                   a.process_ext_json AS acceptance_ext_json
+              FROM beeos_task_fulfillment_order_result_record r
+              JOIN beeos_task_fulfillment_order o
+                ON o.order_id = r.order_id AND NOT o.is_deleted
+              JOIN beeos_task_item i
+                ON i.task_item_id = o.task_item_id AND NOT i.is_deleted
+              JOIN beeos_task t
+                ON t.task_id = o.task_id AND NOT t.is_deleted
+              LEFT JOIN LATERAL (
+                    SELECT p.op_status, p.process_ext_json
+                      FROM beeos_task_fulfillment_order_process_record p
+                     WHERE p.order_id = o.order_id
+                       AND p.op_id = '@acceptance'
+                       AND NOT p.is_deleted
+                     ORDER BY p.seq DESC
+                     LIMIT 1
+              ) a ON TRUE
+             WHERE NOT r.is_deleted
+        """ + " ".join(clauses) + " ORDER BY r.created_at DESC, r.result_record_id DESC LIMIT %s"
+        params.append(max(1, min(200, int(limit))))
+        with self.database.transaction() as conn:
+            rows = conn.execute(sql, params).fetchall()
+
+        assets: list[dict[str, Any]] = []
+        for row in rows:
+            acceptance_status = None
+            if row.get("acceptance_op_status") == "succeeded":
+                acceptance_status = "accepted"
+            elif row.get("acceptance_op_status") == "rejected":
+                acceptance_status = "rejected"
+            source = {
+                "result_record_id": str(row["result_record_id"]),
+                "order_id": str(row["order_id"]),
+                "task_id": str(row["task_id"]),
+                "task_item_id": str(row["task_item_id"]),
+                "box_id": row["beebox_id"],
+            }
+            content = unpack_json_value(row["result_content"], self.artifact_store)
+            asset = project_result_asset(
+                result=row,
+                content=content,
+                acceptance_status=acceptance_status,
+                order_status=row["order_status"],
+                source=source,
+            )
+            if asset is None:
+                continue
+            if status is not None and asset["status"] != status:
+                continue
+            asset["created_at"] = _iso(row["created_at"])
+            asset["updated_at"] = _iso(row["updated_at"])
+            assets.append(asset)
+        return assets
 
     def _load_children(
         self, conn: Any, order_ids: list[Any]
