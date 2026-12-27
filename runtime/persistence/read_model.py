@@ -240,7 +240,7 @@ class RuntimeReadModel:
                 "AND (r.result_ext_json->'asset'->>'asset_type' = %s "
                 "OR r.result_ext_json->'asset'->>'type' = %s "
                 "OR (%s = 'document' AND r.result_type = 'artifact' "
-                "AND NOT (r.result_ext_json ? 'asset')))"
+                "AND NOT COALESCE(r.result_ext_json ? 'asset', FALSE)))"
             )
             params.extend([asset_type, asset_type, asset_type])
         if task_id is not None:

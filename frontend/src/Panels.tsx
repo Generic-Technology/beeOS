@@ -47,8 +47,30 @@ export function AssetPicker({boxes,selected,task,item,select}: {
     box_id: box?.box_id,
     limit: 100,
   }), 0)
+  // Keep older deployments and saved browser tests usable while the projection
+  // endpoint rolls out. A successful empty projection remains authoritative.
+  const legacy = useResource<{artifacts: OrderReport[]}>(
+    assetType === 'document' && box && assets.error ? api.artifacts(box.box_id) : undefined, 0)
   const error = assets.error
-  const rows = assets.data?.items
+  const legacyRows: AssetView[] | undefined = assets.error && legacy.data && box ? legacy.data.artifacts.map((r: OrderReport) => ({
+    asset_type: 'document',
+    asset_ref: null,
+    name: boxName(box),
+    status: r.status,
+    acceptance_status: r.acceptance_status,
+    relation: 'fulfillment_result',
+    materialized: false,
+    source: {
+      order_id: r.order_id,
+      task_id: r.task_id,
+      task_item_id: r.task_item_id,
+      box_id: r.box_id,
+    },
+    content: r.artifact,
+    created_at: r.created_at,
+    updated_at: r.created_at,
+  })) : undefined
+  const rows: AssetView[] | undefined = assets.data?.items ?? legacyRows
   const assetRows = rows?.map(r=>{
     const orderId = r.source.order_id
     const order: OrderReport = {
@@ -77,7 +99,8 @@ export function AssetPicker({boxes,selected,task,item,select}: {
     </div>
     {assetType === 'system' ? <div className="asset-type-empty">
       <strong>系统资产</strong>
-      {error ? <Empty error text={error}/> : !rows ? <Empty text="正在读取系统资产"/> : assetList}
+      {error ? <Empty error text={error}/> : !rows ? <Empty text="正在读取系统资产"/> :
+        !rows.length ? <Empty text="暂无已登记系统资产"/> : assetList}
     </div> : <>
       <div className="asset-type-label">文档资产</div>
       <label className="asset-picker">
@@ -87,7 +110,7 @@ export function AssetPicker({boxes,selected,task,item,select}: {
         </select>
         <small>{box?.box_context.produces.result_schema}</small>
       </label>
-      {error ? <Empty error text={error}/> : !rows ? <Empty text="正在读取文档资产"/> : assetList}
+      {error && !legacy.data ? <Empty error text={error}/> : !rows ? <Empty text="正在读取文档资产"/> : assetList}
     </>}
   </>
 }
