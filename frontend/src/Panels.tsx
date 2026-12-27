@@ -99,8 +99,9 @@ export function AssetPicker({boxes,selected,task,item,select}: {
     </div>
     {assetType === 'system' ? <div className="asset-type-empty">
       <strong>系统资产</strong>
-      {error ? <Empty error text={error}/> : !rows ? <Empty text="正在读取系统资产"/> :
-        !rows.length ? <Empty text="暂无已登记系统资产"/> : assetList}
+      {error ? <Empty error text={error}/> : !rows ? <Empty text="正在读取系统资产"/> : null}
+      {rows && !rows.length && <Empty text="暂无已登记系统资产"/>}
+      {rows && rows.length ? assetList : null}
     </div> : <>
       <div className="asset-type-label">文档资产</div>
       <label className="asset-picker">
