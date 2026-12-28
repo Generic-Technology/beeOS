@@ -158,7 +158,7 @@ function Workspace({ data, refresh, refreshing, reload }: {data: Dashboard; refr
             const rect=e.currentTarget.parentElement!.getBoundingClientRect()
             setAccessHeight(Math.max(118,Math.min(rect.height-400,rect.bottom-e.clientY-6)))
           }}/>}
-        <Access records={records} boxes={data.box_stats} orderId={orderId} collapsed={collapsed} toggle={()=>setCollapsed(!collapsed)}
+        <Access agent={data.agent_access} task={task} current={order} records={records} boxes={data.box_stats} orderId={orderId} collapsed={collapsed} toggle={()=>setCollapsed(!collapsed)}
           select={r=>{selectOrder(r);setSection(2)}}/>
       </div>
       <Evaluation task={task} item={item} box={box} order={!task || route.item || route.order ? order : undefined}

@@ -714,7 +714,7 @@ BOX = assemble(DECLARATION, COMPONENTS, schemas=ALL_SCHEMAS, handlers=HANDLERS)
 
 | 页面 | 位置 | 面向 | 能力 |
 |---|---|---|---|
-| **看板** | CLI（`python -m kanban.cli`）+ Web 控制台（`/`）| 运行观察 | 任务、盒子目录、履约评测与 Agent Access；只读展示与投料，不改声明 |
+| **看板** | CLI（`python -m kanban.cli`）+ Web 控制台（`/`）| 运行观察 | 任务、盒子目录、履约评测与履约 Agent 接入信息；只读展示与投料，不改声明 |
 | **体检台** | Workshop（`/workshop`）| 盒子声明检查 | 只读展示声明体检结论（三态：通过 / 有问题 / 没验到）|
 
 两者由同一个 Python 服务（`kanban/web.py`）托管，前端源码在 `frontend/`（React + TypeScript + Vite）。

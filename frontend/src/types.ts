@@ -51,6 +51,9 @@ export type Task = {
   task_id: string
   task_type?: string
   task_status?: string
+  organization_id?: string | null
+  creator_type?: string | null
+  creator_id?: string | null
   order_count: number
   at: string
   state: 'done' | 'failed' | 'cancelled' | 'waiting' | 'in_progress'
@@ -108,6 +111,15 @@ export type OrderReport = State & {
   item_key?: string
   intent?: string
   originator?: string
+  organization_id?: string | null
+  creator_type?: string | null
+  creator_id?: string | null
+  /** The authenticated execution identity, when the server exposes it. */
+  agent_id?: string | null
+  agent_name?: string | null
+  access_type?: string | null
+  access_status?: string | null
+  access_permissions?: string[] | null
   subject_ref?: string | null
   subject_kind?: string | null
   created_at: string
@@ -163,6 +175,18 @@ export type Dashboard = {
   box_stats: Box[]
   recent: OrderReport[]
   exceptions: OrderReport[]
+  /** Current task fulfillment Agent access context. Older servers omit this. */
+  agent_access?: AgentAccess | null
+}
+
+export type AgentAccess = {
+  subject?: string | null
+  name?: string | null
+  source?: string | null
+  access_type?: string | null
+  status?: string | null
+  permissions?: string[] | null
+  boxes?: string[] | null
 }
 
 export function boxName(box: Box) {

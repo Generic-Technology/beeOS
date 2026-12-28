@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { ArrowUpRight, Bot, Boxes, ChevronDown, ChevronUp, CircleAlert, ClipboardList, Filter, Inbox, Plus, Search, X } from 'lucide-react'
-import { boxName, dateTime, stateText, tone, type AssetView, type Box, type OrderReport, type Task, type TaskItem } from './types'
+import { boxName, dateTime, stateText, tone, type AgentAccess, type AssetView, type Box, type OrderReport, type Task, type TaskItem } from './types'
 import { api } from './api'
 import { useResource } from './data'
 
@@ -195,26 +195,73 @@ export function Tasks({ tasks, active, boxes, activeItemId, choose, chooseItem, 
   </section>
 }
 
-export function Access({ records, boxes, orderId, select, collapsed, toggle }: {
+function accessSourceLabel(source?: string | null) {
+  if (source === 'agent') return 'Agent'
+  if (source === 'system') return '系统'
+  if (source === 'human' || source === 'user') return '用户'
+  return source || '未标识'
+}
+
+function accessStatusLabel(status?: string | null) {
+  if (status === 'offline' || status === 'revoked') return ['不可用', 'muted']
+  if (status === 'executing' || status === 'in_progress') return ['执行中', 'info']
+  if (status === 'connected' || status === 'online') return ['已接入', 'good']
+  return ['待接入', 'muted']
+}
+
+export function Access({ records, boxes, orderId, select, collapsed, toggle, agent, task, current }: {
   records: OrderReport[]; boxes: Box[]; orderId?: string; select:(order:OrderReport)=>void; collapsed:boolean; toggle:()=>void
+  agent?: AgentAccess | null
+  task?: Task
+  current?: OrderReport
 }) {
-  return <section className="panel access" aria-label="Agent Access">
+  const access = agent || {}
+  const selected = current || records.find(r => r.order_id === orderId)
+  const creatorType = selected?.creator_type || task?.creator_type || access.source
+  const creatorId = selected?.creator_id || task?.creator_id || access.subject
+  const source = creatorType || access.source
+  const isAgent = creatorType === 'agent' || source === 'agent'
+  const identity = creatorId || (isAgent ? '履约 Agent' : access.name || access.subject || selected?.agent_name || selected?.agent_id || '未记录执行身份')
+  const accessType = creatorType === 'agent' ? 'Agent API' : creatorType === 'system' ? '系统调用' : creatorType === 'human' || creatorType === 'user' ? '用户会话' : access.access_type || selected?.access_type || '未记录接入方式'
+  const accessStatus = access.status || selected?.access_status ||
+    (task?.state === 'in_progress' ? 'executing' : creatorId || isAgent ? 'connected' : undefined)
+  const [statusText, statusTone] = accessStatusLabel(accessStatus)
+  const allowed = access.permissions || selected?.access_permissions || []
+  const scopeIds = access.boxes?.length ? access.boxes : task?.boxes?.map(b => b.box_id) || (selected?.box_id ? [selected.box_id] : [])
+  const scope = scopeIds.length ? scopeIds.map(id => boxes.find(b=>b.box_id === id)?.meta.display_name || id).join('、') : '选择任务后显示'
+  return <section className="panel access" aria-label="履约 Agent">
     <div className="panel-head">
-      <h2><Bot/>Agent Access</h2><span className="access-label">最近调用</span>
-      <button className="tool" aria-expanded={!collapsed} aria-label={collapsed ? '展开接入区':'折叠接入区'}
-        title={collapsed ? '展开接入区':'折叠接入区'} onClick={toggle}>{collapsed ? <ChevronUp/>:<ChevronDown/>}</button>
+      <h2><Bot/>履约 Agent</h2><span className="access-label">当前接入</span>
+      <button className="tool" aria-expanded={!collapsed} aria-label={collapsed ? '展开履约 Agent':'折叠履约 Agent'}
+        title={collapsed ? '展开履约 Agent':'折叠履约 Agent'} onClick={toggle}>{collapsed ? <ChevronUp/>:<ChevronDown/>}</button>
     </div>
-    {!collapsed && <div className="access-log">
-      <div className="access-line log-head"><span>发起来源</span><span>调用目标</span><span>时间</span><span>履约状态</span></div>
-      {records.map(r=>{
-        const box = boxes.find(b=>b.box_id === r.box_id)
-        return <button key={r.order_id} className="access-line" onClick={()=>select(r)} aria-pressed={r.order_id === orderId}
-          title={[r.originator, r.intent, r.order_id].filter(Boolean).join(' · ')}>
-          <span className="source">{r.originator || '未记录'}</span><span>{box?.meta.display_name || r.box_id}</span>
-          <time>{dateTime(r.created_at)}</time><Badge {...r}/><ArrowUpRight size={14}/>
-        </button>
-      })}
-      {!records.length && <Empty text="暂无可用的调用记录"/>}
+    {!collapsed && <div className="access-body">
+      <div className="agent-access-card">
+        <div className="agent-access-main">
+          <span className="agent-access-icon"><Bot size={17}/></span>
+          <div><strong>{identity}</strong><small>{accessSourceLabel(source)} · {accessType}</small></div>
+          <span className={'access-state ' + statusTone}><i className="dot"/>{statusText}</span>
+        </div>
+        <div className="agent-access-meta">
+          <span>执行范围 <b>{scope}</b></span>
+          {allowed.length > 0 && <span>权限 <b>{allowed.join('、')}</b></span>}
+        </div>
+      </div>
+      <details className="access-history">
+        <summary>调用记录 <small>{records.length}</small></summary>
+        <div className="access-log">
+          <div className="access-line log-head"><span>发起来源</span><span>履约目标</span><span>时间</span><span>履约状态</span></div>
+          {records.map(r=>{
+            const box = boxes.find(b=>b.box_id === r.box_id)
+            return <button key={r.order_id} className="access-line" onClick={()=>select(r)} aria-pressed={r.order_id === orderId}
+              title={[r.originator, r.intent, r.order_id].filter(Boolean).join(' · ')}>
+              <span className="source">{r.originator || '未记录'}</span><span>{box?.meta.display_name || r.box_id}</span>
+              <time>{dateTime(r.created_at)}</time><Badge {...r}/><ArrowUpRight size={14}/>
+            </button>
+          })}
+          {!records.length && <Empty text="当前任务暂无调用记录"/>}
+        </div>
+      </details>
     </div>}
   </section>
 }

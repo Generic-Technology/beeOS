@@ -93,7 +93,7 @@ test('four regions keep separate scroll positions and selections across polling'
   await page.goto(link)
   await expect(page.getByRole('heading', { name: '履约控制台' })).toBeVisible()
   const [tasks, map, report, access] = await Promise.all(
-    ['任务管理', '任务履约', '任务履约评测', 'Agent Access'].map(async name => {
+    ['任务管理', '任务履约', '任务履约评测', '履约 Agent'].map(async name => {
       const region = page.getByRole('region', { name, exact: true })
       await expect(region).toBeInViewport()
       return (await region.boundingBox())!
@@ -108,6 +108,7 @@ test('four regions keep separate scroll positions and selections across polling'
   await expect(panel).toContainText('无插件执行')
   await panel.evaluate(node => { node.scrollTop = 180 })
   await page.clock.fastForward(16000)
+  await page.getByText(/调用记录/).click()
   await expect(page.locator('.access-log')).toContainText('actor-2')
   await expect(page.getByRole('tab', { name: '操作记录' })).toHaveAttribute('aria-selected', 'true')
   await expect(panel).toHaveJSProperty('scrollTop', 180)
