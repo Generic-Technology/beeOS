@@ -129,9 +129,9 @@ export function Tasks({ tasks, active, boxes, activeItemId, choose, chooseItem, 
   const [filter,setFilter] = useState('')
   const filtered = tasks.filter(t => (!filter || t.state === filter) &&
     [t.label,t.ref,t.task_id,...t.boxes.map(b=>b.display_name)].join(' ').toLowerCase().includes(search.trim().toLowerCase()))
-  return <section className="panel tasks" aria-label="任务管理">
+  return <section className="panel tasks" aria-label="业务任务管理">
     <div className="panel-head">
-      <h2><ClipboardList/>任务管理</h2>
+      <h2><ClipboardList/>业务任务管理</h2>
       {compose && <button className="action" onClick={compose}><Plus size={16}/>提交任务</button>}
     </div>
     <div className="search-row">

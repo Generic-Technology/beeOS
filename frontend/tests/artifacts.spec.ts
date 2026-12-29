@@ -11,8 +11,13 @@ async function preview(page: Page, artifact_view: string, artifact: Record<strin
     acceptance_status: 'accepted', artifact_view, artifact, acceptance_detail,
     acceptance_summary: acceptance_detail.length ? { passed: 1, applicable: 1 } : null,
   }}))
+  await page.route('**/api/v1/assets**', route => route.fulfill({ json: {
+    items: [{ asset_type: 'document', name: '示例资产', status: 'completed', acceptance_status: 'accepted',
+      source: { order_id: 'fixture', box_id: 'demo_box' }, created_at: '2026-11-01T16:30:00Z' }],
+  }}))
   await page.goto('/?box=demo_box&order=fixture')
-  await page.getByRole('button', { name: '查看企业资产' }).click()
+  await page.getByRole('button', { name: '企业资产' }).click()
+  await page.getByRole('button', { name: /示例资产/ }).click()
   return page.getByRole('dialog')
 }
 
@@ -88,7 +93,7 @@ async function composer(page: Page, data = composerData()) {
   await page.route('**/api/v1/tasks', route =>
     route.fulfill({ status: 400, json: { error: '请核对输入' } }))
   await page.goto('/')
-  await page.getByRole('region', { name: '任务管理' }).getByRole('button', { name: '提交任务' }).click()
+  await page.getByRole('region', { name: '业务任务管理' }).getByRole('button', { name: '提交任务' }).click()
   return page.getByRole('dialog')
 }
 
@@ -155,7 +160,7 @@ test('a submission is read back through the new fulfillment order', async ({ pag
     artifact: { note: 'done' },
   } }))
   await page.goto('/')
-  await page.getByRole('region', { name: '任务管理' }).getByRole('button', { name: '提交任务' }).click()
+  await page.getByRole('region', { name: '业务任务管理' }).getByRole('button', { name: '提交任务' }).click()
   const dialog = page.getByRole('dialog')
   await dialog.getByRole('combobox', { name: 'BeeBox' }).selectOption('plain_box')
   await dialog.getByLabel('任务参数 · JSON').fill('{"sample_id":"A1"}')
@@ -183,7 +188,7 @@ test('a retry reuses the submission key while edits or another task get a new ke
   const edited = await attempt('检查改过的任务')
   expect(edited.key).not.toBe(first.key)
   await page.keyboard.press('Escape')
-  await page.getByRole('region', { name: '任务管理' }).getByRole('button', { name: '提交任务' }).click()
+  await page.getByRole('region', { name: '业务任务管理' }).getByRole('button', { name: '提交任务' }).click()
   expect((await attempt('检查改过的任务')).key).not.toBe(edited.key)
 })
 

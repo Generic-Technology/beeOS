@@ -38,7 +38,6 @@ function Workspace({ data, refresh, refreshing, reload }: {data: Dashboard; refr
   const records = [...new Map([...items, ...(order ? [order] : [])].map(r=>[r.order_id,r])).values()]
     .sort((a,b)=>b.created_at.localeCompare(a.created_at))
   const taskRoute = { task_id: task?.task_id, item: route.item }
-  const openAsset = () => { if (orderId) setArtifact(orderId) }
   const viewAsset = artifact && artifact === orderId && order?.artifact
   const mappedBoxes = boxes.map(b => {
     if (!order || b.box_id !== order.box_id) return b
@@ -99,7 +98,7 @@ function Workspace({ data, refresh, refreshing, reload }: {data: Dashboard; refr
 
   return <>
     <nav className="mobile-nav" aria-label="控制台区域">
-      {['任务管理','任务履约','履约评测'].map((label,i)=><button key={label} aria-pressed={section===i}
+      {['业务任务管理','任务履约','履约评测'].map((label,i)=><button key={label} aria-pressed={section===i}
         onClick={()=>setSection(i)}>{label}</button>)}
     </nav>
     <main className={'workspace section-' + section}>
@@ -163,7 +162,7 @@ function Workspace({ data, refresh, refreshing, reload }: {data: Dashboard; refr
       </div>
       <Evaluation task={task} item={item} box={box} order={!task || route.item || route.order ? order : undefined}
         error={selected.error || (route.order && selected.data && !order ? '履约记录与所选任务不匹配' : route.item && selected.data && !order ? '履约记录与所选履约对象不匹配' : undefined)}
-        loading={!!reportOrderId && !selected.data} refresh={reload} openAsset={openAsset}
+        loading={!!reportOrderId && !selected.data} refresh={reload}
         submit={canSubmit ? ()=>setCompose({initialBox:box?.box_id}) : undefined}/>
     </main>
     {artifact && !viewAsset && <div role="status" className="toast">

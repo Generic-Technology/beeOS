@@ -85,7 +85,7 @@ test('workshop refuses redirected API responses', async ({ page }) => {
     status: 302, headers: { location: 'https://external.invalid/api/workshop' },
   }))
   await page.goto('/workshop')
-  await expect(page.getByRole('banner').getByRole('status')).toContainText('刷新失败')
+  await expect(page.getByRole('alert')).toBeVisible()
   expect(redirected).toBe(false)
 })
 

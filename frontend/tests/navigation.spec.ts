@@ -131,6 +131,12 @@ test('opening a historical asset selects and downloads the corresponding order',
   historical.artifact_view = 'generic'
   await page.route('**/api/v1/boxes/demo_intake_box/artifacts', route =>
     route.fulfill({ json: { artifacts: [historical] } }))
+  await page.route('**/api/v1/assets**', route => route.fulfill({ json:
+    route.request().url().includes('type=system') ? { items: [] } : {
+      items: [{ asset_type: 'document', name: '历史资产', status: 'completed', acceptance_status: 'accepted',
+        source: { order_id: 'order-0', box_id: 'demo_intake_box' }, created_at: '2026-12-01T10:00:00Z' }],
+    },
+  }))
   await page.goto('/?box=demo_intake_box')
   await expect(page.locator('.order-header')).toContainText('已通过')
   await page.getByRole('button', { name: '企业资产', exact: true }).click()

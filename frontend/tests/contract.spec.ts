@@ -34,15 +34,22 @@ test('old artifacts use the manifest while unknown views keep the original JSON'
   await page.route('**/api/data', route => route.fulfill({ json: data }))
   await page.route('**/api/v1/boxes/flow_box', route =>
     route.fulfill({ json: { produces: { view: 'flow_graph' } } }))
+  let assetOrderId = 'old_record'
+  await page.route('**/api/v1/assets**', route => route.fulfill({ json: {
+    items: [{ asset_type: 'document', name: '流程资产', status: 'completed', acceptance_status: 'accepted',
+      source: { order_id: assetOrderId, box_id: 'flow_box' }, created_at: '2026-10-01T00:00:00Z' }],
+  }}))
   const artifact = { nodes: [{ node_id: '1', action: '入库核对' }] }
   for (const view of ['future_view', undefined]) {
     const id = view ?? 'old_record'
+    assetOrderId = id
     await page.route('**/api/v1/orders/' + id + '/report', route => route.fulfill({ json: {
       order_id: id, box_id: 'flow_box', status: 'completed', acceptance_status: 'accepted',
       created_at: '2026-10-01T00:00:00Z', artifact, artifact_view: view,
     } }))
     await page.goto('/?box=flow_box&order=' + id)
-    await page.getByRole('button', { name: '查看企业资产' }).click()
+    await page.getByRole('button', { name: '企业资产' }).click()
+    await page.getByRole('button', { name: /流程资产/ }).click()
     const dialog = page.getByRole('dialog')
     if (view) {
       await expect(dialog.locator('pre')).toHaveText(JSON.stringify(artifact, null, 2))

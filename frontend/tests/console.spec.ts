@@ -53,7 +53,7 @@ for (const [width, height] of [[1440, 900], [390, 844]]) {
     await page.getByRole('button', { name: '折叠履约 Agent' }).click()
     await expect(access).toBeHidden()
     await page.getByRole('button', { name: '展开履约 Agent' }).click()
-    await page.getByText(/调用记录/).click()
+    await page.locator('summary').filter({ hasText: '调用记录' }).click()
     await expect(access).toBeVisible()
     await expect(access).toContainText('当前任务暂无调用记录')
     await page.locator('[data-box="demo_design_box"]').click()

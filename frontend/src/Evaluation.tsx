@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ArrowUpRight, Check, CircleCheck, CircleMinus, CircleX, ClipboardCheck, FileBox, Plus, X } from 'lucide-react'
+import { Check, CircleCheck, CircleMinus, CircleX, ClipboardCheck, Plus, X } from 'lucide-react'
 import { Badge, Empty, Tabs } from './Panels'
 import { boxName, dateTime, tone, type OrderReport, type Box, type Task, type TaskItem } from './types'
 import { api, post } from './api'
@@ -124,8 +124,8 @@ function Exceptions({order}:{order:OrderReport}) {
   </>
 }
 
-export default function Evaluation({task,item,box,order,loading,error,refresh,openAsset,submit}:{
-  task?:Task; item?:TaskItem; box?:Box; order?:OrderReport; loading:boolean; error?:string; refresh:()=>void; openAsset:()=>void; submit?:()=>void
+export default function Evaluation({task,item,box,order,loading,error,refresh,submit}:{
+  task?:Task; item?:TaskItem; box?:Box; order?:OrderReport; loading:boolean; error?:string; refresh:()=>void; submit?:()=>void
 }) {
   const [tab,setTab] = useState(0)
   return <section className="panel evaluation" aria-label="任务履约评测">
@@ -156,7 +156,6 @@ export default function Evaluation({task,item,box,order,loading,error,refresh,op
       </> : !error && !task && <Empty text={loading ? '正在读取履约记录' : '暂无履约记录'}/>}
     </div>
     {box && <div className="report-actions">
-      {order?.artifact && <button className="secondary" onClick={openAsset}><FileBox size={16}/>查看企业资产<ArrowUpRight size={15}/></button>}
       {submit && <button className={order?.artifact ? 'tool' : 'secondary'} disabled={!box.task_entries.length}
         title={'提交至' + boxName(box)} onClick={submit}><Plus/>{!order?.artifact && '提交至' + boxName(box)}</button>}
     </div>}

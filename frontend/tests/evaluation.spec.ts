@@ -23,11 +23,7 @@ test('a rejected historical order keeps its original asset, trace and business c
   await page.goto(link)
   const report = page.getByRole('region', { name: '任务履约评测' })
   await expect(report.locator('.badge')).toHaveText('未通过')
-  await page.getByRole('button', { name: '查看企业资产' }).click()
-  const dialog = page.getByRole('dialog')
-  await expect(dialog.locator('strong')).toHaveText('订单明细')
-  await expect(dialog).toContainText('未满足验收条件')
-  await page.keyboard.press('Escape')
+  await expect(report.getByRole('button', { name: '查看企业资产' })).toHaveCount(0)
   await report.getByRole('tab', { name: '操作记录' }).click()
   await expect(report).toContainText('generate_model_elements')
   await expect(report).toContainText('未记录插件轨迹')
@@ -91,9 +87,9 @@ test('four regions keep separate scroll positions and selections across polling'
     ...order, op_trace: trace, plugin_trace: [], originator: 'actor-' + ++reads,
   } }))
   await page.goto(link)
-  await expect(page.getByRole('heading', { name: 'IFE｜集成履约环境' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '集成履约环境' })).toBeVisible()
   const [tasks, map, report, access] = await Promise.all(
-    ['任务管理', '任务履约', '任务履约评测', '履约 Agent'].map(async name => {
+    ['业务任务管理', '任务履约', '任务履约评测', '履约 Agent'].map(async name => {
       const region = page.getByRole('region', { name, exact: true })
       await expect(region).toBeInViewport()
       return (await region.boundingBox())!
@@ -112,7 +108,7 @@ test('four regions keep separate scroll positions and selections across polling'
   await expect(page.locator('.access-log')).toContainText('actor-2')
   await expect(page.getByRole('tab', { name: '操作记录' })).toHaveAttribute('aria-selected', 'true')
   await expect(panel).toHaveJSProperty('scrollTop', 180)
-  await expect(page.getByRole('region', { name: '任务管理' })).toBeInViewport()
+  await expect(page.getByRole('region', { name: '业务任务管理' })).toBeInViewport()
   expect(await page.evaluate(() => window.scrollY)).toBe(0)
 })
 
