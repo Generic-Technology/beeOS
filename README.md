@@ -1,20 +1,20 @@
-# BeeOS
+# IFE（Integrated Fulfillment Environment）
 
-> Business Fulfillment Operating System — 业务履约操作系统
+> 集成履约环境（IFE）面向业务人员提供业务履约能力，由 BeeOS 提供底层平台与运行时。
 
-BeeOS 用明确的输入、业务结果、验收标准和例外规则，把一项业务责任组织成可运行、可核对的 **beeBox（业务履约盒子）**。
+IFE 用明确的输入、业务结果、验收标准和例外规则，把一项业务责任组织成可运行、可核对的 **beeBox（业务履约盒子）**。
 每次运行留下产物、执行轨迹与验收结论，供业务负责人和开发者检查交付是否成立。
 
 **当前处于早期开发阶段**，适合本地体验、业务建模和集成验证。生产采用前请阅读[成熟度与限制](#成熟度与限制)。
 
 [快速开始](#快速开始) · [运行示例](#运行示例) · [业务场景](#业务场景) · [文档](#文档导航) · [许可证](#许可证)
 
-## 为什么使用 BeeOS
+## 为什么使用 IFE
 
 当一个业务任务需要串联模型、程序和人工决策时，团队需要共同约定：输入是否合格、交付什么、怎样验收、异常由谁接手。
-BeeOS 把这些约定写进盒子的声明，并在执行前后检查。
+IFE 把这些约定写进盒子的声明，并在执行前后检查。
 
-| 业务问题 | BeeOS 中的实现 |
+| 业务问题 | IFE 中的实现 |
 |---|---|
 | 什么输入可以开始处理？ | Schema 与输入契约校验 |
 | 应该交付什么、怎么算合格？ | Result 与 Acceptance 验收规则 |
@@ -47,7 +47,7 @@ BEEOS_TRUSTED_LOCAL=1 python -m kanban.web
 
 如使用更高版本 Python，请将 `python3.11` 替换为对应解释器命令。
 `BEEOS_TRUSTED_LOCAL=1` 仅供本机回环地址上的独立开发服务使用。共享部署请使用企业账号登录。已有开发库时跳过 `createdb`，按实际连接串设置 `BEEOS_DATABASE_URL`。
-打开 [履约控制台](http://localhost:8765) 查看任务、BeeBox、履约评测和调用记录。打开 [Workshop 体检台](http://localhost:8765/workshop) 检查声明。
+打开 [IFE 履约控制台](http://localhost:8765) 查看任务、BeeBox、履约评测和企业资产。打开 [BeeOS Workshop 体检台](http://localhost:8765/workshop) 检查声明。
 Python 服务直接托管两个页面的构建产物。缺少构建产物时，对应页面返回 HTTP 503 并提示构建，JSON API 仍可使用。开发与浏览器测试见[控制台说明](kanban/README.md)。
 新安装尚无履约历史，可在下方示例运行后刷新看板。停止服务使用 `Ctrl+C`；端口被占用时可用 `python -m kanban.web --port 8766`。
 

@@ -183,7 +183,7 @@ function App() {
   const reload = () => setRefresh(n=>n+1)
   return <>
     <AppHeader error={error} at={at} refresh={refresh} reload={reload}/>
-    {data ? <Workspace data={data} refresh={refresh} refreshing={refreshing} reload={reload}/> : <Empty text={error || '正在载入履约控制台'} error={!!error}/>}
+    {data ? <Workspace data={data} refresh={refresh} refreshing={refreshing} reload={reload}/> : <Empty text={error || '正在载入 IFE 履约控制台'} error={!!error}/>}
   </>
 }
 

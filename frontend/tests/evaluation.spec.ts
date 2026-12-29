@@ -91,7 +91,7 @@ test('four regions keep separate scroll positions and selections across polling'
     ...order, op_trace: trace, plugin_trace: [], originator: 'actor-' + ++reads,
   } }))
   await page.goto(link)
-  await expect(page.getByRole('heading', { name: '履约控制台' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'IFE｜集成履约环境' })).toBeVisible()
   const [tasks, map, report, access] = await Promise.all(
     ['任务管理', '任务履约', '任务履约评测', '履约 Agent'].map(async name => {
       const region = page.getByRole('region', { name, exact: true })

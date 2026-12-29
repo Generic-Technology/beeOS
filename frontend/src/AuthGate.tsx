@@ -99,9 +99,9 @@ export function Logout() {
   </>
 }
 
-function Screen({children}: {children: ReactNode}) {
+function Screen({children, workshop = false}: {children: ReactNode; workshop?: boolean}) {
   return <main className="access-screen">
-    <section className="panel account-form"><Brand/>{children}</section>
+    <section className="panel account-form"><Brand name={workshop ? 'BeeOS' : 'IFE'}/>{children}</section>
   </main>
 }
 
@@ -147,20 +147,20 @@ export default function AuthGate({ children, workshop }: { children: ReactNode; 
     }
   }, [])
 
-  if (error) return <Screen>
+  if (error) return <Screen workshop={workshop}>
     <span role="alert">{error}</span>
     <button className="secondary" onClick={()=>location.reload()}>重试</button>
   </Screen>
-  if (session === undefined) return <Screen><p role="status">正在检查登录状态…</p></Screen>
-  if (!session) return <Screen><Login message={message} success={user=>{
+  if (session === undefined) return <Screen workshop={workshop}><p role="status">正在检查登录状态…</p></Screen>
+  if (!session) return <Screen workshop={workshop}><Login message={message} success={user=>{
     apply(user)
     changes.current?.postMessage('signed-in')
   }}/></Screen>
   return <SessionContext.Provider value={{session, endSession}}>
-    {session.must_change_password ? <Screen><ChangePassword/><Logout/></Screen>
+    {session.must_change_password ? <Screen workshop={workshop}><ChangePassword/><Logout/></Screen>
       : workshop && session.role !== 'platform_admin'
-        ? <Screen><h1>无访问权限</h1><p role="alert">体检台仅对平台管理员开放。</p>
-          <a className="action" href="/">返回履约控制台</a><Logout/></Screen>
+        ? <Screen workshop={workshop}><h1>无访问权限</h1><p role="alert">体检台仅对平台管理员开放。</p>
+          <a className="action" href="/">返回 IFE 履约控制台</a><Logout/></Screen>
         : children}
   </SessionContext.Provider>
 }
