@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ArrowUpRight, Bot, Boxes, ChevronDown, ChevronUp, CircleAlert, ClipboardList, Filter, Inbox, Plus, Search, X } from 'lucide-react'
 import { boxName, dateTime, stateText, tone, type AgentAccess, type AssetView, type Box, type OrderReport, type Task, type TaskItem } from './types'
 import { api } from './api'
@@ -211,41 +211,77 @@ function accessStatusLabel(status?: string | null) {
 
 export function Access({ records, boxes, orderId, select, collapsed, toggle, agent, task, current }: {
   records: OrderReport[]; boxes: Box[]; orderId?: string; select:(order:OrderReport)=>void; collapsed:boolean; toggle:()=>void
-  agent?: AgentAccess | null
+  agent?: AgentAccess | AgentAccess[] | null
   task?: Task
   current?: OrderReport
 }) {
-  const access = agent || {}
   const selected = current || records.find(r => r.order_id === orderId)
-  const creatorType = selected?.creator_type || task?.creator_type || access.source
-  const creatorId = selected?.creator_id || task?.creator_id || access.subject
-  const source = creatorType || access.source
+  const accessList = agent ? (Array.isArray(agent) ? agent : [agent]) : []
+  const selectedCreatorType = selected?.creator_type || task?.creator_type
+  const selectedCreatorId = selected?.creator_id || task?.creator_id
+  const preferred = accessList.find(row => row.subject === selectedCreatorId) || accessList[0] || {}
+  const creatorType = selectedCreatorType || preferred.source
+  const creatorId = selectedCreatorId || preferred.subject
+  const source = creatorType || preferred.source
   const isAgent = creatorType === 'agent' || source === 'agent'
-  const identity = creatorId || (isAgent ? '履约 Agent' : access.name || access.subject || selected?.agent_name || selected?.agent_id || '未记录执行身份')
-  const accessType = creatorType === 'agent' ? 'Agent API' : creatorType === 'system' ? '系统调用' : creatorType === 'human' || creatorType === 'user' ? '用户会话' : access.access_type || selected?.access_type || '未记录接入方式'
-  const accessStatus = access.status || selected?.access_status ||
+  const identity = preferred.name || preferred.display_name || creatorId || (isAgent ? '履约 Agent' : selected?.agent_name || selected?.agent_id || '未记录执行身份')
+  const accessType = creatorType === 'agent' ? 'Agent API' : creatorType === 'system' ? '系统调用' : creatorType === 'human' || creatorType === 'user' ? '用户会话' : preferred.access_type || selected?.access_type || '未记录接入方式'
+  const accessStatus = preferred.status || selected?.access_status ||
     (task?.state === 'in_progress' ? 'executing' : creatorId || isAgent ? 'connected' : undefined)
-  const [statusText, statusTone] = accessStatusLabel(accessStatus)
-  const allowed = access.permissions || selected?.access_permissions || []
-  const scopeIds = access.boxes?.length ? access.boxes : task?.boxes?.map(b => b.box_id) || (selected?.box_id ? [selected.box_id] : [])
-  const scope = scopeIds.length ? scopeIds.map(id => boxes.find(b=>b.box_id === id)?.meta.display_name || id).join('、') : '选择任务后显示'
+  const allowed = preferred.permissions || selected?.access_permissions || []
+  const scopeIds = preferred.boxes?.length ? preferred.boxes : task?.boxes?.map(b => b.box_id) || (selected?.box_id ? [selected.box_id] : [])
+  const baseAgent: AgentAccess = {
+    ...preferred,
+    subject: creatorId || preferred.subject,
+    name: identity,
+    source,
+    access_type: accessType,
+    status: accessStatus,
+    permissions: allowed,
+    boxes: scopeIds,
+  }
+  const hasSelectedAgent = !!creatorId && accessList.some(row =>
+    (row.subject || row.name || row.display_name) === creatorId)
+  const agents = accessList.length
+    ? (creatorId && !hasSelectedAgent ? [baseAgent, ...accessList] : accessList)
+    : [baseAgent]
+  const uniqueAgents = agents.reduce<AgentAccess[]>((result, row) => {
+    const key = row.subject || row.name || row.display_name || '履约 Agent'
+    if (!result.some(item => (item.subject || item.name || item.display_name || '履约 Agent') === key)) result.push(row)
+    return result
+  }, [])
+  if (!uniqueAgents.length) uniqueAgents.push(baseAgent)
+  const currentKey = creatorId || preferred.subject || preferred.name || preferred.display_name
+  const [activeKey, setActiveKey] = useState<string | undefined>(currentKey || undefined)
+  useEffect(()=>setActiveKey(currentKey || undefined), [currentKey])
+  const activeAgentKey = activeKey && uniqueAgents.some(row => (row.subject || row.name || row.display_name) === activeKey)
+    ? activeKey : currentKey || (uniqueAgents[0].subject || uniqueAgents[0].name || uniqueAgents[0].display_name)
   return <section className="panel access" aria-label="履约 Agent">
     <div className="panel-head">
-      <h2><Bot/>履约 Agent</h2><span className="access-label">当前接入</span>
+      <h2><Bot/>履约 Agent <small className="agent-count">· {uniqueAgents.length} 个</small></h2><span className="access-label">当前接入</span>
       <button className="tool" aria-expanded={!collapsed} aria-label={collapsed ? '展开履约 Agent':'折叠履约 Agent'}
         title={collapsed ? '展开履约 Agent':'折叠履约 Agent'} onClick={toggle}>{collapsed ? <ChevronUp/>:<ChevronDown/>}</button>
     </div>
     {!collapsed && <div className="access-body">
-      <div className="agent-access-card">
-        <div className="agent-access-main">
-          <span className="agent-access-icon"><Bot size={17}/></span>
-          <div><strong>{identity}</strong><small>{accessSourceLabel(source)} · {accessType}</small></div>
-          <span className={'access-state ' + statusTone}><i className="dot"/>{statusText}</span>
-        </div>
-        <div className="agent-access-meta">
-          <span>执行范围 <b>{scope}</b></span>
-          {allowed.length > 0 && <span>权限 <b>{allowed.join('、')}</b></span>}
-        </div>
+      <div className="agent-access-list" aria-label="履约 Agent 列表">
+        {uniqueAgents.map((row, index) => {
+          const rowKey = row.subject || row.name || row.display_name || '履约 Agent-' + index
+          const rowSource = row.source || source
+          const rowType = row.access_type || (rowSource === 'agent' ? 'Agent API' : '未记录接入方式')
+          const rowStatus = row.status || (rowKey === currentKey ? accessStatus : undefined)
+          const [rowStatusText, rowStatusTone] = accessStatusLabel(rowStatus)
+          const rowScopeIds = row.boxes?.length ? row.boxes : rowKey === currentKey ? scopeIds : []
+          const rowScope = rowScopeIds.length ? rowScopeIds.map(id => boxes.find(b=>b.box_id === id)?.meta.display_name || id).join('、') : '未指定范围'
+          const rowName = row.name || row.display_name || row.subject || (rowSource === 'agent' ? '履约 Agent' : '未记录执行身份')
+          const active = rowKey === activeAgentKey
+          return <button key={rowKey} className={'agent-access-tile' + (active ? ' active' : '')} aria-pressed={active}
+            onClick={()=>setActiveKey(rowKey)} title={[rowName, rowType, rowScope].join(' · ')}>
+            <div className="agent-tile-head"><span className="agent-access-icon"><Bot size={17}/></span><strong>{rowName}</strong>
+              <span className={'access-state ' + rowStatusTone}><i className="dot"/>{rowStatusText}</span></div>
+            <small>{accessSourceLabel(rowSource)} · {rowType}</small>
+            <span className="agent-tile-scope">执行范围 <b>{rowScope}</b></span>
+          </button>
+        })}
       </div>
       <details className="access-history">
         <summary>调用记录 <small>{records.length}</small></summary>

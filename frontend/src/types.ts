@@ -176,17 +176,23 @@ export type Dashboard = {
   recent: OrderReport[]
   exceptions: OrderReport[]
   /** Current task fulfillment Agent access context. Older servers omit this. */
-  agent_access?: AgentAccess | null
+  agent_access?: AgentAccess | AgentAccess[] | null
+  /** Preferred plural form for a future Agent registry response. */
+  agent_accesses?: AgentAccess[] | null
 }
 
 export type AgentAccess = {
   subject?: string | null
   name?: string | null
+  display_name?: string | null
+  role?: string | null
   source?: string | null
   access_type?: string | null
   status?: string | null
   permissions?: string[] | null
   boxes?: string[] | null
+  last_activity?: string | null
+  current_task?: string | null
 }
 
 export function boxName(box: Box) {

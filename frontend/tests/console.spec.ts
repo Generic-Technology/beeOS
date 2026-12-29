@@ -11,7 +11,12 @@ const data = dashboard([
   box('demo_intake_box', '需求盒'),
   box('demo_testing_box', '测试盒'),
   box('demo_ops_box', '运维盒'),
-])
+], {
+  agent_access: [
+    { subject: 'agent-archive', name: '档案 Agent', source: 'agent', access_type: 'Agent API', status: 'connected', boxes: ['demo_design_box'] },
+    { subject: 'agent-audit', name: '审计 Agent', source: 'agent', access_type: 'MCP', status: 'online', boxes: ['demo_testing_box'] },
+  ],
+})
 
 for (const [width, height] of [[1440, 900], [390, 844]]) {
   test('topology, navigation and access at ' + width, async ({ page }) => {
@@ -40,6 +45,10 @@ for (const [width, height] of [[1440, 900], [390, 844]]) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
     const access = page.locator('.access-log')
     await expect(page.getByRole('region', { name: '履约 Agent' })).toBeVisible()
+    await expect(page.locator('.agent-access-tile')).toHaveCount(2)
+    await expect(page.locator('.agent-access-tile').first()).toHaveAttribute('aria-pressed', 'true')
+    await page.locator('.agent-access-tile').nth(1).click()
+    await expect(page.locator('.agent-access-tile').nth(1)).toHaveAttribute('aria-pressed', 'true')
     await expect(access).toBeHidden()
     await page.getByRole('button', { name: '折叠履约 Agent' }).click()
     await expect(access).toBeHidden()
