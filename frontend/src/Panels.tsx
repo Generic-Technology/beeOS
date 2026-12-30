@@ -88,14 +88,20 @@ export function AssetPicker({boxes,selected,task,item,select}: {
     return {asset: r, order, orderId}
   })
   const assetLabel = assetType === 'system' ? '系统' : assetType === 'data' ? '数据' : '文档'
-  const assetList = (assetRows && !assetRows.length) ? <Empty text={`暂无${assetLabel}资产`}/> : assetRows?.map(({asset:r,order,orderId})=>
-    <button key={r.source.result_record_id || r.asset_ref || r.name + r.created_at} className="asset-row" title={r.asset_ref || r.name}
+  const assetList = (assetRows && !assetRows.length) ? <Empty text={`暂无${assetLabel}资产`}/> : assetRows?.map(({asset:r,order,orderId})=> {
+    const href = r.url || r.access_url || r.link
+    const content = <>
+      <span>{r.name}<small>{href || r.asset_ref || dateTime(r.created_at)}{orderId ? ' · ' + orderId.slice(0,8) : ''}</small></span>
+      {assetType === 'document' && <Badge {...order}/>}<ArrowUpRight size={15}/>
+    </>
+    if (href && (assetType === 'system' || assetType === 'data')) {
+      return <a key={r.source.result_record_id || r.asset_ref || r.name + r.created_at} className="asset-row" title={href}
+        href={href} target="_blank" rel="noreferrer">{content}</a>
+    }
+    return <button key={r.source.result_record_id || r.asset_ref || r.name + r.created_at} className="asset-row" title={r.asset_ref || r.name}
       disabled={!orderId || !r.source.box_id}
-      onClick={()=>orderId && r.source.box_id && select(r.source.box_id,orderId)}>
-      <span>{r.name}<small>{dateTime(r.created_at)}{orderId ? ' · ' + orderId.slice(0,8) : ''}</small></span>
-      <Badge {...order}/><ArrowUpRight size={15}/>
-    </button>
-  )
+      onClick={()=>orderId && r.source.box_id && select(r.source.box_id,orderId)}>{content}</button>
+  })
   return <>
     <div className="asset-types" role="tablist" aria-label="企业资产类型">
       <button role="tab" aria-selected={assetType==='system'} onClick={()=>setAssetType('system')}>系统资产</button>

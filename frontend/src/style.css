@@ -188,7 +188,8 @@ time,.sync,.donut { font-variant-numeric: tabular-nums }
 .asset-picker>span { color:#627582; font-size:11px }
 .asset-picker select { width:100%; border:1px solid var(--border); border-radius:5px; background:white; padding:6px }
 .asset-row .badge { margin-left:auto }
-.drawer .asset-row { border-bottom:1px solid var(--line); font-size:13px }
+.drawer .asset-row { width:100%; display:flex; align-items:center; gap:9px; border-bottom:1px solid var(--line); font-size:13px; text-align:left; text-decoration:none; color:inherit }
+.drawer a.asset-row:hover { background:#f5f9fa }
 .access { grid-row:2 }
 .access .panel-head { justify-content:flex-start; height:44px }
 .access .panel-head button { margin-left:auto }

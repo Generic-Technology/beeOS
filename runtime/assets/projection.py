@@ -58,6 +58,7 @@ def project_result_asset(
         or "未命名资产"
     )
     asset_ref = descriptor.get("asset_ref") or descriptor.get("ref")
+    url = descriptor.get("url") or descriptor.get("access_url") or descriptor.get("link")
     status = descriptor.get("asset_status") or descriptor.get("status")
     if status is None:
         status = "active" if acceptance_status == "accepted" else (order_status or "unknown")
@@ -65,6 +66,7 @@ def project_result_asset(
     return {
         "asset_type": asset_type,
         "asset_ref": str(asset_ref) if asset_ref is not None else None,
+        "url": str(url) if url is not None else None,
         "name": str(name),
         "status": str(status),
         "acceptance_status": acceptance_status,

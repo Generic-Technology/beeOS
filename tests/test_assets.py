@@ -1,4 +1,5 @@
 from runtime.assets.projection import project_result_asset
+from runtime.assets.catalog import list_system_assets
 
 
 def _result(result_type="artifact", ext=None):
@@ -57,3 +58,26 @@ def test_external_change_without_descriptor_is_not_inferred_as_system_asset():
         order_status="completed",
         source={"order_id": "order-1"},
     ) is None
+
+
+def test_explicit_asset_descriptor_keeps_access_url():
+    asset = project_result_asset(
+        result=_result(ext={"asset": {"asset_type": "system", "url": "https://example.test"}}),
+        content={"ok": True},
+        acceptance_status="accepted",
+        order_status="completed",
+        source={"order_id": "order-1"},
+    )
+    assert asset["url"] == "https://example.test"
+
+
+def test_wanxin_system_catalog_uses_existing_integration_urls(monkeypatch):
+    monkeypatch.delenv("BEEOS_SYSTEM_ASSETS", raising=False)
+    monkeypatch.setenv("BEEOS_ORGANIZATION", "wanxin")
+    monkeypatch.setenv("WANXIN_BASE_URL", "http://101.37.146.194/wanxin/system")
+    monkeypatch.setenv("WANXIN_SITE_URL", "http://101.37.146.194/wanxin")
+    assets = list_system_assets("wanxin")
+    assert [(row["name"], row["url"]) for row in assets] == [
+        ("万鑫内网", "http://101.37.146.194/wanxin/system/archive/projects"),
+        ("万鑫官网", "http://101.37.146.194/wanxin/index.html"),
+    ]

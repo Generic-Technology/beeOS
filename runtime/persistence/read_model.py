@@ -33,6 +33,7 @@ from runtime.persistence.statuses import BUILTIN_OP_ACCEPTANCE
 from runtime.persistence.visibility import TaskScope
 from runtime.persistence.waiting import current_action
 from runtime.assets.projection import project_result_asset
+from runtime.assets.catalog import list_system_assets
 from runtime.reporting import task_summary
 
 
@@ -233,6 +234,19 @@ class RuntimeReadModel:
             asset_type = str(asset_type).strip().lower()
             if asset_type not in {"system", "document", "data"}:
                 return []
+        # Configured system links are organization-level directory entries. A
+        # task/order filter means the caller is asking for fulfillment results,
+        # so leave the static catalog out of that scoped query.
+        include_catalog = asset_type in (None, "system") and not any(
+            (task_id, task_item_id, box_id, order_id)
+        )
+        catalog_assets: list[dict[str, Any]] = []
+        if include_catalog:
+            catalog_assets = list_system_assets(self.scope.organization)
+            if status is not None:
+                catalog_assets = [
+                    asset for asset in catalog_assets if asset["status"] == status
+                ]
         predicate, params = self.scope.predicate()
         clauses = [predicate]
         if asset_type is not None:
@@ -299,7 +313,7 @@ class RuntimeReadModel:
         with self.database.transaction() as conn:
             rows = conn.execute(sql, params).fetchall()
 
-        assets: list[dict[str, Any]] = []
+        assets: list[dict[str, Any]] = list(catalog_assets)
         for row in rows:
             acceptance_status = None
             if row.get("acceptance_op_status") == "succeeded":
@@ -328,7 +342,7 @@ class RuntimeReadModel:
             asset["created_at"] = _iso(row["created_at"])
             asset["updated_at"] = _iso(row["updated_at"])
             assets.append(asset)
-        return assets
+        return assets[: max(1, min(200, int(limit)))]
 
     def _load_children(
         self, conn: Any, order_ids: list[Any]

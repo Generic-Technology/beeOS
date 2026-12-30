@@ -152,6 +152,10 @@ export type AssetView = {
   asset_type: 'system' | 'document' | string
   asset_ref?: string | null
   name: string
+  /** Optional directory link for registered system or data assets. */
+  url?: string | null
+  access_url?: string | null
+  link?: string | null
   status?: string | null
   acceptance_status?: string | null
   relation?: string | null
