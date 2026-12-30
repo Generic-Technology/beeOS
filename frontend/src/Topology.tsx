@@ -181,7 +181,7 @@ export default function Topology({ boxes, selected, onSelect }: Props) {
   }, [ids])
   return <div className="topo">
     <div ref={frame} className="topo-viewport">
-      {boxes.length === 0 ? <div className="topo-empty">暂无 BeeBox</div> :
+      {boxes.length === 0 ? <div className="topo-empty">暂无企业业务流程</div> :
         width > 0 && height > 0 &&
         <div className="topo-stage" style={{ height: graph.stageHeight }}>
           <Models nodes={graph.nodes} width={width} height={graph.stageHeight} focus={hover ?? selected} />

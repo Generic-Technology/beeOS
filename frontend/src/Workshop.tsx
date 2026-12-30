@@ -74,9 +74,9 @@ function Directory({ boxes, counts, current, choose }: Catalog & {
     active?.scrollIntoView({ block: 'nearest' })
   }, [current, search])
 
-  return <aside className="panel directory" aria-label="盒子目录">
+  return <aside className="panel directory" aria-label="企业业务流程目录">
     <div className="panel-head">
-      <h2><Boxes/>BeeBox 目录 <small>{counts.boxes}</small></h2>
+      <h2><Boxes/>企业业务流程目录 <small>{counts.boxes}</small></h2>
       <div className="catalog-counts">
         <span><i className="dot good"/>通过 <b>{counts.passed}</b></span>
         <span><i className="dot bad"/>有问题 <b>{counts.failed}</b></span>

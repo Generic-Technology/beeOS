@@ -118,7 +118,7 @@ function Workspace({ data, refresh, refreshing, reload }: {data: Dashboard; refr
           <div className="canvas">
             <div className="choice-bar">
               <button className="secondary" aria-expanded={drawer==='boxes'} onClick={()=>setDrawer(drawer==='boxes'?undefined:'boxes')}>
-                <BoxIcon/>BeeBox <b>{boxes.length}</b><ChevronDown/>
+                <BoxIcon/>企业业务流程 <b>{boxes.length}</b><ChevronDown/>
               </button>
               <button className="secondary" aria-expanded={drawer==='assets'} onClick={()=>setDrawer(drawer==='assets'?undefined:'assets')}>
                 <Database/>企业资产<ChevronDown/>
@@ -128,7 +128,7 @@ function Workspace({ data, refresh, refreshing, reload }: {data: Dashboard; refr
             {drawer && <>
               <div className="scrim" onClick={()=>setDrawer(undefined)}/>
               <div className={'drawer ' + drawer}>
-                <div><strong>{drawer==='boxes'?'BeeBox':'企业资产'}</strong>
+                <div><strong>{drawer==='boxes'?'企业业务流程':'企业资产'}</strong>
                   <button className="tool" title="关闭" onClick={()=>setDrawer(undefined)}><X/></button></div>
                 {drawer === 'boxes' ? boxes.map(b=><button key={b.box_id} aria-pressed={b===box}
                   onClick={()=>selectBox(b.box_id)}>

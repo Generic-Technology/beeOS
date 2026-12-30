@@ -35,9 +35,10 @@ time,.sync,.donut { font-variant-numeric: tabular-nums }
   height:64px; flex:none; background:white; padding:0 24px; gap:16px;
   border-bottom:1px solid var(--border);
 }
+.header-actions { margin-left:auto; display:flex; align-items:center; gap:16px }
 .brand { gap:10px; font-size:23px; line-height:1; font-weight:760 }
 .app-head h1 { font-size:17px; border-left:1px solid var(--border); padding-left:16px; line-height:22px }
-.sync { margin-left:auto; gap:7px; color:var(--muted); font-size:12px }
+.sync { gap:7px; color:var(--muted); font-size:12px }
 .workshop { text-decoration:none; border-left:1px solid var(--border); padding:2px 0 2px 19px; font-size:13px; color:#405565; gap:8px }
 .workshop:hover { color:var(--brand) }
 .tool { width:30px; height:30px; flex:none; justify-content:center; border-radius:5px; color:#506673 }

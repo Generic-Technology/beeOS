@@ -99,7 +99,7 @@ async function composer(page: Page, data = composerData()) {
 
 test('the declared text capability determines the default destination', async ({ page }) => {
   const dialog = await composer(page)
-  const target = dialog.getByRole('combobox', { name: 'BeeBox' })
+  const target = dialog.getByRole('combobox', { name: '企业业务流程' })
   await expect(target).toHaveValue('text_box')
   await expect(target.locator('option[value="media_box"]')).toHaveCount(1)
   await dialog.getByLabel('任务描述').fill('  处理这段描述  ')
@@ -122,7 +122,7 @@ test('the declared text capability determines the default destination', async ({
 
 test('media upload uses the declared formats and keeps HEIC bytes for server decoding', async ({ page }) => {
   const dialog = await composer(page)
-  await dialog.getByRole('combobox', { name: 'BeeBox' }).selectOption('media_box')
+  await dialog.getByRole('combobox', { name: '企业业务流程' }).selectOption('media_box')
   const input = dialog.locator('input[type=file]:not([capture])')
   await expect(input).toHaveAttribute('accept', 'image/jpeg,image/heic')
   const buffer = Buffer.from('fake-heic-bytes')
@@ -162,7 +162,7 @@ test('a submission is read back through the new fulfillment order', async ({ pag
   await page.goto('/')
   await page.getByRole('region', { name: '业务任务管理' }).getByRole('button', { name: '提交任务' }).click()
   const dialog = page.getByRole('dialog')
-  await dialog.getByRole('combobox', { name: 'BeeBox' }).selectOption('plain_box')
+  await dialog.getByRole('combobox', { name: '企业业务流程' }).selectOption('plain_box')
   await dialog.getByLabel('任务参数 · JSON').fill('{"sample_id":"A1"}')
   await dialog.getByRole('button', { name: '提交任务' }).click()
   await expect(page).toHaveURL('/?task_id=task-1&box=plain_box&order=order-1')

@@ -132,7 +132,7 @@ test('opening a historical asset selects and downloads the corresponding order',
   await page.route('**/api/v1/boxes/demo_intake_box/artifacts', route =>
     route.fulfill({ json: { artifacts: [historical] } }))
   await page.route('**/api/v1/assets**', route => route.fulfill({ json:
-    route.request().url().includes('type=system') ? { items: [] } : {
+    /type=(system|data)/.test(route.request().url()) ? { items: [] } : {
       items: [{ asset_type: 'document', name: '历史资产', status: 'completed', acceptance_status: 'accepted',
         source: { order_id: 'order-0', box_id: 'demo_intake_box' }, created_at: '2026-12-01T10:00:00Z' }],
     },
@@ -143,6 +143,8 @@ test('opening a historical asset selects and downloads the corresponding order',
   await expect(page.getByRole('tab', { name: '文档资产' })).toHaveAttribute('aria-selected', 'true')
   await page.getByRole('tab', { name: '系统资产' }).click()
   await expect(page.locator('.asset-type-empty')).toContainText('暂无已登记系统资产')
+  await page.getByRole('tab', { name: '数据资产' }).click()
+  await expect(page.locator('.asset-type-empty')).toContainText('暂无已登记数据资产')
   await page.getByRole('tab', { name: '文档资产' }).click()
   await page.locator('.asset-row').click()
   await expect(page).toHaveURL('/?box=demo_intake_box&order=order-0')

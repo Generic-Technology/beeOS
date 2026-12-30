@@ -231,7 +231,7 @@ class RuntimeReadModel:
         """
         if asset_type is not None:
             asset_type = str(asset_type).strip().lower()
-            if asset_type not in {"system", "document"}:
+            if asset_type not in {"system", "document", "data"}:
                 return []
         predicate, params = self.scope.predicate()
         clauses = [predicate]

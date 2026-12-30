@@ -37,14 +37,17 @@ function itemStateText(status?: string | null) {
 export function AssetPicker({boxes,selected,task,item,select}: {
   boxes: Box[]; selected?: Box; task?: Task; item?: TaskItem; select:(boxId:string,orderId:string)=>void
 }) {
-  const [assetType,setAssetType] = useState<'system'|'document'>('document')
+  const [assetType,setAssetType] = useState<'system'|'document'|'data'>('document')
   const [id,setId] = useState(selected?.box_id)
   const box = boxes.find(b=>b.box_id===id)
   const assets = useResource<{items: AssetView[]; next_cursor?: string | null}>(api.assets({
     type: assetType,
-    task_id: task?.task_id,
-    task_item_id: item?.task_item_id,
-    box_id: box?.box_id,
+    // Document assets are scoped to the selected fulfillment source. System
+    // and data assets form the user's enterprise directory and are loaded
+    // across the permitted organization scope.
+    task_id: assetType === 'document' ? task?.task_id : undefined,
+    task_item_id: assetType === 'document' ? item?.task_item_id : undefined,
+    box_id: assetType === 'document' ? box?.box_id : undefined,
     limit: 100,
   }), 0)
   // Keep older deployments and saved browser tests usable while the projection
@@ -84,7 +87,8 @@ export function AssetPicker({boxes,selected,task,item,select}: {
     }
     return {asset: r, order, orderId}
   })
-  const assetList = (assetRows && !assetRows.length) ? <Empty text={`暂无${assetType === 'system' ? '系统' : '文档'}资产`}/> : assetRows?.map(({asset:r,order,orderId})=>
+  const assetLabel = assetType === 'system' ? '系统' : assetType === 'data' ? '数据' : '文档'
+  const assetList = (assetRows && !assetRows.length) ? <Empty text={`暂无${assetLabel}资产`}/> : assetRows?.map(({asset:r,order,orderId})=>
     <button key={r.source.result_record_id || r.asset_ref || r.name + r.created_at} className="asset-row" title={r.asset_ref || r.name}
       disabled={!orderId || !r.source.box_id}
       onClick={()=>orderId && r.source.box_id && select(r.source.box_id,orderId)}>
@@ -96,11 +100,12 @@ export function AssetPicker({boxes,selected,task,item,select}: {
     <div className="asset-types" role="tablist" aria-label="企业资产类型">
       <button role="tab" aria-selected={assetType==='system'} onClick={()=>setAssetType('system')}>系统资产</button>
       <button role="tab" aria-selected={assetType==='document'} onClick={()=>setAssetType('document')}>文档资产</button>
+      <button role="tab" aria-selected={assetType==='data'} onClick={()=>setAssetType('data')}>数据资产</button>
     </div>
-    {assetType === 'system' ? <div className="asset-type-empty">
-      <strong>系统资产</strong>
-      {error ? <Empty error text={error}/> : !rows ? <Empty text="正在读取系统资产"/> : null}
-      {rows && !rows.length && <Empty text="暂无已登记系统资产"/>}
+    {assetType !== 'document' ? <div className="asset-type-empty">
+      <strong>{assetLabel}资产</strong>
+      {error ? <Empty error text={error}/> : !rows ? <Empty text={`正在读取${assetLabel}资产`}/> : null}
+      {rows && !rows.length && <Empty text={`暂无已登记${assetLabel}资产`}/>}
       {rows && rows.length ? assetList : null}
     </div> : <>
       <div className="asset-type-label">文档资产</div>
@@ -150,7 +155,7 @@ export function Tasks({ tasks, active, boxes, activeItemId, choose, chooseItem, 
           title={[t.label,t.ref,t.task_id].filter(Boolean).join(' · ')} onClick={()=>choose(t)}>
           <i className={'dot ' + taskStates[t.state][1]} aria-hidden="true"/>
           <span className="task-text">{t.label || t.ref}</span>
-          <span className="task-meta"><Boxes size={13}/>{t.boxes.length} 个 BeeBox · {t.items?.length || 0} 个子任务 · {taskStates[t.state][0]} <time>{dateTime(t.at)}</time></span>
+          <span className="task-meta"><Boxes size={13}/>{t.boxes.length} 个企业业务流程 · {t.items?.length || 0} 个子任务 · {taskStates[t.state][0]} <time>{dateTime(t.at)}</time></span>
         </button>
 
         const taskItems = active?.items || []
@@ -160,7 +165,7 @@ export function Tasks({ tasks, active, boxes, activeItemId, choose, chooseItem, 
               title={[t.label,t.ref,t.task_id].filter(Boolean).join(' · ')} onClick={()=>choose()}>
               <i className={'dot ' + taskStates[t.state][1]} aria-hidden="true"/>
               <span className="task-text">{t.label || t.ref}</span>
-              <span className="task-meta"><Boxes size={13}/>{t.boxes.length} 个 BeeBox · {taskItems.length} 个子任务 · {taskStates[t.state][0]} <time>{dateTime(t.at)}</time></span>
+              <span className="task-meta"><Boxes size={13}/>{t.boxes.length} 个企业业务流程 · {taskItems.length} 个子任务 · {taskStates[t.state][0]} <time>{dateTime(t.at)}</time></span>
             </button>
             <button className="tool task-card-close" title="取消任务选择" aria-label="取消任务选择" onClick={()=>choose()}><X/></button>
           </div>

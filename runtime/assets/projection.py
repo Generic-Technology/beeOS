@@ -10,7 +10,10 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-ASSET_TYPES = frozenset(("system", "document"))
+# Asset categories exposed by the enterprise asset directory.  ``data`` is
+# intentionally supported at the projection boundary so data-producing boxes
+# can appear without another API change.
+ASSET_TYPES = frozenset(("system", "document", "data"))
 
 
 def _mapping(value: Any) -> Mapping[str, Any]:
