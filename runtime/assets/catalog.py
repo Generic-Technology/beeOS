@@ -77,7 +77,6 @@ def _configured_entries() -> list[dict[str, Any]]:
     # Reuse URL settings already required by the project-archive integration.
     organization = (
         os.getenv("WANXIN_ORGANIZATION", "").strip()
-        or os.getenv("BEEOS_ORGANIZATION", "").strip()
         or None
     )
     base = os.getenv("WANXIN_BASE_URL", "").strip().rstrip("/")

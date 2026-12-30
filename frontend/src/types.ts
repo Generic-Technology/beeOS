@@ -156,6 +156,7 @@ export type AssetView = {
   url?: string | null
   access_url?: string | null
   link?: string | null
+  description?: string | null
   status?: string | null
   acceptance_status?: string | null
   relation?: string | null

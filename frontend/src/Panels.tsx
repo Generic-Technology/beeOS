@@ -91,7 +91,7 @@ export function AssetPicker({boxes,selected,task,item,select}: {
   const assetList = (assetRows && !assetRows.length) ? <Empty text={`暂无${assetLabel}资产`}/> : assetRows?.map(({asset:r,order,orderId})=> {
     const href = r.url || r.access_url || r.link
     const content = <>
-      <span>{r.name}<small>{href || r.asset_ref || dateTime(r.created_at)}{orderId ? ' · ' + orderId.slice(0,8) : ''}</small></span>
+      <span>{r.name}<small>{r.description || (href ? '打开系统' : r.asset_ref || dateTime(r.created_at))}{orderId ? ' · ' + orderId.slice(0,8) : ''}</small></span>
       {assetType === 'document' && <Badge {...order}/>}<ArrowUpRight size={15}/>
     </>
     if (href && (assetType === 'system' || assetType === 'data')) {

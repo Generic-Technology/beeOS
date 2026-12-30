@@ -73,7 +73,7 @@ def test_explicit_asset_descriptor_keeps_access_url():
 
 def test_wanxin_system_catalog_uses_existing_integration_urls(monkeypatch):
     monkeypatch.delenv("BEEOS_SYSTEM_ASSETS", raising=False)
-    monkeypatch.setenv("BEEOS_ORGANIZATION", "wanxin")
+    monkeypatch.setenv("WANXIN_ORGANIZATION", "wanxin")
     monkeypatch.setenv("WANXIN_BASE_URL", "http://101.37.146.194/wanxin/system")
     monkeypatch.setenv("WANXIN_SITE_URL", "http://101.37.146.194/wanxin")
     assets = list_system_assets("wanxin")
