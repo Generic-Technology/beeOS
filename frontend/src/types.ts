@@ -35,6 +35,7 @@ export type TaskEntry = {
 type State = { status: string; acceptance_status: string | null }
 
 export type TaskBox = State & {
+  has_exception?: boolean
   box_id: string
   order_id: string
   task_item_id?: string | null
@@ -62,6 +63,7 @@ export type Task = {
 }
 
 export type TaskItem = {
+  latest_order?: TaskBox | null
   task_item_id: string
   item_key: string
   item_type: string

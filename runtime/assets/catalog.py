@@ -2,7 +2,7 @@
 
 System links are organization-level entries and do not belong to a fulfillment
 result.  The directory can be supplied explicitly through ``BEEOS_SYSTEM_ASSETS``
-or derived from the project-archive integration's existing Wanxin URL settings.
+or derived from the configured Wanxin URLs.
 """
 
 from __future__ import annotations
@@ -74,7 +74,6 @@ def _configured_entries() -> list[dict[str, Any]]:
             return []
         return [item for item in (_entry(value) for value in values) if item is not None]
 
-    # Reuse URL settings already required by the project-archive integration.
     organization = (
         os.getenv("WANXIN_ORGANIZATION", "").strip()
         or None
@@ -86,8 +85,8 @@ def _configured_entries() -> list[dict[str, Any]]:
         values.append({
             "asset_ref": "wanxin:intranet",
             "name": "万鑫内网",
-            "url": f"{base}/archive/projects",
-            "description": "万鑫内网项目档案",
+            "url": base,
+            "description": "万鑫内网",
             "organization_id": organization,
         })
     if site:

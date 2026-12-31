@@ -33,9 +33,15 @@
 .topo-empty {
   display: grid;
   place-items: center;
+  align-content: center;
+  gap: 7px;
+  padding: 12px;
+  text-align: center;
   height: 100%;
-  color: #6e808d;
+  color: #52717b;
 }
+.topo-empty svg { color: #619e98; margin-bottom: 5px }
+.topo-empty small { font-size: 12px }
 
 .topo .topo-box {
   position: absolute;

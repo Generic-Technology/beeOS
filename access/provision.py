@@ -38,7 +38,7 @@ class TaskReference(Request):
 class Init(Request):
     organization_id: Identifier
     name: str = Field(min_length=1, max_length=128)
-    boxes: list[str] = Field(min_length=1)
+    boxes: list[str]
     users: list[Account] = Field(min_length=1)
     tasks: list[TaskReference] = Field(default_factory=list)
 

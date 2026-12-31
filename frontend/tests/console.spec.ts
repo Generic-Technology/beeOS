@@ -13,7 +13,7 @@ const data = dashboard([
   box('demo_ops_box', '运维盒'),
 ], {
   agent_access: [
-    { subject: 'agent-archive', name: '档案 Agent', source: 'agent', access_type: 'Agent API', status: 'connected', boxes: ['demo_design_box'] },
+    { subject: 'agent-design', name: '设计 Agent', source: 'agent', access_type: 'Agent API', status: 'connected', boxes: ['demo_design_box'] },
     { subject: 'agent-audit', name: '审计 Agent', source: 'agent', access_type: 'MCP', status: 'online', boxes: ['demo_testing_box'] },
   ],
 })
@@ -50,15 +50,15 @@ for (const [width, height] of [[1440, 900], [390, 844], [320, 720]]) {
     expect(colored).toBeGreaterThan(1000)
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
     const access = page.locator('.access-log')
-    await expect(page.getByRole('region', { name: '交付 Agent' })).toBeVisible()
+    await expect(page.getByRole('region', { name: 'Agent' })).toBeVisible()
     await expect(page.locator('.agent-access-tile')).toHaveCount(2)
     await expect(page.locator('.agent-access-tile').first()).toHaveAttribute('aria-pressed', 'true')
     await page.locator('.agent-access-tile').nth(1).click()
     await expect(page.locator('.agent-access-tile').nth(1)).toHaveAttribute('aria-pressed', 'true')
     await expect(access).toBeHidden()
-    await page.getByRole('button', { name: '折叠交付 Agent' }).click()
+    await page.getByRole('button', { name: '折叠 Agent' }).click()
     await expect(access).toBeHidden()
-    await page.getByRole('button', { name: '展开交付 Agent' }).click()
+    await page.getByRole('button', { name: '展开 Agent' }).click()
     await page.locator('summary').filter({ hasText: '调用记录' }).click()
     await expect(access).toBeVisible()
     await expect(access).toContainText('当前需求暂无调用记录')
@@ -67,8 +67,25 @@ for (const [width, height] of [[1440, 900], [390, 844], [320, 720]]) {
     await expect(page.locator('.topo-viewport')).toBeVisible()
     if (width < 980) await page.getByRole('button', { name: '业务需求验收', exact: true }).click()
     await expect(page.getByRole('heading', { name: '业务需求验收' })).toBeVisible()
-    await expect(page.locator('.order-header')).toContainText('设计盒')
+    await expect(page.locator('.overview')).toContainText('暂无需求可验收')
     await page.getByRole('tab', { name: '操作记录' }).click()
     await expect(page.getByRole('tab', { name: '操作记录' })).toHaveAttribute('aria-selected', 'true')
   })
 }
+
+test('empty registry leaves the workbench usable without a default flow or Agent', async ({ page }) => {
+  await page.route('**/api/data', route=>route.fulfill({json:dashboard([],{
+    agent_accesses:[{name:'旧配置',subject:'retired',source:'agent',boxes:['retired_box']}],
+  })}))
+  await page.goto('/')
+  await expect(page.getByRole('button',{name:'提交需求'})).toBeDisabled()
+  await expect(page.getByRole('button',{name:/需求交付流程 0/})).toBeDisabled()
+  await expect(page.locator('.topo-empty')).toContainText('暂无需求交付流程')
+  await expect(page.locator('.topo-box')).toHaveCount(0)
+  await expect(page.locator('.overview')).toContainText('暂无需求可验收')
+  await expect(page.locator('.agent-count')).toContainText('0 个')
+  await expect(page.locator('.agent-access-tile')).toHaveCount(0)
+  await expect(page.getByRole('region',{name:'Agent'})).toContainText('暂无接入的 Agent')
+  await page.getByRole('button',{name:'企业资产'}).click()
+  await expect(page.locator('.drawer')).toContainText('暂无文档资产')
+})

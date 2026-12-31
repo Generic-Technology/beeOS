@@ -99,7 +99,7 @@ async function composer(page: Page, data = composerData()) {
 
 test('the declared text capability determines the default destination', async ({ page }) => {
   const dialog = await composer(page)
-  const target = dialog.getByRole('combobox', { name: '企业业务流程' })
+  const target = dialog.getByRole('combobox', { name: '需求交付流程' })
   await expect(target).toHaveValue('text_box')
   await expect(target.getByRole('option')).toHaveText(['结构化盒', '文字盒', '图片盒'])
   await dialog.getByLabel('需求描述').fill('  处理这段描述  ')
@@ -122,7 +122,7 @@ test('the declared text capability determines the default destination', async ({
 
 test('media upload uses the declared formats and keeps HEIC bytes for server decoding', async ({ page }) => {
   const dialog = await composer(page)
-  await dialog.getByRole('combobox', { name: '企业业务流程' }).selectOption('media_box')
+  await dialog.getByRole('combobox', { name: '需求交付流程' }).selectOption('media_box')
   const input = dialog.locator('input[type=file]:not([capture])')
   await expect(input).toHaveAttribute('accept', 'image/jpeg,image/heic')
   const buffer = Buffer.from('fake-heic-bytes')
@@ -140,10 +140,10 @@ test('media upload uses the declared formats and keeps HEIC bytes for server dec
 test('a read-only flow falls back to a valid submission target', async ({ page }) => {
   await page.route('**/api/data', route => route.fulfill({ json: composerData() }))
   await page.goto('/?box=read_only_box')
-  await expect(page.locator('.order-header')).toContainText('只读盒')
+  await expect(page.locator('[data-box=read_only_box]')).toHaveAttribute('aria-pressed', 'true')
   await expect(page.getByRole('region', { name: '业务需求验收' }).getByRole('button')).toHaveCount(0)
   await page.getByRole('button', { name: '提交需求' }).click()
-  await expect(page.getByRole('dialog').getByRole('combobox', { name: '企业业务流程' })).toHaveValue('text_box')
+  await expect(page.getByRole('dialog').getByRole('combobox', { name: '需求交付流程' })).toHaveValue('text_box')
 })
 
 test('a submitted requirement opens its report and keeps all eligible flows available from the left panel', async ({ page }) => {
@@ -171,7 +171,7 @@ test('a submitted requirement opens its report and keeps all eligible flows avai
   await page.goto('/')
   await page.getByRole('region', { name: '业务需求管理' }).getByRole('button', { name: '提交需求' }).click()
   const dialog = page.getByRole('dialog')
-  await dialog.getByRole('combobox', { name: '企业业务流程' }).selectOption('plain_box')
+  await dialog.getByRole('combobox', { name: '需求交付流程' }).selectOption('plain_box')
   await dialog.getByLabel('需求参数 · JSON').fill('{"sample_id":"A1"}')
   await dialog.getByRole('button', { name: '提交需求' }).click()
   await expect(page).toHaveURL('/?task_id=task-1&box=plain_box&order=order-1')
@@ -182,7 +182,7 @@ test('a submitted requirement opens its report and keeps all eligible flows avai
   await expect(report.getByRole('button', { name: /提交/ })).toHaveCount(0)
   await expect(report.locator('.report-actions')).toHaveCount(0)
   await page.getByRole('region', { name: '业务需求管理' }).getByRole('button', { name: '提交需求' }).click()
-  const target = dialog.getByRole('combobox', { name: '企业业务流程' })
+  const target = dialog.getByRole('combobox', { name: '需求交付流程' })
   await expect(target).toHaveValue('plain_box')
   await expect(target.getByRole('option')).toHaveText(['结构化盒', '文字盒', '图片盒'])
   await target.selectOption('text_box')

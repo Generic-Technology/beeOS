@@ -502,14 +502,19 @@ def apply_registration(
     compile(enabled, str(enabled_path), "exec")
 
     readme = readme_path.read_text(encoding="utf-8")
-    rows = list(re.finditer(r"^  \| \[`[^`]+/`\]\(boxes/[^)]+\).*", readme, re.MULTILINE))
-    if not rows:
+    # 首个盒子注册前表中只有标题与分隔行，后续注册追加在已有行末尾。
+    table = re.search(
+        r"^  \| 目录 \| box_id \|.*\n  \|(?:---\|){5}(?:\n  \| .*)*",
+        readme,
+        re.MULTILINE,
+    )
+    if not table:
         raise SystemExit(f"{readme_path} 找不到盒子清单表格")
     row = (
         f"  | [`{spec.module}/`](boxes/{spec.module}/README.md) | "
         f"`{spec.box_id}` | 1 | 1 | skeleton |"
     )
-    pos = rows[-1].end()
+    pos = table.end()
     readme = readme[:pos] + "\n" + row + readme[pos:]
 
     pyproject = pyproject_path.read_text(encoding="utf-8")

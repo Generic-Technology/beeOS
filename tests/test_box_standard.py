@@ -40,7 +40,14 @@ KANBAN_DIR = REPO / "kanban"
 # 手抄过一次就漏一次：receipt_capture_box 加进 BOX_REGISTRY 时，
 # 下面两条一致性测试压根没跑到它，归属没填也没人喊。
 # 「加一只新盒子要不要改测试」正是标准化的判据，不该由人记着。
-ALL_BOXES = sorted(BOX_REGISTRY)
+# 空目录仍用合成盒检验通用契约，避免空参数集跳过整组检查。
+ALL_BOXES = sorted(BOX_REGISTRY) or ["sample_box"]
+
+
+@pytest.fixture(autouse=True)
+def _with_sample_when_empty(request):
+    if not BOX_REGISTRY:
+        request.getfixturevalue("sample_box_registered")
 
 
 # ============================================================
@@ -692,16 +699,15 @@ def test_the_frontend_names_no_box():
 class TestBoxRegistration:
     """统一注册必须完整成功，冲突或缺失时保留原有绑定。"""
 
-    def test_duplicate_keeps_original_binding(self):
-        from boxes import project_archive
+    def test_duplicate_keeps_original_binding(self, sample_package):
         from runtime.registry import BoxRegistry
 
-        registry = BoxRegistry([project_archive])
-        box = project_archive.BOX
+        registry = BoxRegistry([sample_package])
+        box = sample_package.BOX
         box_id = box.definition.id
         original = registry[box_id]
         with pytest.raises(ValueError, match=box_id):
-            registry.register(project_archive)
+            registry.register(sample_package)
         assert registry[box_id] is original
         binding = registry.resolve_box_binding(box_id, box.contract.task[0].type)
         assert binding.definition is box.definition
@@ -710,20 +716,19 @@ class TestBoxRegistration:
         assert binding.runner.handlers == box.handlers
 
     @pytest.mark.parametrize("missing", [True, False])
-    def test_missing_or_unknown_computer_never_partially_registers(self, missing):
+    def test_missing_or_unknown_computer_never_partially_registers(self, missing, sample_package):
         from types import SimpleNamespace
 
-        from boxes import project_archive
         from runtime.registry import BoxRegistry
 
         registry = BoxRegistry()
 
-        computers = dict(project_archive.COMPUTERS)
+        computers = dict(sample_package.COMPUTERS)
         key, fn = next(iter(computers.items()))
         if missing:
             del computers[key]
         else:
             computers["extra_metric"] = fn
         with pytest.raises(ValueError, match=key if missing else "extra_metric"):
-            registry.register(SimpleNamespace(BOX=project_archive.BOX, COMPUTERS=computers))
+            registry.register(SimpleNamespace(BOX=sample_package.BOX, COMPUTERS=computers))
         assert not registry

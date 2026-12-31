@@ -60,7 +60,13 @@ def _organizations(conn, actor, action, key, data, registry):
         rows = conn.execute(
             "SELECT organization_id,name,enabled,boxes FROM beeos_identity_organization ORDER BY name"
         ).fetchall()
-        return {"organizations": rows, "available_boxes": sorted(registry)}
+        return {
+            "organizations": [
+                {**row, "boxes": [box for box in row["boxes"] if box in registry]}
+                for row in rows
+            ],
+            "available_boxes": sorted(registry),
+        }
     creating = action == "create_organization"
     request = (AddOrganization if creating else EditOrganization).model_validate(data)
     if creating:

@@ -6,7 +6,7 @@ def _result(result_type="artifact", ext=None):
     return {
         "result_record_id": "00000000-0000-0000-0000-000000000001",
         "result_type": result_type,
-        "result_key": "project_archive_result",
+        "result_key": "sample_result",
         "result_ext_json": ext or {},
     }
 
@@ -14,7 +14,7 @@ def _result(result_type="artifact", ext=None):
 def test_artifact_without_descriptor_remains_document_fulfillment_view():
     asset = project_result_asset(
         result=_result(),
-        content={"recorded": True},
+        content={"ok": True},
         acceptance_status="accepted",
         order_status="completed",
         source={"order_id": "order-1"},
@@ -78,6 +78,6 @@ def test_wanxin_system_catalog_uses_existing_integration_urls(monkeypatch):
     monkeypatch.setenv("WANXIN_SITE_URL", "http://101.37.146.194/wanxin")
     assets = list_system_assets("wanxin")
     assert [(row["name"], row["url"]) for row in assets] == [
-        ("万鑫内网", "http://101.37.146.194/wanxin/system/archive/projects"),
+        ("万鑫内网", "http://101.37.146.194/wanxin/system"),
         ("万鑫官网", "http://101.37.146.194/wanxin/index.html"),
     ]

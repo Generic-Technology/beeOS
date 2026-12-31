@@ -27,7 +27,7 @@
 - 已登录的浏览器写操作需带 X-CSRF-Token 请求头，并使用 application/json。POST /api/v1/session/password 接受 current_password 和 new_password。POST /api/v1/session/logout 接受空对象。
 - GET 或 POST /api/v1/users 用于查询或新建用户。POST /api/v1/users/{user_id} 可改变启用状态、授予验收或重置密码。企业管理员只管理本企业业务员。
 - GET 或 POST /api/v1/organizations 用于查询或新增企业。POST /api/v1/organizations/{organization_id} 管理名称、启用状态和盒子范围。只能由平台管理员操作。
-- 生产配置 `BEEOS_PUBLIC_ORIGIN`，使用空格分隔的 HTTPS 站点地址。代理应传递原始 Host、Origin、Cookie、X-CSRF-Token 与 X-Forwarded-Proto。独占外部凭证的盒子须设置 `BEEOS_BOX_ORGANIZATIONS`，如 `{"project_archive_box":"wanxin"}`，禁止分配到其他企业。平台管理员提交新任务时默认归入其所属企业。
+- 生产配置 `BEEOS_PUBLIC_ORIGIN`，使用空格分隔的 HTTPS 站点地址。代理应传递原始 Host、Origin、Cookie、X-CSRF-Token 与 X-Forwarded-Proto。盒子专用的外部凭证只允许所属企业使用。通过 `BEEOS_BOX_ORGANIZATIONS` 设置从盒子 ID 到企业 ID 的 JSON 映射。平台管理员提交新任务时默认归入其所属企业。
 - 机器密钥通过服务端命令签发与撤销。为部署检查保留 `BEEOS_ACCESS_PRINCIPALS` 兼容配置，建议只配置 source 为 system、permissions 为 ["discover"]、boxes 为 ["*"] 的自检主体，token_sha256 保存服务令牌摘要，客户端使用 `BEEOS_ACCESS_TOKEN`。旧环境凭证没有企业账号管理权限，升级时请移除旧人员令牌。
 - 缺少凭证时接口默认拒绝访问。单机开发可显式设置 `BEEOS_TRUSTED_LOCAL=1`，仅适用于未配置凭证的隔离开发环境，授予完整本机权限。HTTP 需环回监听、环回访问和本机 Host。生产、反向代理和共享主机禁止开启。生产应在可信 HTTPS 代理后运行，保留 Authorization 和 Idempotency-Key 请求头。
 - 数据库与对象存储只配置在服务端。已有环境升级前备份数据库，调用 `Database.from_env().apply_migrations()` 应用增量迁移。发布脚本会检查令牌、备份并迁移。详见[持久化说明](../docs/runtime-persistence-model.md)。

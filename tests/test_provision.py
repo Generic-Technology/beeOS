@@ -73,6 +73,20 @@ def tasks(pg_service):  # noqa: F811
     return results
 
 
+def test_init_without_boxes_creates_admin_but_cannot_issue_key(run, clean_db, monkeypatch):  # noqa: F811
+    from bootstrap import registry
+
+    monkeypatch.setattr(registry, "_entries", {})
+    result = run("init", {**INIT, "boxes": []})
+    assert result["created_users"] == ["alice", "operator"]
+    assert login(clean_db, "operator", PASSWORD)[1]["role"] == "platform_admin"
+    with clean_db.transaction() as conn:
+        org = conn.execute("SELECT boxes FROM beeos_identity_organization").fetchone()
+        assert org["boxes"] == []
+    run("issue-key", {**KEY, "boxes": []}, ok=False)
+    run("issue-key", KEY, ok=False)
+
+
 def test_init_exact_tasks_no_overwrite(run, tasks, clean_db):  # noqa: F811
     config = {**INIT, "tasks": tasks[:2]}
     first = run("init", config)
@@ -148,7 +162,9 @@ def test_conflict_rolls_back_accounts_and_assignments(run, tasks, clean_db):  # 
     run("init", {**INIT, "users": [{**INIT["users"][0], "role": PASSWORD}]}, ok=False)
 
 
-def test_machine_key_scope_and_revocation(run, clean_db, monkeypatch):  # noqa: F811
+def test_machine_key_scope_and_revocation(
+    run, clean_db, restricted_box_registered, monkeypatch  # noqa: F811
+):
     monkeypatch.setenv("BEEOS_BOX_ORGANIZATIONS", '{"sample_box":"other"}')
     run("init", INIT, ok=False)
     monkeypatch.setenv("BEEOS_BOX_ORGANIZATIONS", '{"sample_box":"demo"}')
@@ -157,7 +173,7 @@ def test_machine_key_scope_and_revocation(run, clean_db, monkeypatch):  # noqa: 
         {"permissions": ["inspect"]},
         {"permissions": ["decide"]},
         {"boxes": ["*"]},
-        {"boxes": ["project_archive_box"]},
+        {"boxes": [restricted_box_registered]},
         {"boxes": []},
         {"organization_id": "other"},
     ):

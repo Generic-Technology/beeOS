@@ -89,7 +89,7 @@ test('four regions keep separate scroll positions and selections across polling'
   await page.goto(link)
   await expect(page.getByRole('heading', { name: '系统构建与迭代工作台' })).toBeVisible()
   const [tasks, map, report, access] = await Promise.all(
-    ['业务需求管理', '业务需求交付', '业务需求验收', '交付 Agent'].map(async name => {
+    ['业务需求管理', '业务需求交付', '业务需求验收', 'Agent'].map(async name => {
       const region = page.getByRole('region', { name, exact: true })
       await expect(region).toBeInViewport()
       return (await region.boundingBox())!

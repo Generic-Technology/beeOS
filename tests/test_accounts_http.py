@@ -1,5 +1,6 @@
 """跨企业权限、浏览器登录及机器访问共用真实 HTTP 和隔离的 PostgreSQL。"""
 
+import json
 import secrets
 from contextlib import closing
 
@@ -29,10 +30,10 @@ SECOND = "changed-password-2"
 
 
 @pytest.fixture()
-def portal(pg_service, monkeypatch):  # noqa: F811
+def portal(pg_service, restricted_box_registered, monkeypatch):  # noqa: F811
     monkeypatch.delenv("BEEOS_TRUSTED_LOCAL", raising=False)
     monkeypatch.delenv("BEEOS_ACCESS_PRINCIPALS", raising=False)
-    monkeypatch.setenv("BEEOS_BOX_ORGANIZATIONS", '{"project_archive_box":"org1"}')
+    monkeypatch.setenv("BEEOS_BOX_ORGANIZATIONS", json.dumps({restricted_box_registered: "org1"}))
     for org, roles in (
         ("org1", ["platform_admin", "org_admin", "member"]),
         ("org2", ["org_admin"]),
@@ -123,7 +124,7 @@ def test_same_number_across_enterprises_and_all_read_surfaces(portal):
         assert first.get("/api/data").status_code == 401
 
 
-def test_admin_permissions_and_revocation(portal):
+def test_admin_permissions_and_revocation(portal, restricted_box_registered):
     api, _ = portal
     with (
         session(api, "org1-platform_admin") as platform,
@@ -133,7 +134,7 @@ def test_admin_permissions_and_revocation(portal):
         assert platform.get("/api/workshop").status_code == 200
         assert (
             platform.post(
-                "/api/v1/organizations/org2", json={"boxes": ["project_archive_box"]}
+                "/api/v1/organizations/org2", json={"boxes": [restricted_box_registered]}
             ).status_code
             == 400
         )

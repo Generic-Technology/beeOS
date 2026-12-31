@@ -47,9 +47,9 @@ BEEOS_TRUSTED_LOCAL=1 python -m kanban.web
 
 如使用更高版本 Python，请将 `python3.11` 替换为对应解释器命令。
 `BEEOS_TRUSTED_LOCAL=1` 仅供本机回环地址上的独立开发服务使用。共享部署请使用企业账号登录。已有开发库时跳过 `createdb`，按实际连接串设置 `BEEOS_DATABASE_URL`。
-打开 [iBuild 工作台](http://localhost:8765)，在左侧“业务需求管理”提交需求，在中间“业务需求交付”跟踪进度，在右侧“业务需求验收”查看结果。打开 [BeeOS Workshop 体检台](http://localhost:8765/workshop) 检查声明。
+打开 [iBuild 工作台](http://localhost:8765) 查看业务需求、交付流程和验收结果。新安装默认没有启用的业务盒子，需求交付流程和 Agent 列表为空。按[业务场景](#业务场景)接入盒子后，可在 [BeeOS Workshop 体检台](http://localhost:8765/workshop) 检查声明。
 Python 服务直接托管两个页面的构建产物。缺少构建产物时，对应页面返回 HTTP 503 并提示构建，JSON API 仍可使用。开发与浏览器测试见[工作台说明](kanban/README.md)。
-新安装尚无履约历史，可在下方示例运行后刷新看板。停止服务使用 `Ctrl+C`；端口被占用时可用 `python -m kanban.web --port 8766`。
+停止服务使用 `Ctrl+C`。端口被占用时可用 `python -m kanban.web --port 8766`。
 
 启动页面和查看声明体检**不需要模型密钥**；真实调用自然语言抽取等能力需要 LLM，见[模型配置](#模型配置)。
 
@@ -66,16 +66,14 @@ BEEOS_DATABASE_URL= BEEOS_TEST_DATABASE_URL= python -m pytest tests/ -q
 
 ### 独立运行接入服务
 
-只调用 API 时，安装 Python 包即可。沿用上面的开发库配置，在本机另开端口运行 `BEEOS_TRUSTED_LOCAL=1 beeos-api --port 8766`。以下查询不执行盒子，也不会发布项目。
+只调用 API 时，安装 Python 包即可。沿用上面的开发库配置，在本机另开端口运行 `BEEOS_TRUSTED_LOCAL=1 beeos-api --port 8766`。以下命令只查询当前身份可见的盒子。
 
 ```bash
 curl --fail http://127.0.0.1:8766/api/v1/boxes
-BOX_ID=project_archive_box
-curl --fail "http://127.0.0.1:8766/api/v1/boxes/$BOX_ID"
 BEEOS_API_URL=http://127.0.0.1:8766 beeos list_boxes
 ```
 
-正式提交前用 `POST /api/v1/tasks/check` 检查参数和契约。`POST /api/v1/tasks` 受理任务，可能实际执行外部写入。使用 `GET /api/v1/tasks/{task_id}` 核对进度，使用 `GET /api/v1/orders/{order_id}/report` 查看单次评测。HTTP、命令行 `beeos` 和可选的 MCP 客户端 `beeos-mcp` 使用同一份[动作与权限清单](access/contract.py)。MCP 依赖用 `python -m pip install -e '.[mcp]'` 安装。
+清单为空时，先接入并授权盒子。使用清单中的 `box_id` 调用 `GET /api/v1/boxes/{box_id}` 查看契约。正式提交前用 `POST /api/v1/tasks/check` 检查参数和契约。`POST /api/v1/tasks` 受理任务，可能实际执行外部写入。使用 `GET /api/v1/tasks/{task_id}` 核对进度，使用 `GET /api/v1/orders/{order_id}/report` 查看单次评测。HTTP、命令行 `beeos` 和可选的 MCP 客户端 `beeos-mcp` 使用同一份[动作与权限清单](access/contract.py)。MCP 依赖用 `python -m pip install -e '.[mcp]'` 安装。
 
 ### 身份与部署
 
@@ -85,13 +83,9 @@ BEEOS_API_URL=http://127.0.0.1:8766 beeos list_boxes
 
 ## 业务场景
 
-当前已注册的业务盒子是 **项目档案盒**（`project_archive_box`）：运营提交项目档案字段，
-盒子调用内网业务系统接口录入档案并回读核验，再走官网发布链路（导出快照 →
-构建 → 上线）把项目发布到官网并回读页面。
+围绕业务需求逐个接入盒子和 Agent。先确定需求的交付内容与验收标准，再按 [BeeBox 开发规范](docs/beebox-design.md#362-盒子目录布局)生成业务包、实现处理逻辑并验证。启动时，BeeOS 按[启用清单](boxes/enabled.py)装配盒子。声明成熟度见[仓库参考](#仓库参考)。
 
-新增业务盒子可参考[项目档案盒](boxes/project_archive/README.md)和 [BeeBox 开发规范](docs/beebox-design.md#362-盒子目录布局)。
-
-各盒子的验收规则与声明成熟度见页尾[仓库参考](#仓库参考)，运行时体检结论可在 Workshop 查看。
+在 iBuild 左侧选择需求，中间展示对应的需求交付流程，右侧展示整条需求的验收结果。未选择需求时，右侧按左侧当前筛选范围汇总，每条需求只计一次。选择子任务或交付记录可查看单次交付明细。
 
 ## 架构概览
 
@@ -136,7 +130,7 @@ flowchart LR
 - **可本地验证**的范围包括声明体检、投料预检、盒内执行与验收、人工等待与恢复、盒间交接、任务幂等和按权限读取报告。
 - **接入边界**由组织、角色和盒子清单共同限定。使用专属外部系统凭证时须将盒子绑定到指定企业。共享环境应启用身份配置和 HTTPS，关闭 `BEEOS_TRUSTED_LOCAL`。真实提交可能同步执行，调用方应按约定重试并核对任务状态。
 - **尚未完成**：补偿反向操作、独立发布与版本实体、第三方盒子安装与隔离、盒子市场及商业认证体系。
-- **业务验证边界**：当前已注册一只业务盒子（`project_archive_box`），它依赖内网系统账号与发布工具链的环境配置；框架自检通过不代表生产环境已经接通。
+- **业务验证**需针对每个接入的盒子检查真实交付、验收和异常处理。框架自检只覆盖通用机制。
 
 架构与设计文档见 `docs/`；实现状态以本页、对应代码和可复现的检查结果为准。
 
@@ -231,7 +225,6 @@ Python 测试验证服务与数据契约，Playwright 测试使用构建后的�
 
   | 目录 | box_id | 判据 | 例外 | 状态 |
   |---|---|---|---|---|
-  | [`project_archive/`](boxes/project_archive/README.md) | `project_archive_box` | 2 | 3 | live |
 
   运行 `python scripts/new_box.py picking_box --apply` 可生成新盒子、写入 `boxes/enabled.py` 并更新上表和打包清单。需要外部集成时加 `--integrations`。
 

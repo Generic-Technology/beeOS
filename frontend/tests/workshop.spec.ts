@@ -76,8 +76,10 @@ test('workshop prioritizes issues and preserves selection in browser history', a
   await page.goBack()
   await expect(article.locator('h2')).toHaveText('出库盒')
   await page.goForward()
+  await expect(page).toHaveURL(/\?box=bad$/)
   await expect(article.locator('h2')).toHaveText('异常盒')
   await page.goForward()
+  await expect(page).toHaveURL(/\?box=pending$/)
   await expect(article.locator('h2')).toHaveText('待查盒')
 })
 

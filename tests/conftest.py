@@ -130,6 +130,25 @@ def stub_llm(monkeypatch):
 
 
 @pytest.fixture
+def sample_package():
+    """按业务盒子的接口装配测试夹具，不依赖当前启用的业务包。"""
+    from types import SimpleNamespace
+
+    from core.beebox import AssemblyReport, BeeBox
+    from tests.fixtures.sample_box import SAMPLE_BEELINE, SAMPLE_BOX
+    from tests.fixtures.sample_box.measure import COMPUTERS
+    from tests.fixtures.sample_box.runner import SAMPLE_HANDLERS
+
+    box = BeeBox(
+        definition=SAMPLE_BOX,
+        beeline=SAMPLE_BEELINE,
+        handlers=SAMPLE_HANDLERS,
+        report=AssemblyReport(box_id=SAMPLE_BOX.id),
+    )
+    return SimpleNamespace(BOX=box, COMPUTERS=COMPUTERS)
+
+
+@pytest.fixture
 def sample_box_registered(monkeypatch):
     """把夹具盒作为完整记录临时登记，测试完成时自动恢复。"""
     from bootstrap import registry
@@ -151,6 +170,19 @@ def sample_box_registered(monkeypatch):
         ),
     )
     return "sample_box"
+
+
+@pytest.fixture
+def restricted_box_registered(monkeypatch, sample_box_registered):
+    """已注册但测试用户无权访问的盒子，区分越权和盒子不存在。"""
+    from dataclasses import replace
+
+    from bootstrap import registry
+
+    entry = registry[sample_box_registered]
+    definition = entry.definition.model_copy(update={"id": "restricted_box"})
+    monkeypatch.setitem(registry._entries, definition.id, replace(entry, definition=definition))
+    return definition.id
 
 
 @pytest.fixture

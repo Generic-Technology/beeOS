@@ -196,7 +196,7 @@ SOFTWARE.
   <form id="ife-compose" hidden>
     <div class="bar"><h2>提交需求</h2><small>仅在示例中生效</small></div>
     <label>需求名称<input name="name" required maxlength="36" placeholder="例如，入库时核对批次"></label>
-    <label>业务流程<select name="area"><option>入库管理</option><option>出库管理</option><option>库位管理</option></select></label>
+    <label>需求交付流程<select name="area"><option>入库管理</option><option>出库管理</option><option>库位管理</option></select></label>
     <label>验收标准<textarea name="criteria" required maxlength="128" rows="2" placeholder="怎样才算满足了这个需求？"></textarea></label>
     <div class="row"><button type="button" data-key="close">取消</button><button class="main" data-key="create" type="button">提交需求</button></div>
   </form>
@@ -255,7 +255,7 @@ SOFTWARE.
     const status=pending?['待开始','blank']:failed?['未通过','bad']:ran?['已通过','ok']:['待复验','wait']
     $('#ife-flow').innerHTML='<div class="summary"><small>'+code(ix)+'　/　'+escaped(r.area)+'</small><h3>'+escaped(r.name)+'</h3><p>'+escaped(r.criteria)+'</p></div>'+
       '<div class="graph">'+node('业务需求',pending?'已提交':'已确认','ok')+'<span class="arrow"></span>'+node('代码实现',pending?'待开始':'已交付',pending?'blank':'ok')+'<span class="arrow"></span>'+node('验收测试',...status)+'</div>'+
-      '<div class="info"><div class="who">'+icon('bot')+'交付 Agent<small>'+(pending?'待分配':'WMS · '+(fix?'修正记录':'交付记录'))+'</small></div><p>'+escaped(desc)+'</p></div>'
+      '<div class="info"><div class="who">'+icon('bot')+'Agent<small>'+(pending?'待分配':'WMS · '+(fix?'修正记录':'交付记录'))+'</small></div><p>'+escaped(desc)+'</p></div>'
     root.querySelectorAll('[data-view]').forEach((b,i)=>b.setAttribute('aria-pressed',String(i===view)))
     let result='<div class="row"><strong>'+(pending?'需求整体':(history?'历史记录':'第 '+round+' 轮')+' · 验收')+'</strong><span class="'+cls[s]+'">'+stages[s]+'</span></div>'
     if(view===0){

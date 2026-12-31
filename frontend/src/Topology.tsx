@@ -3,12 +3,15 @@ import {
   DirectionalLight, Group, HemisphereLight, Mesh, MeshPhongMaterial,
   OrthographicCamera, Scene, WebGLRenderer,
 } from 'three'
+import { Boxes } from 'lucide-react'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
-import { boxName, stateText, type Box } from './types'
+import { boxName, stateText, type Box, type Task } from './types'
+import { flowVerdict, verdicts } from './acceptance'
 import './topology.css'
 
 type Props = {
   boxes: Box[]
+  task?: Task
   selected?: string
   onSelect: (boxId: string) => void
 }
@@ -17,7 +20,7 @@ type Point = { x: number; y: number }
 type Node = Point & { id: string; size: number; width: number }
 
 function arrange(ids: string[], width: number, height: number) {
-  const columns = Math.min(ids.length, Math.max(1, Math.floor(width / 140)))
+  const columns = Math.max(1, Math.min(ids.length, Math.floor(width / 140)))
   const rows = Math.ceil(ids.length / columns)
   const stageHeight = Math.max(rows * 142 + 10, height)
   const size = Math.round(Math.min(100, 81, stageHeight / 5.1))
@@ -158,7 +161,7 @@ function createScene(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext) {
   }
 }
 
-export default function Topology({ boxes, selected, onSelect }: Props) {
+export default function Topology({ boxes, task, selected, onSelect }: Props) {
   const frame = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState({ width: 0, height: 0 })
   const [hover, setHover] = useState<string>()
@@ -181,7 +184,11 @@ export default function Topology({ boxes, selected, onSelect }: Props) {
   }, [ids])
   return <div className="topo">
     <div ref={frame} className="topo-viewport">
-      {boxes.length === 0 ? <div className="topo-empty">暂无企业业务流程</div> :
+      {boxes.length === 0 ? <div className="topo-empty">
+        <Boxes size={34} strokeWidth={1.5}/>
+        <strong>暂无需求交付流程</strong>
+        <small>接入业务盒子后，交付流程将在这里显示。</small>
+      </div> :
         width > 0 && height > 0 &&
         <div className="topo-stage" style={{ height: graph.stageHeight }}>
           <Models nodes={graph.nodes} width={width} height={graph.stageHeight} focus={hover ?? selected} />
@@ -190,7 +197,9 @@ export default function Topology({ boxes, selected, onSelect }: Props) {
             const label = boxName(box)
             const status = box.order?.status ?? box.last_order_status
             const acceptance = box.order ? box.order.acceptance_status : box.last_order_acceptance_status
-            const color = status === 'waiting_external' ? '#df8d1c'
+            const verdict = task && flowVerdict(task, box.box_id)
+            const color = verdict ? {accepted:'#17a87d',rejected:'#dc5854',failed:'#dc5854',pending:'#df8d1c',cancelled:'#9facb8'}[verdict]
+              : status === 'waiting_external' ? '#df8d1c'
               : acceptance === 'rejected' || status === 'failed' ? '#dc5854'
               : acceptance === 'accepted' ? '#17a87d' : '#9facb8'
             return <button type="button" key={node.id} className="topo-box"
@@ -202,7 +211,7 @@ export default function Topology({ boxes, selected, onSelect }: Props) {
               onFocus={() => setHover(node.id)} onBlur={() => setHover(undefined)}
               onClick={() => onSelect(node.id)}>
               <strong>{label}</strong>
-              <small><i style={{ backgroundColor: color }} />{stateText(status, acceptance)}</small>
+              <small><i style={{ backgroundColor: color }} />{verdict ? verdicts[verdict][0] : stateText(status, acceptance)}</small>
             </button>
           })}
         </div>}

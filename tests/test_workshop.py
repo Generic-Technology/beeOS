@@ -78,7 +78,7 @@ def test_workshop_frontend_reads_box_names_and_ownership_from_data():
         assert not offenders, f"{path.name} 里写死了盒子 id 或业务事实 {offenders}"
 
 
-def test_workshop_shares_all_checks_and_verdicts_with_runtime():
+def test_workshop_shares_all_checks_and_verdicts_with_runtime(sample_box_registered):
     expected = catalog_health().to_dict()
     payload = workshop_payload()
     boxes = payload["boxes"]
@@ -142,10 +142,8 @@ class TestHealthEndpoints:
         assert data["counts"]["boxes"] == len(BOX_REGISTRY)
         assert {b["box_id"] for b in data["boxes"]} == set(BOX_REGISTRY)
 
-    def test_a_single_box_endpoint_answers_with_that_box(self, server_url):
-        if not BOX_REGISTRY:
-            pytest.skip("当前没有已注册的盒子")
-        box_id = sorted(BOX_REGISTRY)[0]
+    def test_a_single_box_endpoint_answers_with_that_box(self, server_url, sample_box_registered):
+        box_id = sample_box_registered
         with urllib.request.urlopen(f"{server_url}/api/boxes/{box_id}/health") as resp:
             data = json.loads(resp.read())
         assert data["box_id"] == box_id
@@ -164,7 +162,7 @@ class TestHealthEndpoints:
 
     @requires_pg
     def test_workshop_delivers_declarations_health_and_recent_metrics(
-        self, pg_server_url, monkeypatch
+        self, pg_server_url, monkeypatch, sample_box_registered
     ):
         # 让每个盒子的近期指标带一个可识别的值，验证路由确实传入了只读查询层。
         from runtime.persistence.read_model import RuntimeReadModel

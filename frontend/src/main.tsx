@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Box as BoxIcon, Boxes, ChevronDown, Database, Maximize, Minimize, X } from 'lucide-react'
-import { normalizeOrderUrl, taskForOrder, project, useResource, useSelection } from './data'
+import { filterTasks, normalizeOrderUrl, taskForOrder, project, useResource, useSelection } from './data'
 import { boxName, type Dashboard, type OrderReport, type Task, type TaskItem } from './types'
 import { Access, AssetPicker, Empty, Tasks } from './Panels'
 import Evaluation from './Evaluation'
@@ -17,11 +17,15 @@ import './style.css'
 type ComposeState = {
   initialBox?: string
 }
-type OrderSelection = Pick<OrderReport,'task_id'|'order_id'|'box_id'>
+type OrderSelection = Pick<OrderReport,'task_id'|'task_item_id'|'order_id'|'box_id'>
 
 function Workspace({ data, refresh, refreshing, reload }: {data: Dashboard; refresh:number; refreshing?:boolean; reload:()=>void}) {
   const [route,navigate] = useSelection()
   const {task, tasks, box: defaultBox, boxes, item, orderId, candidates, unresolved} = project(data, route)
+  const [search,setSearch] = useState('')
+  const [filter,setFilter] = useState('')
+  const visibleTasks = filterTasks(tasks,search,filter)
+  const [tab,setTab] = useState(0)
   const canSubmit = data.allowed_actions?.includes('submit_task')
   const [collapsed, setCollapsed] = useState(false)
   const [expanded, setExpanded] = useState(false)
@@ -30,13 +34,20 @@ function Workspace({ data, refresh, refreshing, reload }: {data: Dashboard; refr
   const [artifact, setArtifact] = useState<string>()
   const [section,setSection] = useState(1)
   const [accessHeight, setAccessHeight] = useState<number>()
-  const reportOrderId = (!task || route.item || route.order) ? orderId : undefined
-  const selected = useResource<OrderReport>(reportOrderId && api.order(reportOrderId, 'report'), refresh, true)
+  const selected = useResource<OrderReport>(orderId && api.order(orderId, 'report'), refresh, true)
   const box = route.order && !route.box ? boxes.find(b => b.box_id === selected.data?.box_id) : defaultBox
   const initialBox = route.box || item || route.order ? box?.box_id : undefined
   const order = selected.data && selected.data.order_id === orderId &&
-    selected.data.box_id === box?.box_id && (!task || selected.data.task_id === task.task_id) ? selected.data : undefined
-  const items = data.recent.filter(r=>boxes.some(b=>b.box_id===r.box_id) && (!task || r.task_id === task.task_id))
+    selected.data.box_id === box?.box_id && (!task || selected.data.task_id === task.task_id) &&
+    (!route.item || (item && (selected.data.task_item_id
+      ? selected.data.task_item_id === item.task_item_id
+      : item.beebox_id === selected.data.box_id && task?.items.filter(i=>i.beebox_id === item.beebox_id).length === 1)))
+    ? selected.data : undefined
+  const visibleIds = new Set(visibleTasks.map(t=>t.task_id))
+  const filtered = !!(search.trim() || filter)
+  const items = data.recent.filter(r=>boxes.some(b=>b.box_id===r.box_id) &&
+    (task ? r.task_id === task.task_id : !filtered || visibleIds.has(r.task_id || '')) &&
+    (!item || r.task_item_id === item.task_item_id))
   const records = [...new Map([...items, ...(order ? [order] : [])].map(r=>[r.order_id,r])).values()]
     .sort((a,b)=>b.created_at.localeCompare(a.created_at))
   const taskRoute = { task_id: task?.task_id, item: route.item }
@@ -47,26 +58,50 @@ function Workspace({ data, refresh, refreshing, reload }: {data: Dashboard; refr
       status:order.status, acceptance_status:order.acceptance_status, order_count:b.order?.order_count ?? b.total }}
   })
 
+  function changeFilter(query:string, state:string) {
+    setSearch(query)
+    setFilter(state)
+    if (!task && route.order) {
+      navigate({})
+      setTab(0)
+    }
+  }
+  // A poll can also move the selected requirement outside an active filter.
+  const selectionHidden = !!task && !visibleIds.has(task.task_id)
+  useEffect(()=>{
+    if (selectionHidden) {
+      navigate({}, true)
+      setTab(0)
+    }
+  },[selectionHidden,navigate])
   function selectBox(id:string) {
     setDrawer(undefined)
+    setTab(0)
     navigate({...taskRoute,box:id})
   }
-  function selectOrder(row:OrderSelection) {
+  function selectOrder(row:OrderSelection, nextTab = 0) {
+    setTab(nextTab)
     const t = taskForOrder(tasks, row)
-    const itemId = t?.boxes.find(box => box.box_id === row.box_id && box.task_item_id)?.task_item_id
-      ?? t?.items.find(item => item.beebox_id === row.box_id)?.task_item_id
+    const candidates = t?.items.filter(i => i.beebox_id === row.box_id) ?? []
+    const itemId = row.task_item_id ? candidates.find(i=>i.task_item_id === row.task_item_id)?.task_item_id
+      : candidates.length === 1 ? candidates[0].task_item_id : undefined
     navigate({task_id:t?.task_id,item:itemId,box:row.box_id,order:row.order_id})
   }
   function choose(t?:Task) {
+    setTab(0)
     navigate({task_id:t?.task_id})
     setSection(1)
   }
   function chooseItem(next?:TaskItem) {
+    setTab(0)
     navigate(next ? {task_id:task?.task_id, item:next.task_item_id} : {task_id:task?.task_id})
     setDrawer(undefined)
     setSection(1)
   }
   function submitted(r:OrderSelection) {
+    setTab(0)
+    setSearch('')
+    setFilter('')
     setCompose(undefined)
     setExpanded(false)
     navigate({task_id:r.task_id, box:r.box_id, order:r.order_id})
@@ -104,7 +139,8 @@ function Workspace({ data, refresh, refreshing, reload }: {data: Dashboard; refr
         onClick={()=>setSection(i)}>{label}</button>)}
     </nav>
     <main className={'workspace section-' + section}>
-      <Tasks tasks={tasks} active={task} boxes={data.box_stats} activeItemId={route.item}
+      <Tasks tasks={visibleTasks} hasTasks={!!tasks.length} search={search} filter={filter} onFilter={changeFilter}
+        active={task} boxes={data.box_stats} activeItemId={route.item}
         choose={choose} chooseItem={chooseItem} compose={canSubmit ? ()=>setCompose({initialBox}) : undefined}/>
       <div className="middle" style={{gridTemplateRows:'minmax(0,1fr) ' + (collapsed?'46px':accessHeight?accessHeight+'px':'clamp(156px, 25%, 255px)')}}>
         <section className={'panel fulfillment' + (expanded?' maximized':'')} aria-label="业务需求交付">
@@ -119,18 +155,18 @@ function Workspace({ data, refresh, refreshing, reload }: {data: Dashboard; refr
           </div>
           <div className="canvas">
             <div className="choice-bar">
-              <button className="secondary" aria-expanded={drawer==='boxes'} onClick={()=>setDrawer(drawer==='boxes'?undefined:'boxes')}>
-                <BoxIcon/>企业业务流程 <b>{boxes.length}</b><ChevronDown/>
+              <button className="secondary" disabled={!boxes.length} aria-expanded={drawer==='boxes'} onClick={()=>setDrawer(drawer==='boxes'?undefined:'boxes')}>
+                <BoxIcon/>需求交付流程 <b>{boxes.length}</b><ChevronDown/>
               </button>
               <button className="secondary" aria-expanded={drawer==='assets'} onClick={()=>setDrawer(drawer==='assets'?undefined:'assets')}>
                 <Database/>企业资产<ChevronDown/>
               </button>
             </div>
-            <Topology boxes={mappedBoxes} selected={box?.box_id} onSelect={selectBox}/>
+            <Topology boxes={mappedBoxes} task={item || route.order ? undefined : task} selected={box?.box_id} onSelect={selectBox}/>
             {drawer && <>
               <div className="scrim" onClick={()=>setDrawer(undefined)}/>
               <div className={'drawer ' + drawer}>
-                <div><strong>{drawer==='boxes'?'企业业务流程':'企业资产'}</strong>
+                <div><strong>{drawer==='boxes'?'需求交付流程':'企业资产'}</strong>
                   <button className="tool" title="关闭" onClick={()=>setDrawer(undefined)}><X/></button></div>
                 {drawer === 'boxes' ? boxes.map(b=><button key={b.box_id} aria-pressed={b===box}
                   onClick={()=>selectBox(b.box_id)}>
@@ -139,6 +175,7 @@ function Workspace({ data, refresh, refreshing, reload }: {data: Dashboard; refr
                   select={(boxId,id)=>{
                     setDrawer(undefined)
                     navigate({...taskRoute,box:boxId,order:id})
+                    setTab(0)
                     setArtifact(id)
                   }}/>}
               </div>
@@ -162,9 +199,12 @@ function Workspace({ data, refresh, refreshing, reload }: {data: Dashboard; refr
         <Access agent={data.agent_accesses || data.agent_access} task={task} current={order} records={records} boxes={data.box_stats} orderId={orderId} collapsed={collapsed} toggle={()=>setCollapsed(!collapsed)}
           select={r=>{selectOrder(r);setSection(2)}}/>
       </div>
-      <Evaluation task={task} item={item} box={box} order={!task || route.item || route.order ? order : undefined}
-        error={selected.error || (route.order && selected.data && !order ? '交付记录与所选需求不匹配' : route.item && selected.data && !order ? '交付记录与所选子任务不匹配' : undefined)}
-        loading={!!reportOrderId && !selected.data} refresh={reload}/>
+      <Evaluation tasks={visibleTasks} filtered={filtered} task={task} item={item} box={box} order={order}
+        tab={tab} onTab={setTab} openOrder={row=>selectOrder(row,tab)}
+        back={()=>{setTab(0);navigate({task_id:task?.task_id})}}
+        error={selected.error || (route.item && !item ? '未找到对应子任务' : selected.data && !order
+          ? route.item ? '交付记录与所选子任务不匹配' : '交付记录与所选需求不匹配' : undefined)}
+        loading={!!orderId && !selected.data} refresh={reload}/>
     </main>
     {artifact && !viewAsset && <div role="status" className="toast">
       {selected.error || (selected.data ? '本次交付未记录企业资产' : '正在加载企业资产')}

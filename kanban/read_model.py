@@ -4,14 +4,14 @@
 这里只做「盒子目录 + 记录」的聚合：
 
 - 盒子名单来自注册表，不来自运行记录（没跑过的盒子也在看板上，只是计数为 0）；
-- 任务列表来自 `beeos_task`（任务名称、状态、子项图），每只盒子只取最近一次履约；
+- 任务列表来自 `beeos_task`（任务名称、状态、子项图），分别保留每只盒子、每个子项最近一次履约；
 - 每盒统计、最近履约与异常来自履约单记录；
 - 顶层聚合排除骨架盒，并把排除名单显式返回。
 """
 
 from __future__ import annotations
 
-from collections import Counter
+from collections import Counter, defaultdict
 from typing import Any
 
 from runtime.reporting import aggregate_metrics, task_state
@@ -27,37 +27,42 @@ def _display_metrics(records):
 
 def _task_payload(
     task: dict[str, Any],
-    records: list[dict[str, Any]],
+    task_records: list[dict[str, Any]],
     registered: set[str],
     catalog,
 ) -> dict[str, Any] | None:
-    """一件任务 → 看板任务卡（盒子清单按履约单归出，每只盒子只取最近一次）"""
+    """一件任务 → 看板任务卡（流程图按盒子聚合，验收按子项保留最新交付）"""
     task_id = task.get("task_id")
-    task_records = [r for r in records if r.get("task_id") == task_id]
     if not task_records:
         return None
 
     latest_by_box: dict[str, dict[str, Any]] = {}
+    latest_by_item: dict[str, dict[str, Any]] = {}
     order_counts = Counter(record["box_id"] for record in task_records)
-    for record in sorted(task_records, key=lambda r: r.get("created_at") or ""):
-        latest_by_box[record["box_id"]] = record
+    item_counts = Counter(record.get("task_item_id") for record in task_records)
+    # list_order_records 按创建时间和单号降序，首条即最近一次。
+    for record in task_records:
+        bid = record["box_id"]
+        item_id = record.get("task_item_id")
+        if bid in latest_by_box and (not item_id or item_id in latest_by_item):
+            continue
+        order = {
+            "box_id": bid,
+            "display_name": (catalog.box_meta(bid) or {}).get("display_name") or bid,
+            "status": record.get("status"),
+            "acceptance_status": record.get("acceptance_status"),
+            "at": record.get("created_at"),
+            "order_id": record.get("order_id"),
+            "task_item_id": item_id,
+            "item_key": record.get("item_key"),
+            "order_count": order_counts[bid],
+            "has_exception": bool(record.get("exception_count") or record.get("rejection_class")),
+        }
+        latest_by_box.setdefault(bid, order)
+        if item_id:
+            latest_by_item.setdefault(item_id, {**order, "order_count": item_counts[item_id]})
 
-    boxes = []
-    for bid, record in latest_by_box.items():
-        boxes.append(
-            {
-                "box_id": bid,
-                "display_name": (catalog.box_meta(bid) or {}).get("display_name")
-                or bid,
-                "status": record.get("status"),
-                "acceptance_status": record.get("acceptance_status"),
-                "at": record.get("created_at"),
-                "order_id": record.get("order_id"),
-                "task_item_id": record.get("task_item_id"),
-                "item_key": record.get("item_key"),
-                "order_count": order_counts[bid],
-            }
-        )
+    boxes = list(latest_by_box.values())
     boxes.sort(key=lambda b: b.get("at") or "")
     failed = sum(1 for b in boxes if b.get("status") in ("failed", "rejected"))
     at = max(
@@ -65,7 +70,7 @@ def _task_payload(
         + [task.get("created_at") or ""]
     )
     items = [
-        item
+        {**item, "latest_order": latest_by_item.get(item.get("task_item_id"))}
         for item in (task.get("items") or [])
         if item.get("beebox_id") in registered
     ]
@@ -111,7 +116,7 @@ def build_dashboard(
         from bootstrap import catalog
     all_boxes = sorted(catalog.registered_box_ids())
     registered = set(all_boxes)
-    all_records = read_model.list_order_records(box_ids=registered)
+    all_records = read_model.list_order_records(box_ids=registered) if registered else []
 
     scope_records = (
         [r for r in all_records if r["box_id"] == box_filter]
@@ -138,9 +143,12 @@ def build_dashboard(
 
     boxes = [b for b in all_boxes if b == box_filter] if box_filter else all_boxes
 
+    by_task = defaultdict(list)
+    for record in all_records:
+        by_task[record.get("task_id")].append(record)
     tasks: list[dict[str, Any]] = []
-    for task in read_model.list_tasks():
-        payload = _task_payload(task, all_records, registered, catalog)
+    for task in read_model.list_tasks() if all_records else []:
+        payload = _task_payload(task, by_task.get(task["task_id"], []), registered, catalog)
         if payload is not None:
             tasks.append(payload)
     if box_filter:
@@ -158,7 +166,7 @@ def build_dashboard(
 
     box_stats: list[dict[str, Any]] = []
     if box_filter:
-        target_boxes = [box_filter]
+        target_boxes = boxes
     elif selected_task:
         target_boxes = [
             b["box_id"] for b in selected_task["boxes"] if b["box_id"] in registered

@@ -53,11 +53,12 @@ sys.path.insert(0, sys.argv[1])
 from access.service import AccessService
 from access.identity import Principal
 actor = Principal("installed", "agent", frozenset({"discover"}), None, "default")
-assert AccessService(actor).call("list_boxes")["boxes"]
+boxes = AccessService(actor).call("list_boxes")["boxes"]
 assert "kanban" not in sys.modules and "workshop" not in sys.modules
 import kanban.web as web
 import workshop
 from kanban.trigger import BOX_REGISTRY
+assert [box["box_id"] for box in boxes] == sorted(BOX_REGISTRY)
 root = Path(sys.argv[1]).resolve()
 assert Path(web.__file__).resolve().is_relative_to(root)
 assert Path(workshop.__file__).resolve().is_relative_to(root)

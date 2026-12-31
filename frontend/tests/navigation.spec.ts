@@ -90,8 +90,11 @@ test('tasks, map, trace and access stay in sync', async ({ page }) => {
   await page.getByRole('tab', { name: '操作记录' }).click()
   await expect(tasks).toHaveText(['库区管理', '每日计算', '错题复习'])
   await expect(map).toHaveCount(data.boxes.length)
-  await expect(page.locator('.step')).toContainText('处理库区管理')
   await expect(calls).toHaveText(['库区管理', '每日计算', '错题复习'])
+  await expect(page.locator('.delivery-row')).toHaveCount(3)
+  await page.locator('.delivery-row').filter({hasText:'库区管理'}).click()
+  await expect(page.locator('.step')).toContainText('处理库区管理')
+  await expect(calls).toHaveText(['库区管理'])
 })
 
 test('a saved link upgrades in place and preserves the original task, filters and hash', async ({ page }) => {
@@ -138,7 +141,7 @@ test('opening a historical asset selects and downloads the corresponding order',
     },
   }))
   await page.goto('/?box=demo_intake_box')
-  await expect(page.locator('.order-header')).toContainText('已通过')
+  await expect(page.locator('.overview')).toContainText('2 / 3 项需求已通过')
   await page.getByRole('button', { name: '企业资产', exact: true }).click()
   await expect(page.getByRole('tab', { name: '文档资产' })).toHaveAttribute('aria-selected', 'true')
   await page.getByRole('tab', { name: '系统资产' }).click()
@@ -223,4 +226,90 @@ test('all five task states follow the dashboard even when the latest order disag
   }
   await filter.selectOption('done')
   await expect(page.locator('.task-row')).toHaveCount(0)
+})
+
+test('acceptance follows the visible requirements without implicitly opening an order', async ({page}) => {
+  const data = await withTasks(page)
+  data.tasks[0].creator_type = 'agent'
+  data.tasks[0].creator_id = 'previous-user'
+  data.recent[0].creator_type = 'agent'
+  data.recent[0].creator_id = 'previous-user'
+  const requests: string[] = []
+  page.on('request', request=>{ if (request.url().endsWith('/report')) requests.push(request.url()) })
+  await page.goto('/')
+  const report = page.getByRole('region',{name:'业务需求验收'})
+  await expect(report).toContainText('2 / 3 项需求已通过')
+  await expect(report.locator('.donut')).toHaveText('67%')
+  await expect(report.locator('.verdict-count').filter({hasText:'未通过'})).toContainText('1 项')
+  await expect(page.locator('.agent-access-tile')).toHaveCount(0)
+  await page.getByLabel('筛选需求').selectOption('done')
+  await expect(report).toContainText('2 / 2 项需求已通过')
+  await page.getByLabel('搜索需求').fill('warehouse')
+  await expect(report).toContainText('1 / 1 项需求已通过')
+  await page.locator('.task-row').click()
+  await expect(report.locator('.scope-title')).toContainText('库区管理已通过')
+  await expect(report.locator('.delivery-row')).toHaveCount(1)
+  await expect(page.locator('.agent-access-tile')).toHaveCount(0)
+  await page.getByRole('button', {name:'取消需求选择'}).click()
+  await expect(report).toContainText('1 / 1 项需求已通过')
+  await page.locator('.task-row').click()
+  await page.getByLabel('搜索需求').fill('练习')
+  await expect(report).toContainText('当前筛选范围内暂无需求')
+  await expect(report.locator('.donut')).toHaveCount(0)
+  await page.getByLabel('筛选需求').selectOption('')
+  await expect(report).toContainText('0 / 1 项需求已通过')
+  await page.locator('.task-row').click()
+  await expect(report.locator('.scope-title')).toContainText('错题复习未通过')
+  expect(requests).toEqual([])
+  await report.getByRole('tab',{name:'异常记录'}).click()
+  await expect(report.locator('.delivery-row')).toHaveCount(1)
+  await report.locator('.delivery-row').click()
+  await expect(report).toContainText('交付异常')
+  await report.getByRole('button',{name:'返回需求验收'}).click()
+  await expect(report.locator('.scope-title')).toContainText('错题复习未通过')
+})
+
+test('two items using one flow keep separate results and never inherit a sibling order', async ({page}) => {
+  const data = await withTasks(page)
+  const task = data.tasks[0]
+  const flow = task.boxes[0]
+  task.items = ['a','b','c'].map((id,i)=>({
+    task_item_id:id, item_key:id, item_name:'步骤 ' + id, item_type:'process',
+    pre_item:[], beebox_id:flow.box_id, item_status:i===2?'pending':'completed',
+    latest_order:i===2? null : {...flow, task_item_id:id, order_id:'attempt-' + id, order_count:2,
+      acceptance_status:i===0?'rejected':'accepted'},
+  }))
+  data.tasks = [task]
+  data.recent = []
+  await page.route('**/api/v1/orders/attempt-a/report', route => route.fulfill({json:{
+    ...flow, task_item_id:'a', task_id:task.task_id, order_id:'attempt-a', created_at:task.at,
+    acceptance_status:'rejected', acceptance_detail:[{metric:'验证 A',passed:false}],
+  }}))
+  await page.goto('/')
+  const report = page.getByRole('region',{name:'业务需求验收'})
+  await expect(report).toContainText('0 / 1 项需求已通过')
+  await page.locator('.task-row').click()
+  await expect(report.locator('.scope-title')).toContainText('未通过')
+  await expect(page.locator('.topo-box')).toContainText('未通过')
+  await expect(report.locator('.delivery-row .badge')).toHaveText(['未通过','已通过','待验收'])
+  await page.locator('.task-item-nav').first().click()
+  await expect(report).toContainText('验证 A')
+  await expect(page.locator('.topo-box')).toContainText('未通过')
+  await page.locator('.task-item-nav').last().click()
+  await expect(report).toContainText('当前子任务暂无验收结果')
+  await expect(report).not.toContainText('验证 A')
+  await expect(page.locator('.topo-box')).toContainText('未运行')
+  await page.goto('/?task_id=' + task.task_id + '&item=b&order=attempt-a')
+  await expect(page.getByRole('alert')).toContainText('交付记录与所选子任务不匹配')
+  await expect(report).not.toContainText('验证 A')
+})
+
+test('completed without verdict, waiting for a decision and failed before acceptance are distinct', async ({page}) => {
+  const data = await withTasks(page)
+  data.tasks[0].boxes[0].acceptance_status = null
+  data.tasks[1].state = 'waiting'
+  Object.assign(data.tasks[1].boxes[0],{status:'waiting_external',acceptance_status:'rejected'})
+  Object.assign(data.tasks[2].boxes[0],{status:'failed',acceptance_status:null})
+  await page.goto('/')
+  await expect(page.locator('.verdict-count')).toHaveText(['已通过0 项','未通过0 项','待验收2 项','交付失败1 项','已取消0 项'])
 })

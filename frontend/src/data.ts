@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react'
-import type { Box, Dashboard, OrderReport, Task } from './types'
+import { useCallback, useEffect, useLayoutEffect, useState } from 'react'
+import type { Box, Dashboard, OrderReport, Task, TaskItem } from './types'
 import { ApiError, json } from './api'
 
 // Keep successful responses visible during refresh, without ever displaying another URL's data.
@@ -63,7 +63,7 @@ function selection(): Selection {
 
 export function useSelection() {
   const [value, setValue] = useState(selection)
-  useEffect(() => {
+  useLayoutEffect(() => {
     const pop = () => {
       normalizeOrderUrl()
       setValue(selection())
@@ -71,10 +71,11 @@ export function useSelection() {
     window.addEventListener('popstate', pop)
     return () => window.removeEventListener('popstate', pop)
   }, [])
-  const navigate = useCallback((next: Selection) => {
+  const navigate = useCallback((next: Selection, replace = false) => {
     const query = new URLSearchParams()
     for (const [key, val] of Object.entries(next)) if (val != null) query.set(key, val)
-    history.pushState(null, '', '?' + query.toString())
+    if (replace) history.replaceState(null, '', '?' + query.toString())
+    else history.pushState(null, '', '?' + query.toString())
     setValue(next)
   }, [])
   return [value, navigate] as const
@@ -85,6 +86,21 @@ export function taskForOrder(tasks: Task[], order: Pick<OrderReport,'task_id'|'o
   return tasks.find(t => t.boxes.some(b => b.order_id === order.order_id))
 }
 
+// Older responses have only the latest order per flow. Never assign an
+// ambiguous order to a sibling that uses the same flow.
+export function latestOrder(task: Task, item: TaskItem) {
+  if (item.latest_order !== undefined) return item.latest_order ?? undefined
+  const order = task.boxes.find(b => b.box_id === item.beebox_id)
+  if (order?.task_item_id) return order.task_item_id === item.task_item_id ? order : undefined
+  return task.items.filter(i => i.beebox_id === item.beebox_id).length === 1 ? order : undefined
+}
+
+export function filterTasks(tasks: Task[], search: string, filter: string) {
+  const query = search.trim().toLowerCase()
+  return tasks.filter(t => (!filter || t.state === filter) &&
+    [t.label,t.ref,t.task_id,...t.boxes.map(b=>b.display_name)].join(' ').toLowerCase().includes(query))
+}
+
 export function project(data: Dashboard, route: Selection) {
   const tasks = data.tasks
   const candidates = tasks.filter(t => route.task_id ? t.task_id === route.task_id
@@ -93,15 +109,17 @@ export function project(data: Dashboard, route: Selection) {
   const task = candidates.length === 1 ? candidates[0] : route.order
     ? taskForOrder(candidates, referenced || { order_id: route.order }) : undefined
   const unresolved = !!(route.task_id || route.task) && !task
+  const item = task?.items.find(i => i.task_item_id === route.item)
   const boxes: Box[] = []
   for (const box of data.box_stats) {
-    const sample = task?.boxes.find(b => b.box_id === box.box_id)
-    if (!task || sample) boxes.push({ ...box, order: sample ?? null })
+    if (item && item.beebox_id !== box.box_id) continue
+    const sample = task && item ? latestOrder(task, item) : task?.boxes.find(b => b.box_id === box.box_id)
+    if (task && !sample && !item) continue
+    // Within a requirement a missing order must not inherit another requirement's status.
+    boxes.push({ ...box, order: sample ?? null, ...(task && !sample
+      ? {last_order_status:null, last_order_acceptance_status:null} : {}) })
   }
-  const item = task?.items.find(item => item.task_item_id === route.item)
-  const scopedBoxes = item ? boxes.filter(box => box.box_id === item.beebox_id) : boxes
-  const time = (b: Box) => b.order?.at || b.last_order_at || ''
-  const box = scopedBoxes.find(b => b.box_id === route.box) ?? [...scopedBoxes].sort((a,b) => time(b).localeCompare(time(a)))[0]
-  const orderId = unresolved ? undefined : route.order || box?.order?.order_id || (!task && box?.last_order_id) || undefined
-  return { task, tasks, boxes: scopedBoxes, box, item, orderId, unresolved, candidates }
+  const box = route.box ? boxes.find(b => b.box_id === route.box) : item ? boxes[0] : undefined
+  const orderId = unresolved ? undefined : route.order || (item ? box?.order?.order_id : undefined)
+  return { task, tasks, boxes, box, item, orderId, unresolved, candidates }
 }

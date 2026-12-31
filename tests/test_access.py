@@ -107,7 +107,7 @@ def test_local_is_explicit_and_never_fallback_for_proxy_or_invalid_token(monkeyp
 
 
 def test_cli_and_http_share_visibility_without_database(
-    config, sample_box_registered, monkeypatch, capsys
+    config, restricted_box_registered, monkeypatch, capsys
 ):
     monkeypatch.delenv("BEEOS_DATABASE_URL", raising=False)
     with server() as api:
@@ -116,7 +116,7 @@ def test_cli_and_http_share_visibility_without_database(
         assert len(expected["boxes"]) == 1
         assert api.get("/api/boxes").json() == expected
         assert api.get("/api/v1/boxes/health").status_code == 200
-        assert api.get("/api/v1/boxes/project_archive_box").status_code == 404
+        assert api.get(f"/api/v1/boxes/{restricted_box_registered}").status_code == 404
         assert api.get("/api/v1/boxes", headers=headers("hidden")).json() == {
             "boxes": []
         }

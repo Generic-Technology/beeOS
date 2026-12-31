@@ -282,7 +282,7 @@ beeBox_definition:
 `assemble(declaration, components, *, schemas, handlers)` 返回 `BeeBox`，其中包含
 `definition`、`beeline`、`handlers`、`plugin_context` 和 `report`。旧名称 `AssembledBox` 是同一类型的别名。
 声明自相矛盾时装配器会汇总问题并抛出 `AssemblyError`。
-接入层在 `kanban/trigger.py` 注册盒子时，使用 `BOX.handlers` 创建 `HandlerRunner`。
+`runtime/registry.py` 中的 `BoxRegistry.register` 使用 `BOX.handlers` 创建 `HandlerRunner`。
 
 **装配校验（C1–C12，全部在装配期执行，由 `tests/test_scaffold.py` 常驻守卫）**：
 
@@ -436,8 +436,7 @@ beeline 是一张**有向图**——operation 是节点，`next` 是边：
 | **分支** | 多个 `next` 元素，各自带 `when`（互斥）|
 | **汇聚（fan-in）** | 多个 op 的 `next` 指向同一 op |
 
-**当前已注册盒子**的 beeline 均为线性链（无分支、无复合组件）；分支与递归组合由模型与执行器支持，
-复合组件的装配与执行细则见 [`component-plugin-model.md`](./component-plugin-model.md) §14。
+模型与执行器支持线性链、分支与递归组合。复合组件的装配与执行细则见 [`component-plugin-model.md`](./component-plugin-model.md) §14。
 
 #### 3.5.1 复合组件（递归）
 
@@ -451,79 +450,62 @@ beeline 是一张**有向图**——operation 是节点，`next` 是边：
 
 ### 3.6 举例与布局
 
-#### 3.6.1 项目档案盒的履约路线
+#### 3.6.1 新盒子的默认路线
 
-`beeline_project_archive_v1` 从输入校验开始，经过内网录入和官网发布，最后汇总交付结果。
+`scripts/new_box.py` 生成的盒子使用三步路线。以下以开发者自行生成的 `picking_box` 为例，仓库默认不启用该盒子。
 
-```mermaid
-flowchart TB
-    Intake[project_archive_intake] --> Record[project_archive_record]
-    Record --> Publish[project_archive_publish]
-    Publish --> Packager[project_archive_packager]
-```
+1. `picking_intake` 读取输入中的 `subject_ref` 并生成计划。
+2. `picking_work` 预留业务动作和观测结果。
+3. `picking_packager` 组装交付结果。
 
-路线包含 4 个步骤。输入校验未通过时，录入步骤跳过内网调用。
-当 `recorded` 为假时，发布步骤跳过官网调用。最后一步把错误信息和两项验收指标写入产出。
+骨架尚未实现业务动作，默认没有验收判据 `picking_ok` 的实测值，验收应失败。
 
 #### 3.6.2 盒子目录布局
 
-以[项目档案盒](../boxes/project_archive/README.md)为例，包内文件按以下职责组织。
-
-```text
-boxes/project_archive/
-  README.md                  # 业务说明、配置和验收口径
-  __init__.py                # 对外导出 BOX 和 COMPUTERS
-  beebox.py                  # 履约单元，构造 DECLARATION 并装配 BOX
-  contract.py                # 履约契约，提供 CONTRACT_FIELDS
-  beeline.py                 # 履约路线，声明 COMPONENTS
-  internal/
-    __init__.py
-    handlers.py              # op.type 到处理函数的映射 HANDLERS
-    schemas.py               # 数据结构 ALL_SCHEMAS
-    measure.py               # 度量计算表 COMPUTERS
-  integrations/              # 可选，按外部系统组织
-    __init__.py
-    intranet.py              # 内网档案 API
-    publish.py               # 官网发布和上线回读
-```
-
-例如，内网回读时由 `integrations/intranet.py` 请求项目详情，
-`internal/handlers.py` 逐字段比较并设置 `recorded`，
-`contract.py` 声明 `recorded` 必须为真。更换内网接口时可以保留原有验收标准。
-
-在仓库根目录执行以下命令即可生成一只带外部集成目录的示例盒子并注册。
+在仓库根目录执行以下命令，可生成示例业务包并登记到启用清单。
 
 ```bash
 python scripts/new_box.py picking_box --display-name 拣货盒 --integrations --apply
 ```
 
-不需要外部集成时省略 `--integrations`。`--apply` 会更新 `kanban/trigger.py`、
-根 README 的盒子清单及 `pyproject.toml` 的打包清单。生成的盒子处于 `skeleton` 阶段，
-还需要补齐业务处理、验收标准和测试。
-
-以项目档案盒为例，`kanban/trigger.py` 中每个业务包只登记一次。
-
-```python
-from boxes import project_archive
-
-register_box(project_archive)
+```text
+boxes/<module>/
+  README.md                  # 业务说明和验收口径
+  __init__.py                # 对外导出 BOX 和 COMPUTERS
+  beebox.py                  # 构造 DECLARATION 并装配 BOX
+  contract.py                # 提供 CONTRACT_FIELDS
+  beeline.py                 # 声明 COMPONENTS
+  internal/
+    __init__.py
+    handlers.py              # 业务处理函数表 HANDLERS
+    schemas.py               # 数据结构 ALL_SCHEMAS
+    measure.py               # 度量计算表 COMPUTERS
+  integrations/              # 可选，按外部系统组织
+    __init__.py
 ```
 
-`register_box` 从 `BOX` 取得定义、路线、处理函数和装配时冻结的插件上下文，从 `COMPUTERS` 取得度量算法。
-注册时会检查盒子 ID 是否重复，以及度量算法是否与声明一一对应。
-接入层统一构造执行器并填充注册表，Runtime 通过 `BoxBinding` 获取履约所需的对象。
+不需要外部集成时省略 `--integrations`。省略 `--apply` 时只生成文件。
+指定 `--apply` 会将包名 `picking` 加入 `boxes/enabled.py` 的 `ENABLED_BOXES`，
+并更新根 README 的盒子清单及 `pyproject.toml` 的打包清单。
+生成后请补齐业务处理、验收标准和测试，验证后再将成熟度从 `skeleton` 改为 `live`。
 
 ### 3.7 加载与字段约束
 
 #### 3.7.1 加载
 
-```python
-from boxes.project_archive import BOX
+`bootstrap.py` 在启动时导入启用清单中的包。清单为空时，`BoxRegistry` 也为空。
+注册表从 `BOX` 获取定义、路线、处理函数和插件上下文，从 `COMPUTERS` 获取度量算法。
+注册时会检查盒子 ID 是否重复，以及度量算法是否与声明一一对应。
+Runtime 通过 `BoxBinding` 获取履约所需的对象。
 
-BOX.contract.result.acceptance                   # 验收规则
-BOX.beeline.get_operation("project_archive_record")  # 内网录入步骤
-BOX.beeline.get_start_operations()               # 入口步骤
-print(BOX.report.summary())                      # 装配报告
+在仓库根目录启动 Python，查看每个已启用盒子的验收规则与入口步骤。启用清单为空时，循环不会输出内容。
+
+```python
+from bootstrap import registry
+
+for box_id, entry in registry.items():
+    print(box_id, entry.definition.contract.result.acceptance)
+    print(entry.beeline.get_start_operations())
 ```
 
 #### 3.7.2 字段约束与入口校验
@@ -556,8 +538,7 @@ print(BOX.report.summary())                      # 装配报告
 | `idempotency.mode` | 决定传输类失败后能否重放。`forbidden` 禁止重试，`optional` 和 `required` 允许有限次重试。不可重复执行的动作应使用 `forbidden` |
 | `leaves_artifact` | 链没走完时决定落 `partially_completed`（现场有残留）还是 `failed`（什么都没留下）|
 
-项目档案盒声明 `idempotency.mode=required`，键为 `task_id`。
-装配时会校验声明是否包含键，Runtime 尚未实现跨履约的按键去重。
+当 `idempotency.mode=required` 时，装配器会校验声明是否包含幂等键。Runtime 尚未实现跨履约的按键去重。
 
 **`forbidden` 的用法**：不可重复的动作（发通知、扣库存）声明成
 `mode=forbidden`，而不是 `required`——两者语义不同：
@@ -714,7 +695,7 @@ BOX = assemble(DECLARATION, COMPONENTS, schemas=ALL_SCHEMAS, handlers=HANDLERS)
 
 | 页面 | 位置 | 面向 | 能力 |
 |---|---|---|---|
-| **看板** | CLI（`python -m kanban.cli`）+ Web 控制台（`/`）| 运行观察 | 任务、盒子目录、履约评测与履约 Agent 接入信息；只读展示与投料，不改声明 |
+| **iBuild 工作台** | `/` | 业务需求管理、交付与验收 | 提交需求，查看需求交付流程、Agent 接入信息及验收结果 |
 | **体检台** | Workshop（`/workshop`）| 盒子声明检查 | 只读展示声明体检结论（三态：通过 / 有问题 / 没验到）|
 
 两者由同一个 Python 服务（`kanban/web.py`）托管，前端源码在 `frontend/`（React + TypeScript + Vite）。
@@ -729,5 +710,5 @@ BOX = assemble(DECLARATION, COMPONENTS, schemas=ALL_SCHEMAS, handlers=HANDLERS)
 - 独立的 release / instance / runtime 平台对象与切流、回滚
 - 补偿（反向 op）与 `compensating` / `compensating_acceptance` 分支
 - 外部系统回调式的等待与恢复
-- 跨履约幂等台账。项目档案盒已声明幂等键，跨履约去重的实现边界见 §3.8。
+- 跨履约幂等台账。按幂等键去重的实现边界见 §3.8。
 - 对外接入面实现（`access/` 目前是骨架，见 [`agent-integration.md`](./agent-integration.md)）

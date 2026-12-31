@@ -36,7 +36,8 @@ class AccessService:
             registry if actor.boxes is None else registry.subset(actor.boxes)
         )
         self.scope = TaskScope(
-            boxes=actor.boxes,
+            # 历史授权可能包含已下线盒子，读取范围也应与当前可见目录一致。
+            boxes=frozenset(self.catalog.registered_box_ids()),
             request_scope=None if actor.all_tasks else actor.owner,
             organization=None if actor.role == "platform_admin" else actor.organization,
             legacy=actor.role == "legacy",

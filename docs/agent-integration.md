@@ -1,36 +1,25 @@
 # Agent 和 SaaS 接入 BeeOS
 
-HTTP、命令行和 MCP 使用同一套[动作与权限](../access/README.md)。集成方只需服务地址和自己的令牌。数据库、对象存储及万鑫等目标系统的凭证由服务端保管。
+HTTP、命令行和 MCP 使用同一套[动作与权限](../access/README.md)。集成方只需服务地址和自己的令牌。数据库、对象存储及目标系统的凭证由服务端保管。
 
 ## 发现能力并预检
 
-设置客户端环境变量 `BEEOS_API_URL`、`BEEOS_ACCESS_TOKEN`。以下三个命令只查询或校验。第三条从标准输入接收一份 JSON 请求。
+设置客户端环境变量 `BEEOS_API_URL`、`BEEOS_ACCESS_TOKEN`，运行 `beeos list_boxes`。如果清单为空，先确认业务盒子已启用且当前身份已获授权。
 
-```bash
-beeos list_boxes
-beeos box_manifest --id project_archive_box
-beeos check_intake --json -
-```
+选择清单中的 `box_id`，用 `beeos box_manifest --id <box_id>` 查看任务类型、必填字段、版本和产出声明。运行 `beeos check_intake --json -` 从标准输入读取预检请求。
 
-先从清单读取 tasks、入口类型、必填字段、版本和产出声明。以下为项目档案盒的请求示例。请只用于预检，预检不会验证真实业务系统中的写入、图片可用性或发布结果。
+以下示例适用于按 [BeeBox 开发规范](beebox-design.md#362-盒子目录布局)生成并启用的 `picking_box` 骨架。预检只验证请求和契约，实际业务结果需执行后验收。
 
 ```json
 {
-  "biz_type": "project_archive",
+  "biz_type": "picking",
   "biz_id": "example-001",
-  "task_type": "project_archive",
-  "task_name": "项目档案预检",
-  "task_content": "检查项目投料",
-  "box_id": "project_archive_box",
-  "box_task": "run_project_archive",
-  "payload": {
-    "code": "example-001",
-    "name": "预检示例",
-    "intro": "仅用于校验请求结构",
-    "materials": "公司画册第 1 页，预检示例",
-    "images": ["cases/example-001-1.jpg"],
-    "slug": "example-001"
-  },
+  "task_type": "picking",
+  "task_name": "拣货预检",
+  "task_content": "检查拣货单输入",
+  "box_id": "picking_box",
+  "box_task": "run_picking",
+  "payload": {"subject_ref": "example-001"},
   "execute": false
 }
 ```
@@ -41,7 +30,7 @@ beeos check_intake --json -
 
 确认允许写入后再调用 `submit_task`。命令行可用 `beeos submit_task --json - --idempotency-key <请求编号>`，HTTP 使用同名请求头 `Idempotency-Key`。键限定为 1 到 128 个可见 ASCII 字符。客户端应为一次业务提交生成并保留同一个键。
 
-1. `execute=false` 仍会持久化任务、子项和首批就绪的履约单。省略该参数默认执行，需要 submit 和 execute 两项权限，项目档案盒可能写入内网并公开发布。
+1. `execute=false` 仍会持久化任务、子项和首批就绪的履约单。省略该参数默认执行，需要 submit 和 execute 两项权限。执行时可能写入外部系统。
 2. 响应中的 created 表示是否新建。保存 task_id、items 和 orders。重复请求返回已有任务，无论重试时是否指定执行都不会再次触发业务执行。需要继续一张待执行单时使用 execute_order。
 3. 按组织、主体和动作划分请求键，同一业务来源、类型和业务号仍受数据库唯一约束。同一键用于不同投料或目标会返回 409。旧任务缺少可验证的归属或摘要时，使用已授权的编号查询，避免猜测匹配。
 4. 调用超时后先核对原任务。外部系统已写入而本地未收到结果时，按业务号回读并人工核实，再决定如何恢复。请求去重无法保证外部系统只写一次。

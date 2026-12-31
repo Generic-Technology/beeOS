@@ -38,9 +38,9 @@ export function AssetPicker({boxes,selected,task,item,select}: {
   boxes: Box[]; selected?: Box; task?: Task; item?: TaskItem; select:(boxId:string,orderId:string)=>void
 }) {
   const [assetType,setAssetType] = useState<'system'|'document'|'data'>('document')
-  const [id,setId] = useState(selected?.box_id)
+  const [id,setId] = useState(selected?.box_id ?? boxes[0]?.box_id)
   const box = boxes.find(b=>b.box_id===id)
-  const assets = useResource<{items: AssetView[]; next_cursor?: string | null}>(api.assets({
+  const assets = useResource<{items: AssetView[]; next_cursor?: string | null}>(assetType === 'document' && !box ? undefined : api.assets({
     type: assetType,
     // Document assets are scoped to the selected fulfillment source. System
     // and data assets form the user's enterprise directory and are loaded
@@ -113,7 +113,7 @@ export function AssetPicker({boxes,selected,task,item,select}: {
       {error ? <Empty error text={error}/> : !rows ? <Empty text={`正在读取${assetLabel}资产`}/> : null}
       {rows && !rows.length && <Empty text={`暂无已登记${assetLabel}资产`}/>}
       {rows && rows.length ? assetList : null}
-    </div> : <>
+    </div> : !boxes.length ? <Empty text="暂无文档资产"/> : <>
       <div className="asset-type-label">文档资产</div>
       <label className="asset-picker">
         <span>交付产物来源</span>
@@ -132,36 +132,41 @@ export const taskStates = {
   waiting: ['等待处理', 'warn'], in_progress: ['交付中', 'info'],
 }
 
-export function Tasks({ tasks, active, boxes, activeItemId, choose, chooseItem, compose }: {
+function TaskMeta({task}:{task:Task}) {
+  return <span className="task-meta">
+    <span><Boxes size={13}/>{task.boxes.length} 个需求交付流程 · {task.items.length} 个子任务</span>
+    <span>{taskStates[task.state][0]}</span><time>{dateTime(task.at)}</time>
+  </span>
+}
+
+export function Tasks({ tasks, hasTasks, search, filter, onFilter, active, boxes, activeItemId, choose, chooseItem, compose }: {
+  hasTasks: boolean; search: string; filter: string; onFilter:(search:string, filter:string)=>void
   tasks: Task[]; active?: Task; boxes: Box[]; activeItemId?: string
   choose:(t?:Task)=>void; chooseItem:(item:Task['items'][number])=>void; compose?:()=>void
 }) {
-  const [search,setSearch] = useState('')
-  const [filter,setFilter] = useState('')
-  const filtered = tasks.filter(t => (!filter || t.state === filter) &&
-    [t.label,t.ref,t.task_id,...t.boxes.map(b=>b.display_name)].join(' ').toLowerCase().includes(search.trim().toLowerCase()))
+  const hasTarget = boxes.some(b => b.task_entries.length)
   return <section className="panel tasks" aria-label="业务需求管理">
     <div className="panel-head">
       <h2><ClipboardList/>业务需求管理</h2>
-      {compose && <button className="action" onClick={compose}><Plus size={16}/>提交需求</button>}
+      {compose && <button className="action" disabled={!hasTarget} title={hasTarget ? undefined : '启用需求交付流程后可提交需求'} onClick={compose}><Plus size={16}/>提交需求</button>}
     </div>
     <div className="search-row">
       <label><Search size={16}/><input aria-label="搜索需求" placeholder="搜索需求名称或编号" value={search}
-        onChange={e=>setSearch(e.target.value)}/>{search && <button className="tool" title="清空" onClick={()=>setSearch('')}><X/></button>}</label>
+        onChange={e=>onFilter(e.target.value, filter)}/>{search && <button className="tool" title="清空" onClick={()=>onFilter('', filter)}><X/></button>}</label>
       <label className={'select-icon' + (filter ? ' active' : '')} title="筛选需求">
-        <Filter size={16}/><select aria-label="筛选需求" value={filter} onChange={e=>setFilter(e.target.value)}>
+        <Filter size={16}/><select aria-label="筛选需求" value={filter} onChange={e=>onFilter(search, e.target.value)}>
           <option value="">全部需求</option>
           {Object.entries(taskStates).map(([state,[label]])=><option key={state} value={state}>{label}</option>)}
         </select>
       </label>
     </div>
     <div className="list-scroll" key={search + filter}>
-      {filtered.map(t => {
+      {tasks.map(t => {
         if (t !== active) return <button key={t.task_id} className="task-row" aria-pressed={false}
           title={[t.label,t.ref,t.task_id].filter(Boolean).join(' · ')} onClick={()=>choose(t)}>
           <i className={'dot ' + taskStates[t.state][1]} aria-hidden="true"/>
           <span className="task-text">{t.label || t.ref}</span>
-          <span className="task-meta"><Boxes size={13}/>{t.boxes.length} 个企业业务流程 · {t.items?.length || 0} 个子任务 · {taskStates[t.state][0]} <time>{dateTime(t.at)}</time></span>
+          <TaskMeta task={t}/>
         </button>
 
         const taskItems = active?.items || []
@@ -171,7 +176,7 @@ export function Tasks({ tasks, active, boxes, activeItemId, choose, chooseItem, 
               title={[t.label,t.ref,t.task_id].filter(Boolean).join(' · ')} onClick={()=>choose()}>
               <i className={'dot ' + taskStates[t.state][1]} aria-hidden="true"/>
               <span className="task-text">{t.label || t.ref}</span>
-              <span className="task-meta"><Boxes size={13}/>{t.boxes.length} 个企业业务流程 · {taskItems.length} 个子任务 · {taskStates[t.state][0]} <time>{dateTime(t.at)}</time></span>
+              <TaskMeta task={t}/>
             </button>
             <button className="tool task-card-close" title="取消需求选择" aria-label="取消需求选择" onClick={()=>choose()}><X/></button>
           </div>
@@ -201,20 +206,13 @@ export function Tasks({ tasks, active, boxes, activeItemId, choose, chooseItem, 
           </div>
         </article>
       })}
-      {!filtered.length && <Empty text={tasks.length ? '没有匹配的需求' : '暂无需求'}/>}
+      {!tasks.length && <Empty text={hasTasks ? '没有匹配的需求' : '暂无需求'}/>}
     </div>
   </section>
 }
 
-function accessSourceLabel(source?: string | null) {
-  if (source === 'agent') return 'Agent'
-  if (source === 'system') return '系统'
-  if (source === 'human' || source === 'user') return '用户'
-  return source || '未标识'
-}
-
 function accessStatusLabel(status?: string | null) {
-  if (status === 'offline' || status === 'revoked') return ['不可用', 'muted']
+  if (status === 'offline') return ['不可用', 'muted']
   if (status === 'executing' || status === 'in_progress') return ['执行中', 'info']
   if (status === 'connected' || status === 'online') return ['已接入', 'good']
   return ['待接入', 'muted']
@@ -226,74 +224,44 @@ export function Access({ records, boxes, orderId, select, collapsed, toggle, age
   task?: Task
   current?: OrderReport
 }) {
-  const selected = current || records.find(r => r.order_id === orderId)
   const accessList = agent ? (Array.isArray(agent) ? agent : [agent]) : []
-  const selectedCreatorType = selected?.creator_type || task?.creator_type
-  const selectedCreatorId = selected?.creator_id || task?.creator_id
-  const preferred = accessList.find(row => row.subject === selectedCreatorId) || accessList[0] || {}
-  const creatorType = selectedCreatorType || preferred.source
-  const creatorId = selectedCreatorId || preferred.subject
-  const source = creatorType || preferred.source
-  const isAgent = creatorType === 'agent' || source === 'agent'
-  const identity = preferred.name || preferred.display_name || creatorId || (isAgent ? '交付 Agent' : selected?.agent_name || selected?.agent_id || '未记录执行身份')
-  const accessType = creatorType === 'agent' ? 'Agent API' : creatorType === 'system' ? '系统调用' : creatorType === 'human' || creatorType === 'user' ? '用户会话' : preferred.access_type || selected?.access_type || '未记录接入方式'
-  const accessStatus = preferred.status || selected?.access_status ||
-    (task?.state === 'in_progress' ? 'executing' : creatorId || isAgent ? 'connected' : undefined)
-  const allowed = preferred.permissions || selected?.access_permissions || []
-  const scopeIds = preferred.boxes?.length ? preferred.boxes : task?.boxes?.map(b => b.box_id) || (selected?.box_id ? [selected.box_id] : [])
-  const baseAgent: AgentAccess = {
-    ...preferred,
-    subject: creatorId || preferred.subject,
-    name: identity,
-    source,
-    access_type: accessType,
-    status: accessStatus,
-    permissions: allowed,
-    boxes: scopeIds,
+  const agents = new Map<string, {name: string; type: string; status?: string | null; scope: string}>()
+  for (const row of accessList) {
+    const name = row.name?.trim() || row.display_name?.trim() || row.subject?.trim()
+    const key = row.subject?.trim() || name
+    if (!name || !key || agents.has(key) || (row.source && row.source !== 'agent') || row.status === 'revoked') continue
+    const scope = boxes.filter(box => row.boxes?.includes(box.box_id)).map(boxName).join('、')
+    if (scope) agents.set(key, {name, type: row.access_type || '未记录接入方式', status: row.status, scope})
   }
-  const hasSelectedAgent = !!creatorId && accessList.some(row =>
-    (row.subject || row.name || row.display_name) === creatorId)
-  const agents = accessList.length
-    ? (creatorId && !hasSelectedAgent ? [baseAgent, ...accessList] : accessList)
-    : [baseAgent]
-  const uniqueAgents = agents.reduce<AgentAccess[]>((result, row) => {
-    const key = row.subject || row.name || row.display_name || '交付 Agent'
-    if (!result.some(item => (item.subject || item.name || item.display_name || '交付 Agent') === key)) result.push(row)
-    return result
-  }, [])
-  if (!uniqueAgents.length) uniqueAgents.push(baseAgent)
-  const currentKey = creatorId || preferred.subject || preferred.name || preferred.display_name
-  const [activeKey, setActiveKey] = useState<string | undefined>(currentKey || undefined)
-  useEffect(()=>setActiveKey(currentKey || undefined), [currentKey])
-  const activeAgentKey = activeKey && uniqueAgents.some(row => (row.subject || row.name || row.display_name) === activeKey)
-    ? activeKey : currentKey || (uniqueAgents[0].subject || uniqueAgents[0].name || uniqueAgents[0].display_name)
-  return <section className="panel access" aria-label="交付 Agent">
+
+  // A past creator can highlight an existing Agent, but cannot establish access.
+  const selected = current || records.find(r => r.order_id === orderId)
+  const creator = selected?.creator_type ? selected : task
+  const creatorId = creator?.creator_type === 'agent' ? creator.creator_id : undefined
+  const preferredKey = creatorId && agents.has(creatorId) ? creatorId : agents.keys().next().value
+  const [activeKey, setActiveKey] = useState<string | undefined>(preferredKey)
+  useEffect(() => setActiveKey(preferredKey), [preferredKey])
+  const activeAgentKey = activeKey && agents.has(activeKey) ? activeKey : preferredKey
+  return <section className="panel access" aria-label="Agent">
     <div className="panel-head">
-      <h2><Bot/>交付 Agent <small className="agent-count">· {uniqueAgents.length} 个</small></h2><span className="access-label">当前接入</span>
-      <button className="tool" aria-expanded={!collapsed} aria-label={collapsed ? '展开交付 Agent':'折叠交付 Agent'}
-        title={collapsed ? '展开交付 Agent':'折叠交付 Agent'} onClick={toggle}>{collapsed ? <ChevronUp/>:<ChevronDown/>}</button>
+      <h2><Bot/>Agent <small className="agent-count">· {agents.size} 个</small></h2><span className="access-label">当前接入</span>
+      <button className="tool" aria-expanded={!collapsed} aria-label={collapsed ? '展开 Agent':'折叠 Agent'}
+        title={collapsed ? '展开 Agent':'折叠 Agent'} onClick={toggle}>{collapsed ? <ChevronUp/>:<ChevronDown/>}</button>
     </div>
     {!collapsed && <div className="access-body">
-      <div className="agent-access-list" aria-label="交付 Agent 列表">
-        {uniqueAgents.map((row, index) => {
-          const rowKey = row.subject || row.name || row.display_name || '交付 Agent-' + index
-          const rowSource = row.source || source
-          const rowType = row.access_type || (rowSource === 'agent' ? 'Agent API' : '未记录接入方式')
-          const rowStatus = row.status || (rowKey === currentKey ? accessStatus : undefined)
-          const [rowStatusText, rowStatusTone] = accessStatusLabel(rowStatus)
-          const rowScopeIds = row.boxes?.length ? row.boxes : rowKey === currentKey ? scopeIds : []
-          const rowScope = rowScopeIds.length ? rowScopeIds.map(id => boxes.find(b=>b.box_id === id)?.meta.display_name || id).join('、') : '未指定范围'
-          const rowName = row.name || row.display_name || row.subject || (rowSource === 'agent' ? '交付 Agent' : '未记录执行身份')
-          const active = rowKey === activeAgentKey
-          return <button key={rowKey} className={'agent-access-tile' + (active ? ' active' : '')} aria-pressed={active}
-            onClick={()=>setActiveKey(rowKey)} title={[rowName, rowType, rowScope].join(' · ')}>
-            <div className="agent-tile-head"><span className="agent-access-icon"><Bot size={17}/></span><strong>{rowName}</strong>
-              <span className={'access-state ' + rowStatusTone}><i className="dot"/>{rowStatusText}</span></div>
-            <small>{accessSourceLabel(rowSource)} · {rowType}</small>
-            <span className="agent-tile-scope">执行范围 <b>{rowScope}</b></span>
+      {!agents.size ? <Empty text="暂无接入的 Agent"/> : <div className="agent-access-list" aria-label="Agent 列表">
+        {[...agents].map(([key, row]) => {
+          const [statusText, statusTone] = accessStatusLabel(row.status)
+          const active = key === activeAgentKey
+          return <button key={key} className={'agent-access-tile' + (active ? ' active' : '')} aria-pressed={active}
+            onClick={()=>setActiveKey(key)} title={[row.name, row.type, row.scope].join(' · ')}>
+            <div className="agent-tile-head"><span className="agent-access-icon"><Bot size={17}/></span><strong>{row.name}</strong>
+              <span className={'access-state ' + statusTone}><i className="dot"/>{statusText}</span></div>
+            <small>Agent · {row.type}</small>
+            <span className="agent-tile-scope">执行范围 <b>{row.scope}</b></span>
           </button>
         })}
-      </div>
+      </div>}
       <details className="access-history">
         <summary>调用记录 <small>{records.length}</small></summary>
         <div className="access-log">

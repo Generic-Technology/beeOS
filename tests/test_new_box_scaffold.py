@@ -443,6 +443,21 @@ class TestTheRegistrationInsertion:
         paths = (REPO / "boxes" / "enabled.py", REPO / "README.md", REPO / "pyproject.toml")
         return tuple(shutil.copyfile(path, tmp_path / path.name) for path in paths)
 
+    def test_first_box_starts_an_empty_catalog(self, tmp_path):
+        enabled, readme, pyproject = self._copies(tmp_path)
+        enabled.write_text("ENABLED_BOXES = ()\n", encoding="utf-8")
+        header = "  | 目录 | box_id | 判据 | 例外 | 状态 |\n  |---|---|---|---|---|\n"
+        readme.write_text(header + "\n下一节\n", encoding="utf-8")
+        spec = _spec()
+        apply_registration(
+            spec, enabled_path=enabled, readme_path=readme, pyproject_path=pyproject
+        )
+        assert runpy.run_path(str(enabled))["ENABLED_BOXES"] == (spec.module,)
+        assert readme.read_text(encoding="utf-8") == (
+            header + f"  | [`{spec.module}/`](boxes/{spec.module}/README.md) | "
+            f"`{spec.box_id}` | 1 | 1 | skeleton |\n\n下一节\n"
+        )
+
     def test_the_inserted_file_still_parses(self, tmp_path):
         spec = _spec()
         enabled_copy, readme_copy, pyproject_copy = self._copies(tmp_path)

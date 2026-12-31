@@ -305,7 +305,7 @@ export default function Composer({ boxes, initialBox, execute, onClose, onSubmit
         <button type="button" aria-label="关闭" title="关闭" disabled={pending} onClick={onClose}><X size={18} /></button>
       </div>
       <label className="composer-target">
-        <span>企业业务流程</span>
+        <span>需求交付流程</span>
         <select disabled={pending} value={target} onChange={e => { setTarget(e.target.value); setTask('') }}>
           {targets.map(b => <option key={b.box_id} value={b.box_id}>{boxName(b)}</option>)}
         </select>

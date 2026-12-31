@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Box, Boxes, CircleAlert, CircleCheck, CircleHelp, Search } from 'lucide-react'
 import { api } from './api'
@@ -74,9 +74,9 @@ function Directory({ boxes, counts, current, choose }: Catalog & {
     active?.scrollIntoView({ block: 'nearest' })
   }, [current, search])
 
-  return <aside className="panel directory" aria-label="企业业务流程目录">
+  return <aside className="panel directory" aria-label="需求交付流程目录">
     <div className="panel-head">
-      <h2><Boxes/>企业业务流程目录 <small>{counts.boxes}</small></h2>
+      <h2><Boxes/>需求交付流程目录 <small>{counts.boxes}</small></h2>
       <div className="catalog-counts">
         <span><i className="dot good"/>通过 <b>{counts.passed}</b></span>
         <span><i className="dot bad"/>有问题 <b>{counts.failed}</b></span>
@@ -196,14 +196,14 @@ function Workshop({ data }: { data: Catalog }) {
   const selected = boxes.find(b => b.box_id === requested) ?? boxes[0]
   const current = selected?.box_id
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const pop = () => setRequested(requestedBox())
     window.addEventListener('popstate', pop)
     return () => window.removeEventListener('popstate', pop)
   }, [])
 
   // Normalize absent or stale deep links without adding a history entry.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (current && current !== requested) {
       history.replaceState(null, '', boxUrl(current))
       setRequested(current)

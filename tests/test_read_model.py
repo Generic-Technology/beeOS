@@ -272,6 +272,11 @@ def test_dashboard_tasks_and_box_stats_come_from_the_five_tables(
     assert box_row["order_count"] == 2
     assert [i["item_key"] for i in decomposed["items"]] == ["up", "down"]
 
+    latest = [i["latest_order"] for i in decomposed["items"]]
+    assert [r["item_key"] for r in latest] == ["up", "down"]
+    assert len({r["order_id"] for r in latest}) == 2
+    assert all(r["order_count"] == 1 and r["acceptance_status"] == "accepted" for r in latest)
+
     pending = tasks_by_ref["RM-T0"]
     assert pending["state"] == "in_progress"
     assert pending["failed"] == 0
@@ -321,6 +326,26 @@ def test_dashboard_tasks_and_box_stats_come_from_the_five_tables(
     assert metrics["sample_pass_rate"]["sample_size"] == 3
 
 
+def test_dashboard_latest_order_tracks_refill_without_counting_a_second_item(
+    service, read_model, monkeypatch
+):
+    _rejected_intake(service, monkeypatch, "RM-REFILL", "S-REFILL")
+    first = build_dashboard(read_model)["tasks"][0]["items"][0]
+    assert first["latest_order"]["acceptance_status"] == "rejected"
+
+    retry = service.open_refill_order(first["task_item_id"])["order"]
+    pending = build_dashboard(read_model)["tasks"][0]["items"][0]["latest_order"]
+    assert pending["order_id"] == str(retry["order_id"])
+    assert pending["acceptance_status"] is None
+    service.execute_order(retry["order_id"])
+
+    [task] = build_dashboard(read_model)["tasks"]
+    [item] = task["items"]
+    assert item["latest_order"]["order_count"] == 2
+    assert item["latest_order"]["acceptance_status"] == "accepted"
+    assert task["state"] == "done"
+
+
 def test_dashboard_scopes_by_selected_task_and_box(service, read_model):
     _decomposed_task(service, "RM-S1")
     _intake(service, "RM-S2", sample_id="S9")
@@ -349,7 +374,7 @@ def test_dashboard_scopes_by_selected_task_and_box(service, read_model):
     assert by_box["metrics"]["total"] == 3
 
     ghost = build_dashboard(read_model, box_filter="not_a_registered_box")
-    assert ghost["boxes"] == []
+    assert ghost["boxes"] == ghost["box_stats"] == ghost["op_trails"] == []
     assert ghost["metrics"]["total"] == 0
     assert ghost["recent"] == []
 
@@ -397,6 +422,13 @@ def test_skeleton_exclusion_and_unregistered_boxes_are_hidden(
     assert hidden["boxes"] == [BOX_ID]
     assert {t["ref"] for t in hidden["tasks"]} == {"RM-LIVE"}
     assert [r["box_id"] for r in hidden["recent"]] == [BOX_ID]
+
+    monkeypatch.delitem(registry._entries, BOX_ID)
+    empty = build_dashboard(read_model)
+    for key in ("boxes", "tasks", "recent", "exceptions", "box_stats", "op_trails"):
+        assert empty[key] == []
+    assert empty["metrics"] == {"total": 0}
+    assert read_model.list_order_records()  # 下线不改变历史数据
 
 
 # ============================================================

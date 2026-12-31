@@ -7,7 +7,6 @@ from types import SimpleNamespace
 import pytest
 
 from bootstrap import build_registry, create_runtime_service, registry
-from boxes import project_archive
 from runtime.catalog import BoxCatalog
 from runtime.metrics import WINDOW, recent_records
 from runtime.persistence.errors import BoxResolutionError
@@ -25,8 +24,11 @@ from runtime.registry import BoxRegistry
 from runtime.catalog import BoxCatalog
 assert "boxes" not in sys.modules
 from bootstrap import catalog
-assert catalog.registered_box_ids()
-assert catalog.catalog_inspections()
+from boxes.enabled import ENABLED_BOXES
+ids = catalog.registered_box_ids()
+assert len(ids) == len(ENABLED_BOXES)
+assert ids == {inspection.box_id for inspection in catalog.catalog_inspections()}
+assert all(f"boxes.{name}" in sys.modules for name in ENABLED_BOXES)
 assert not {"kanban", "workshop", "access"}.intersection(sys.modules)
 """,
         ],
@@ -34,14 +36,16 @@ assert not {"kanban", "workshop", "access"}.intersection(sys.modules)
     )
 
 
-def test_subset_cannot_expand_permission_or_fall_back_to_default():
-    bid = project_archive.BOX.definition.id
-    task = project_archive.BOX.contract.task[0].type
+def test_subset_cannot_expand_permission_or_fall_back_to_default(
+    sample_package, sample_box_registered
+):
+    bid = sample_box_registered
+    task = sample_package.BOX.contract.task[0].type
     allowed = registry.subset({bid, "missing_box"})
     assert set(allowed) == {bid}
     assert allowed[bid] is registry[bid]
     with pytest.raises(TypeError):
-        allowed.register(project_archive)
+        allowed.register(sample_package)
     denied = allowed.subset([]).subset([bid])
     catalog = BoxCatalog(denied)
     assert catalog.registered_box_ids() == set()
@@ -54,19 +58,21 @@ def test_subset_cannot_expand_permission_or_fall_back_to_default():
         service.resolver(bid, task)
 
 
-def test_registry_injection_shares_runner_and_frozen_computers():
-    box = project_archive.BOX
-    supplied = dict(project_archive.COMPUTERS)
+def test_registry_injection_shares_runner_and_frozen_computers(
+    sample_package, sample_box_registered
+):
+    box = sample_package.BOX
+    supplied = dict(sample_package.COMPUTERS)
     isolated = BoxRegistry([SimpleNamespace(BOX=box, COMPUTERS=supplied)])
     supplied.clear()
     entry = isolated[box.definition.id]
-    assert entry.computers == project_archive.COMPUTERS
+    assert entry.computers == sample_package.COMPUTERS
     with pytest.raises(TypeError):
         entry.computers["unknown"] = None
     service = create_runtime_service(database=object(), registry=isolated)
     bound = service.resolver(box.definition.id, box.definition.task[0].type)
     assert bound.runner is entry.runner
-    assert bound.runner is not registry[box.definition.id].runner
+    assert bound.runner is not registry[sample_box_registered].runner
     assert bound.plugin_context is box.plugin_context
     assert not build_registry([])
 

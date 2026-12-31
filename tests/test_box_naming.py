@@ -23,8 +23,7 @@ import pathlib
 import re
 import tomllib
 
-import pytest
-
+from boxes.enabled import ENABLED_BOXES
 from kanban.trigger import BOX_REGISTRY
 from tests.conftest import requires_checkout
 
@@ -62,16 +61,17 @@ def _imports_module(tree: ast.AST, module: str) -> bool:
 
 
 class TestTheDirectoryNameMatchesTheBox:
-    @pytest.mark.parametrize("box_id", sorted(BOX_REGISTRY))
-    def test_a_box_lives_in_a_directory_named_after_its_id(self, box_id):
+    def test_a_box_lives_in_a_directory_named_after_its_id(self):
         """盒子目录名 == box_id 去掉 `_box`
 
         目录名是给人看的，它得说清这只盒子是什么盒。
         """
-        assert box_id.endswith("_box")
-        package = importlib.import_module(f"boxes.{box_id.removesuffix('_box')}")
-        assert package.BOX.definition is BOX_REGISTRY[box_id][0]()
-        assert package.BOX.definition.id == box_id
+        assert set(BOX_REGISTRY) == {f"{name}_box" for name in ENABLED_BOXES}
+        for name in ENABLED_BOXES:
+            box_id = f"{name}_box"
+            package = importlib.import_module(f"boxes.{name}")
+            assert package.BOX.definition is BOX_REGISTRY[box_id][0]()
+            assert package.BOX.definition.id == box_id
 
     def test_no_directory_still_uses_the_old_names(self):
         """老目录名不许复活
