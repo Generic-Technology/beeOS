@@ -25,9 +25,9 @@ export function Badge({ status, acceptance_status }: Pick<OrderReport, 'status' 
   </span>
 }
 
-function itemStateText(status?: string | null) {
-  if (status === 'pending') return '待履约'
-  if (status === 'in_progress') return '履约中'
+export function itemStateText(status?: string | null) {
+  if (status === 'pending') return '待交付'
+  if (status === 'in_progress') return '交付中'
   if (status === 'completed') return '已完成'
   if (status === 'failed') return '已失败'
   if (status === 'cancelled') return '已取消'
@@ -116,7 +116,7 @@ export function AssetPicker({boxes,selected,task,item,select}: {
     </div> : <>
       <div className="asset-type-label">文档资产</div>
       <label className="asset-picker">
-        <span>履约产出来源</span>
+        <span>交付产物来源</span>
         <select aria-label="文档资产来源" value={id} onChange={e=>setId(e.target.value)}>
           {boxes.map(b=><option key={b.box_id} value={b.box_id}>{boxName(b)}</option>)}
         </select>
@@ -127,9 +127,9 @@ export function AssetPicker({boxes,selected,task,item,select}: {
   </>
 }
 
-const taskStates = {
+export const taskStates = {
   done: ['已完成', 'good'], failed: ['已失败', 'bad'], cancelled: ['已取消', 'muted'],
-  waiting: ['等待处理', 'warn'], in_progress: ['履约中', 'info'],
+  waiting: ['等待处理', 'warn'], in_progress: ['交付中', 'info'],
 }
 
 export function Tasks({ tasks, active, boxes, activeItemId, choose, chooseItem, compose }: {
@@ -140,17 +140,17 @@ export function Tasks({ tasks, active, boxes, activeItemId, choose, chooseItem, 
   const [filter,setFilter] = useState('')
   const filtered = tasks.filter(t => (!filter || t.state === filter) &&
     [t.label,t.ref,t.task_id,...t.boxes.map(b=>b.display_name)].join(' ').toLowerCase().includes(search.trim().toLowerCase()))
-  return <section className="panel tasks" aria-label="业务任务管理">
+  return <section className="panel tasks" aria-label="业务需求管理">
     <div className="panel-head">
-      <h2><ClipboardList/>业务任务管理</h2>
-      {compose && <button className="action" onClick={compose}><Plus size={16}/>提交任务</button>}
+      <h2><ClipboardList/>业务需求管理</h2>
+      {compose && <button className="action" onClick={compose}><Plus size={16}/>提交需求</button>}
     </div>
     <div className="search-row">
-      <label><Search size={16}/><input aria-label="搜索任务" placeholder="搜索任务名称或编号" value={search}
+      <label><Search size={16}/><input aria-label="搜索需求" placeholder="搜索需求名称或编号" value={search}
         onChange={e=>setSearch(e.target.value)}/>{search && <button className="tool" title="清空" onClick={()=>setSearch('')}><X/></button>}</label>
-      <label className={'select-icon' + (filter ? ' active' : '')} title="筛选任务">
-        <Filter size={16}/><select aria-label="筛选任务" value={filter} onChange={e=>setFilter(e.target.value)}>
-          <option value="">全部任务</option>
+      <label className={'select-icon' + (filter ? ' active' : '')} title="筛选需求">
+        <Filter size={16}/><select aria-label="筛选需求" value={filter} onChange={e=>setFilter(e.target.value)}>
+          <option value="">全部需求</option>
           {Object.entries(taskStates).map(([state,[label]])=><option key={state} value={state}>{label}</option>)}
         </select>
       </label>
@@ -165,7 +165,7 @@ export function Tasks({ tasks, active, boxes, activeItemId, choose, chooseItem, 
         </button>
 
         const taskItems = active?.items || []
-        return <article key={t.task_id} className="task-card" aria-label={`任务详情 ${t.label || t.ref}`}>
+        return <article key={t.task_id} className="task-card" aria-label={`需求详情 ${t.label || t.ref}`}>
           <div className="task-card-summary">
             <button className="task-row" aria-pressed={true}
               title={[t.label,t.ref,t.task_id].filter(Boolean).join(' · ')} onClick={()=>choose()}>
@@ -173,11 +173,11 @@ export function Tasks({ tasks, active, boxes, activeItemId, choose, chooseItem, 
               <span className="task-text">{t.label || t.ref}</span>
               <span className="task-meta"><Boxes size={13}/>{t.boxes.length} 个企业业务流程 · {taskItems.length} 个子任务 · {taskStates[t.state][0]} <time>{dateTime(t.at)}</time></span>
             </button>
-            <button className="tool task-card-close" title="取消任务选择" aria-label="取消任务选择" onClick={()=>choose()}><X/></button>
+            <button className="tool task-card-close" title="取消需求选择" aria-label="取消需求选择" onClick={()=>choose()}><X/></button>
           </div>
           <div className="task-detail task-card-detail">
-            <section className="task-section" data-kind="items" aria-label="任务子任务">
-              <div className="list-caption relation-caption"><strong>子任务</strong><span>{taskItems.length} 个，点击后查看履约</span></div>
+            <section className="task-section" data-kind="items" aria-label="需求下的子任务">
+              <div className="list-caption relation-caption"><strong>子任务</strong><span>{taskItems.length} 个，点击后查看交付详情</span></div>
               <div className="task-chain">
               {taskItems.map(item => {
                 const box = boxes.find(b => b.box_id === item.beebox_id)
@@ -195,13 +195,13 @@ export function Tasks({ tasks, active, boxes, activeItemId, choose, chooseItem, 
                   </button>
                 </div>
               })}
-              {!taskItems.length && <Empty text="当前任务暂无子任务"/>}
+              {!taskItems.length && <Empty text="当前需求暂无子任务"/>}
               </div>
             </section>
           </div>
         </article>
       })}
-      {!filtered.length && <Empty text={tasks.length ? '没有匹配的任务' : '暂无任务'}/>}
+      {!filtered.length && <Empty text={tasks.length ? '没有匹配的需求' : '暂无需求'}/>}
     </div>
   </section>
 }
@@ -235,7 +235,7 @@ export function Access({ records, boxes, orderId, select, collapsed, toggle, age
   const creatorId = selectedCreatorId || preferred.subject
   const source = creatorType || preferred.source
   const isAgent = creatorType === 'agent' || source === 'agent'
-  const identity = preferred.name || preferred.display_name || creatorId || (isAgent ? '履约 Agent' : selected?.agent_name || selected?.agent_id || '未记录执行身份')
+  const identity = preferred.name || preferred.display_name || creatorId || (isAgent ? '交付 Agent' : selected?.agent_name || selected?.agent_id || '未记录执行身份')
   const accessType = creatorType === 'agent' ? 'Agent API' : creatorType === 'system' ? '系统调用' : creatorType === 'human' || creatorType === 'user' ? '用户会话' : preferred.access_type || selected?.access_type || '未记录接入方式'
   const accessStatus = preferred.status || selected?.access_status ||
     (task?.state === 'in_progress' ? 'executing' : creatorId || isAgent ? 'connected' : undefined)
@@ -257,8 +257,8 @@ export function Access({ records, boxes, orderId, select, collapsed, toggle, age
     ? (creatorId && !hasSelectedAgent ? [baseAgent, ...accessList] : accessList)
     : [baseAgent]
   const uniqueAgents = agents.reduce<AgentAccess[]>((result, row) => {
-    const key = row.subject || row.name || row.display_name || '履约 Agent'
-    if (!result.some(item => (item.subject || item.name || item.display_name || '履约 Agent') === key)) result.push(row)
+    const key = row.subject || row.name || row.display_name || '交付 Agent'
+    if (!result.some(item => (item.subject || item.name || item.display_name || '交付 Agent') === key)) result.push(row)
     return result
   }, [])
   if (!uniqueAgents.length) uniqueAgents.push(baseAgent)
@@ -267,23 +267,23 @@ export function Access({ records, boxes, orderId, select, collapsed, toggle, age
   useEffect(()=>setActiveKey(currentKey || undefined), [currentKey])
   const activeAgentKey = activeKey && uniqueAgents.some(row => (row.subject || row.name || row.display_name) === activeKey)
     ? activeKey : currentKey || (uniqueAgents[0].subject || uniqueAgents[0].name || uniqueAgents[0].display_name)
-  return <section className="panel access" aria-label="履约 Agent">
+  return <section className="panel access" aria-label="交付 Agent">
     <div className="panel-head">
-      <h2><Bot/>履约 Agent <small className="agent-count">· {uniqueAgents.length} 个</small></h2><span className="access-label">当前接入</span>
-      <button className="tool" aria-expanded={!collapsed} aria-label={collapsed ? '展开履约 Agent':'折叠履约 Agent'}
-        title={collapsed ? '展开履约 Agent':'折叠履约 Agent'} onClick={toggle}>{collapsed ? <ChevronUp/>:<ChevronDown/>}</button>
+      <h2><Bot/>交付 Agent <small className="agent-count">· {uniqueAgents.length} 个</small></h2><span className="access-label">当前接入</span>
+      <button className="tool" aria-expanded={!collapsed} aria-label={collapsed ? '展开交付 Agent':'折叠交付 Agent'}
+        title={collapsed ? '展开交付 Agent':'折叠交付 Agent'} onClick={toggle}>{collapsed ? <ChevronUp/>:<ChevronDown/>}</button>
     </div>
     {!collapsed && <div className="access-body">
-      <div className="agent-access-list" aria-label="履约 Agent 列表">
+      <div className="agent-access-list" aria-label="交付 Agent 列表">
         {uniqueAgents.map((row, index) => {
-          const rowKey = row.subject || row.name || row.display_name || '履约 Agent-' + index
+          const rowKey = row.subject || row.name || row.display_name || '交付 Agent-' + index
           const rowSource = row.source || source
           const rowType = row.access_type || (rowSource === 'agent' ? 'Agent API' : '未记录接入方式')
           const rowStatus = row.status || (rowKey === currentKey ? accessStatus : undefined)
           const [rowStatusText, rowStatusTone] = accessStatusLabel(rowStatus)
           const rowScopeIds = row.boxes?.length ? row.boxes : rowKey === currentKey ? scopeIds : []
           const rowScope = rowScopeIds.length ? rowScopeIds.map(id => boxes.find(b=>b.box_id === id)?.meta.display_name || id).join('、') : '未指定范围'
-          const rowName = row.name || row.display_name || row.subject || (rowSource === 'agent' ? '履约 Agent' : '未记录执行身份')
+          const rowName = row.name || row.display_name || row.subject || (rowSource === 'agent' ? '交付 Agent' : '未记录执行身份')
           const active = rowKey === activeAgentKey
           return <button key={rowKey} className={'agent-access-tile' + (active ? ' active' : '')} aria-pressed={active}
             onClick={()=>setActiveKey(rowKey)} title={[rowName, rowType, rowScope].join(' · ')}>
@@ -297,7 +297,7 @@ export function Access({ records, boxes, orderId, select, collapsed, toggle, age
       <details className="access-history">
         <summary>调用记录 <small>{records.length}</small></summary>
         <div className="access-log">
-          <div className="access-line log-head"><span>发起来源</span><span>履约目标</span><span>时间</span><span>履约状态</span></div>
+          <div className="access-line log-head"><span>发起来源</span><span>交付目标</span><span>时间</span><span>交付状态</span></div>
           {records.map(r=>{
             const box = boxes.find(b=>b.box_id === r.box_id)
             return <button key={r.order_id} className="access-line" onClick={()=>select(r)} aria-pressed={r.order_id === orderId}
@@ -306,7 +306,7 @@ export function Access({ records, boxes, orderId, select, collapsed, toggle, age
               <time>{dateTime(r.created_at)}</time><Badge {...r}/><ArrowUpRight size={14}/>
             </button>
           })}
-          {!records.length && <Empty text="当前任务暂无调用记录"/>}
+          {!records.length && <Empty text="当前需求暂无调用记录"/>}
         </div>
       </details>
     </div>}

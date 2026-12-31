@@ -160,7 +160,7 @@ export default function AuthGate({ children, workshop }: { children: ReactNode; 
     {session.must_change_password ? <Screen workshop={workshop}><ChangePassword/><Logout/></Screen>
       : workshop && session.role !== 'platform_admin'
         ? <Screen workshop={workshop}><h1>无访问权限</h1><p role="alert">体检台仅对平台管理员开放。</p>
-          <a className="action" href="/">返回 IFE 履约控制台</a><Logout/></Screen>
+          <a className="action" href="/">返回 IFE 工作台</a><Logout/></Screen>
         : children}
   </SessionContext.Provider>
 }

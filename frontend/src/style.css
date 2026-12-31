@@ -28,7 +28,7 @@ time,.sync,.donut { font-variant-numeric: tabular-nums }
 #root { display:flex; flex-direction:column; height:100vh; height:100dvh; min-height:655px }
 .app-head, .brand, .sync, .workshop, .tool, .panel-head, .panel-head h2, .action, .secondary,
 .tabs, .search-row, .search-row label, .task-meta, .order-header>div, .badge, .choice-bar,
-.filter-tag, .report-actions, .drawer>div, .toast, .decision>div {
+.filter-tag, .drawer>div, .toast, .decision>div {
   display:flex; align-items:center;
 }
 .app-head {
@@ -162,6 +162,7 @@ time,.sync,.donut { font-variant-numeric: tabular-nums }
 .fulfillment.maximized { position:fixed; inset:8px; z-index:8; box-shadow:0 0 0 10px #dce5e9 }
 .canvas { position:relative; flex:1; min-height:0; display:flex; flex-direction:column; background:#fbfdfd }
 .choice-bar { padding:12px 14px 2px; justify-content:space-between; z-index:1 }
+.fulfillment .panel-head h2 { min-width:0 }
 .panel-head h2 .scope-context { display:inline-flex; align-items:center; gap:5px; min-width:0; max-width:min(42vw, 420px); color:var(--muted); font-size:12px; font-weight:500 }
 .panel-head h2 .scope-context span { white-space:nowrap }
 .panel-head h2 .scope-context strong { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#304955; font-weight:600 }
@@ -261,12 +262,11 @@ time,.sync,.donut { font-variant-numeric: tabular-nums }
 .decision>div { gap:8px }
 .report pre { white-space:pre-wrap; font-size:12px }
 .explain { background:#fffae9; font-size:13px; color:#865311; padding:9px; border-radius:6px }
-.report-actions { gap:8px; padding:12px 18px; border-top:1px solid var(--line) }
-.report-actions .secondary { flex:1; color:var(--brand); height:35px }
 .toast { position:fixed; bottom:24px; left:50%; transform:translateX(-50%); gap:12px; background:white; padding:10px 14px; z-index:12; border:1px solid var(--border); box-shadow:0 4px 24px #25455821; border-radius:8px }
 @media (max-width:1230px) {
   :root { --gap:10px }
   .workspace { grid-template-columns:245px minmax(0,1fr) 275px }
+  .tasks .action { padding-inline:7px }
   .panel-head { gap:8px; padding:0 12px }
   .report { padding-inline:12px }
   .access-line { grid-template-columns:1fr 1.3fr 98px 73px; padding:0 10px; gap:6px }
@@ -288,6 +288,7 @@ time,.sync,.donut { font-variant-numeric: tabular-nums }
   .brand { font-size:19px; gap:6px }
   .brand svg { width:26px; height:28px }
   .app-head { gap:9px; padding:0 10px }
+  .header-actions { gap:8px }
   .app-head h1 { font-size:14px; padding-left:9px }
   .sync { font-size:0 }
   .workshop { padding-left:10px }

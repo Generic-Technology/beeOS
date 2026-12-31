@@ -32,6 +32,7 @@ function Workspace({ data, refresh, refreshing, reload }: {data: Dashboard; refr
   const reportOrderId = (!task || route.item || route.order) ? orderId : undefined
   const selected = useResource<OrderReport>(reportOrderId && api.order(reportOrderId, 'report'), refresh, true)
   const box = route.order && !route.box ? boxes.find(b => b.box_id === selected.data?.box_id) : defaultBox
+  const initialBox = route.box || item || route.order ? box?.box_id : undefined
   const order = selected.data && selected.data.order_id === orderId &&
     selected.data.box_id === box?.box_id && (!task || selected.data.task_id === task.task_id) ? selected.data : undefined
   const items = data.recent.filter(r=>boxes.some(b=>b.box_id===r.box_id) && (!task || r.task_id === task.task_id))
@@ -86,32 +87,32 @@ function Workspace({ data, refresh, refreshing, reload }: {data: Dashboard; refr
   },[artifact,orderId])
 
   if (unresolved) {
-    if (refreshing) return <Empty text="正在查找任务"/>
+    if (refreshing) return <Empty text="正在查找需求"/>
     return <main className="panel task-choice">
-      <h2>{candidates.length ? '该业务编号对应多个任务，请选择任务' : '未找到对应任务'}</h2>
+      <h2>{candidates.length ? '该业务编号对应多个需求，请选择需求' : '未找到对应需求'}</h2>
       {candidates.map(t=><button className="secondary" key={t.task_id} onClick={()=>choose(t)}>
         {t.label || t.ref}<small>{t.task_id}</small>
       </button>)}
-      <button className="action" onClick={()=>choose()}>返回任务总览</button>
+      <button className="action" onClick={()=>choose()}>返回需求总览</button>
     </main>
   }
 
   return <>
-    <nav className="mobile-nav" aria-label="控制台区域">
-      {['业务任务管理','任务履约','履约评测'].map((label,i)=><button key={label} aria-pressed={section===i}
+    <nav className="mobile-nav" aria-label="工作台区域">
+      {['业务需求管理','业务需求交付','业务需求验收'].map((label,i)=><button key={label} aria-pressed={section===i}
         onClick={()=>setSection(i)}>{label}</button>)}
     </nav>
     <main className={'workspace section-' + section}>
       <Tasks tasks={tasks} active={task} boxes={data.box_stats} activeItemId={route.item}
-        choose={choose} chooseItem={chooseItem} compose={canSubmit ? ()=>setCompose({}) : undefined}/>
+        choose={choose} chooseItem={chooseItem} compose={canSubmit ? ()=>setCompose({initialBox}) : undefined}/>
       <div className="middle" style={{gridTemplateRows:'minmax(0,1fr) ' + (collapsed?'46px':accessHeight?accessHeight+'px':'clamp(156px, 25%, 255px)')}}>
-        <section className={'panel fulfillment' + (expanded?' maximized':'')} aria-label="任务履约">
+        <section className={'panel fulfillment' + (expanded?' maximized':'')} aria-label="业务需求交付">
           <div className="panel-head">
-            <h2><Boxes/><span>任务履约</span>{task && <span className="scope-context" aria-label="当前履约范围">
+            <h2><Boxes/><span>业务需求交付</span>{task && <span className="scope-context" aria-label="当前交付范围">
               <span>· 当前范围：</span>
-              <strong>{item ? '子任务 · ' + (item.item_name || item.item_key) : '任务整体'}</strong>
+              <strong>{item ? '子任务 · ' + (item.item_name || item.item_key) : '需求整体'}</strong>
             </span>}</h2>
-            <button className="tool" title={expanded?'退出全屏':'放大履约区'} onClick={()=>setExpanded(!expanded)}>
+            <button className="tool" title={expanded?'退出全屏':'放大交付区'} onClick={()=>setExpanded(!expanded)}>
               {expanded ? <Minimize/>:<Maximize/>}
             </button>
           </div>
@@ -161,17 +162,16 @@ function Workspace({ data, refresh, refreshing, reload }: {data: Dashboard; refr
           select={r=>{selectOrder(r);setSection(2)}}/>
       </div>
       <Evaluation task={task} item={item} box={box} order={!task || route.item || route.order ? order : undefined}
-        error={selected.error || (route.order && selected.data && !order ? '履约记录与所选任务不匹配' : route.item && selected.data && !order ? '履约记录与所选履约对象不匹配' : undefined)}
-        loading={!!reportOrderId && !selected.data} refresh={reload}
-        submit={canSubmit ? ()=>setCompose({initialBox:box?.box_id}) : undefined}/>
+        error={selected.error || (route.order && selected.data && !order ? '交付记录与所选需求不匹配' : route.item && selected.data && !order ? '交付记录与所选子任务不匹配' : undefined)}
+        loading={!!reportOrderId && !selected.data} refresh={reload}/>
     </main>
     {artifact && !viewAsset && <div role="status" className="toast">
-      {selected.error || (selected.data ? '本次履约未记录企业资产' : '正在加载企业资产')}
+      {selected.error || (selected.data ? '本次交付未记录企业资产' : '正在加载企业资产')}
       <button className="tool" title="关闭" onClick={()=>setArtifact(undefined)}><X/></button>
     </div>}
     {viewAsset && order && box && <Artifact order={order} box={box}
       onClose={()=>setArtifact(undefined)}/>}
-    {canSubmit && compose && <Composer execute={data.allowed_actions.includes('execute_order')} boxes={boxes} {...compose}
+    {canSubmit && compose && <Composer execute={data.allowed_actions.includes('execute_order')} boxes={data.box_stats} {...compose}
       onClose={()=>setCompose(undefined)} onSubmitted={submitted}/>}
   </>
 }
@@ -182,7 +182,7 @@ function App() {
   const reload = () => setRefresh(n=>n+1)
   return <>
     <AppHeader error={error} at={at} refresh={refresh} reload={reload}/>
-    {data ? <Workspace data={data} refresh={refresh} refreshing={refreshing} reload={reload}/> : <Empty text={error || '正在载入 IFE 履约控制台'} error={!!error}/>}
+    {data ? <Workspace data={data} refresh={refresh} refreshing={refreshing} reload={reload}/> : <Empty text={error || '正在载入 IFE 工作台'} error={!!error}/>}
   </>
 }
 

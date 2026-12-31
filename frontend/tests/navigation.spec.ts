@@ -64,7 +64,7 @@ test('selected task details show its items and task-scoped fulfillment view', as
   await page.locator('.task-row').filter({ hasText: '库区管理' }).click()
   const card = page.locator('.task-card')
   await expect(card).toHaveCount(1)
-  await expect(card).toHaveAttribute('aria-label', '任务详情 库区管理')
+  await expect(card).toHaveAttribute('aria-label', '需求详情 库区管理')
   const detail = card.locator('.task-detail')
   await expect(detail.locator('.item-row')).toHaveCount(1)
   await expect(detail.locator('.item-row')).toContainText('库区管理任务子项')
@@ -73,11 +73,11 @@ test('selected task details show its items and task-scoped fulfillment view', as
   await expect(detail.locator('[data-kind="items"] .list-caption')).toContainText('子任务')
   await expect(detail.locator('[data-kind="items"] .list-caption')).toContainText('1 个')
   await expect(detail.locator('.order-row')).toHaveCount(0)
-  await expect(page.getByLabel('当前履约范围')).toContainText('任务整体')
+  await expect(page.getByLabel('当前交付范围')).toContainText('需求整体')
   await detail.locator('.item-row').click()
   await expect(page).toHaveURL(/item=item-warehouse/)
-  await expect(page.getByLabel('当前履约范围')).toContainText('库区管理任务子项')
-  await expect(page.getByRole('region', { name: '任务履约评测' })).toContainText('分析盒')
+  await expect(page.getByLabel('当前交付范围')).toContainText('库区管理任务子项')
+  await expect(page.getByRole('region', { name: '业务需求验收' })).toContainText('分析盒')
 })
 
 test('tasks, map, trace and access stay in sync', async ({ page }) => {
@@ -118,7 +118,7 @@ test('order-only links select the matching box and an explicit order wins over a
   await page.goto('/?run=order-0')
   await expect(page).toHaveURL('/?order=order-0')
   await expect(page.locator('.order-header')).toContainText('需求盒')
-  await expect(page.getByRole('region', { name: '任务履约评测' })).toContainText('未通过')
+  await expect(page.getByRole('region', { name: '业务需求验收' })).toContainText('未通过')
   await page.goto('/?run=order-0&order=order-1')
   await expect(page).toHaveURL('/?order=order-1')
   await expect(page.locator('.order-header')).toContainText('已通过')
@@ -161,11 +161,11 @@ test('task filters and shared URLs keep a historical order separate from the lat
   await page.getByText(/调用记录/).click()
   const math = page.locator('[data-box=demo_intake_box]')
   await expect(math).toContainText('已通过')
-  const search = page.getByLabel('搜索任务')
+  const search = page.getByLabel('搜索需求')
   await search.fill('exercise-2')
   await expect(page.locator('.task-text')).toHaveText(['每日计算'])
-  await page.getByLabel('筛选任务').selectOption('failed')
-  await expect(page.getByText('没有匹配的任务')).toBeVisible()
+  await page.getByLabel('筛选需求').selectOption('failed')
+  await expect(page.getByText('没有匹配的需求')).toBeVisible()
   await search.clear()
   await expect(page.locator('.task-text')).toHaveText(['错题复习'])
   await page.locator('.task-row').click()
@@ -177,9 +177,9 @@ test('task filters and shared URLs keep a historical order separate from the lat
   await expect(page.locator('.task-row[aria-pressed=true]')).toContainText('错题复习')
   await expect(page.locator('.topo-box')).toHaveCount(1)
   await expect(math).toContainText('未通过')
-  await expect(page.getByRole('region', { name: '任务履约评测' })).toContainText('已失败')
+  await expect(page.getByRole('region', { name: '业务需求验收' })).toContainText('已失败')
   await expect(page.locator('.access-log .source')).toHaveText(['错题复习'])
-  await page.getByRole('button', { name: '取消任务选择' }).click()
+  await page.getByRole('button', { name: '取消需求选择' }).click()
   await expect(page.locator('.topo-box')).toHaveCount(data.boxes.length)
   await expect(math).toContainText('已通过')
   await page.goBack()
@@ -194,7 +194,7 @@ test('ambiguous business references require a choice and cannot mix task records
   data.tasks[1].ref = data.tasks[0].ref
   data.recent[1].subject_ref = data.tasks[0].ref
   await page.goto('/?task=warehouse&kind=requirement')
-  await expect(page.getByRole('heading', { name: /多个任务/ })).toBeVisible()
+  await expect(page.getByRole('heading', { name: /多个需求/ })).toBeVisible()
   await expect(page.locator('.order-header')).toHaveCount(0)
   await page.getByRole('button', { name: /每日计算/ }).click()
   await page.getByText(/调用记录/).click()
@@ -204,9 +204,9 @@ test('ambiguous business references require a choice and cannot mix task records
   await page.getByText(/调用记录/).click()
   await expect(page.locator('.access-log .source')).toHaveText(['库区管理'])
   await page.goto('/?task_id=task-1&order=order-2')
-  await expect(page.getByRole('alert')).toContainText('履约记录与所选任务不匹配')
+  await expect(page.getByRole('alert')).toContainText('交付记录与所选需求不匹配')
   await page.goto('/?task_id=unknown&task=warehouse')
-  await expect(page.getByRole('heading', { name: '未找到对应任务' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '未找到对应需求' })).toBeVisible()
   await expect(page.locator('.order-header')).toHaveCount(0)
 })
 
@@ -216,8 +216,8 @@ test('all five task states follow the dashboard even when the latest order disag
   data.tasks[1].state = 'cancelled'
   data.tasks[2].state = 'in_progress'
   await page.goto('/')
-  const filter = page.getByLabel('筛选任务')
-  for (const [state, label] of [['waiting','等待处理'],['cancelled','已取消'],['in_progress','履约中']]) {
+  const filter = page.getByLabel('筛选需求')
+  for (const [state, label] of [['waiting','等待处理'],['cancelled','已取消'],['in_progress','交付中']]) {
     await filter.selectOption(state)
     await expect(page.locator('.task-row')).toContainText(label)
   }

@@ -70,7 +70,7 @@ test('workshop requires a platform account including direct links', async ({page
   await expect(page.getByRole('link',{name:'体检台'})).toHaveCount(0)
   await page.goto('/workshop')
   await expect(page.getByRole('alert')).toContainText('仅对平台管理员开放')
-  await expect(page.getByRole('link',{name:'返回 IFE 履约控制台'})).toHaveAttribute('href','/')
+  await expect(page.getByRole('link',{name:'返回 IFE 工作台'})).toHaveAttribute('href','/')
   expect(requests).toEqual([])
 })
 

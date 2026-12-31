@@ -84,7 +84,7 @@ function composerData(): Dashboard {
       fields: [{ name: 'photo', type: 'string', required: true, description: '', media: 'image' }],
     })],
   })
-  return dashboard([plain, text, media])
+  return dashboard([plain, text, media, box('read_only_box', '只读盒', { task_entries: [] })])
 }
 
 async function composer(page: Page, data = composerData()) {
@@ -93,7 +93,7 @@ async function composer(page: Page, data = composerData()) {
   await page.route('**/api/v1/tasks', route =>
     route.fulfill({ status: 400, json: { error: '请核对输入' } }))
   await page.goto('/')
-  await page.getByRole('region', { name: '业务任务管理' }).getByRole('button', { name: '提交任务' }).click()
+  await page.getByRole('region', { name: '业务需求管理' }).getByRole('button', { name: '提交需求' }).click()
   return page.getByRole('dialog')
 }
 
@@ -101,10 +101,10 @@ test('the declared text capability determines the default destination', async ({
   const dialog = await composer(page)
   const target = dialog.getByRole('combobox', { name: '企业业务流程' })
   await expect(target).toHaveValue('text_box')
-  await expect(target.locator('option[value="media_box"]')).toHaveCount(1)
-  await dialog.getByLabel('任务描述').fill('  处理这段描述  ')
+  await expect(target.getByRole('option')).toHaveText(['结构化盒', '文字盒', '图片盒'])
+  await dialog.getByLabel('需求描述').fill('  处理这段描述  ')
   const posted = page.waitForRequest('**/api/v1/tasks')
-  await dialog.getByRole('button', { name: '提交任务' }).click()
+  await dialog.getByRole('button', { name: '提交需求' }).click()
   expect((await posted).postDataJSON()).toEqual({
     execute: true,
     biz_type: 'handle_text',
@@ -117,7 +117,7 @@ test('the declared text capability determines the default destination', async ({
     payload: { request: '处理这段描述' },
   })
   await expect(dialog.getByRole('alert')).toHaveText('请核对输入')
-  await expect(dialog.getByLabel('任务描述')).toHaveValue('  处理这段描述  ')
+  await expect(dialog.getByLabel('需求描述')).toHaveValue('  处理这段描述  ')
 })
 
 test('media upload uses the declared formats and keeps HEIC bytes for server decoding', async ({ page }) => {
@@ -130,14 +130,23 @@ test('media upload uses the declared formats and keeps HEIC bytes for server dec
   await expect(dialog.getByText('sample.heic')).toBeVisible()
   await expect(dialog.locator('img')).toHaveCount(0)
   const posted = page.waitForRequest('**/api/v1/tasks')
-  await dialog.getByRole('button', { name: '提交任务' }).click()
+  await dialog.getByRole('button', { name: '提交需求' }).click()
   const body = (await posted).postDataJSON()
   expect(body.box_id).toBe('media_box')
   expect(body.box_task).toBe('upload_photo')
   expect(body.payload).toEqual({ photo: 'data:image/heic;base64,' + buffer.toString('base64') })
 })
 
-test('a submission is read back through the new fulfillment order', async ({ page }) => {
+test('a read-only flow falls back to a valid submission target', async ({ page }) => {
+  await page.route('**/api/data', route => route.fulfill({ json: composerData() }))
+  await page.goto('/?box=read_only_box')
+  await expect(page.locator('.order-header')).toContainText('只读盒')
+  await expect(page.getByRole('region', { name: '业务需求验收' }).getByRole('button')).toHaveCount(0)
+  await page.getByRole('button', { name: '提交需求' }).click()
+  await expect(page.getByRole('dialog').getByRole('combobox', { name: '企业业务流程' })).toHaveValue('text_box')
+})
+
+test('a submitted requirement opens its report and keeps all eligible flows available from the left panel', async ({ page }) => {
   const data = composerData()
   await page.route('**/api/data', route => route.fulfill({ json: data }))
   await page.route('**/api/v1/tasks', route => {
@@ -160,23 +169,33 @@ test('a submission is read back through the new fulfillment order', async ({ pag
     artifact: { note: 'done' },
   } }))
   await page.goto('/')
-  await page.getByRole('region', { name: '业务任务管理' }).getByRole('button', { name: '提交任务' }).click()
+  await page.getByRole('region', { name: '业务需求管理' }).getByRole('button', { name: '提交需求' }).click()
   const dialog = page.getByRole('dialog')
   await dialog.getByRole('combobox', { name: '企业业务流程' }).selectOption('plain_box')
-  await dialog.getByLabel('任务参数 · JSON').fill('{"sample_id":"A1"}')
-  await dialog.getByRole('button', { name: '提交任务' }).click()
+  await dialog.getByLabel('需求参数 · JSON').fill('{"sample_id":"A1"}')
+  await dialog.getByRole('button', { name: '提交需求' }).click()
   await expect(page).toHaveURL('/?task_id=task-1&box=plain_box&order=order-1')
   await expect(page.getByRole('dialog')).toHaveCount(0)
-  await expect(page.locator('.order-header')).toContainText('已通过')
+  const report = page.getByRole('region', { name: '业务需求验收' })
+  await expect(report.locator('.order-header')).toContainText('已通过')
+  await expect(report.getByRole('tab', { name: '验收结果' })).toHaveAttribute('aria-selected', 'true')
+  await expect(report.getByRole('button', { name: /提交/ })).toHaveCount(0)
+  await expect(report.locator('.report-actions')).toHaveCount(0)
+  await page.getByRole('region', { name: '业务需求管理' }).getByRole('button', { name: '提交需求' }).click()
+  const target = dialog.getByRole('combobox', { name: '企业业务流程' })
+  await expect(target).toHaveValue('plain_box')
+  await expect(target.getByRole('option')).toHaveText(['结构化盒', '文字盒', '图片盒'])
+  await target.selectOption('text_box')
+  await expect(dialog.getByLabel('需求描述')).toBeVisible()
 })
 
 test('a retry reuses the submission key while edits or another task get a new key', async ({ page }) => {
   const dialog = await composer(page)
   await page.route('**/api/v1/tasks', route => route.fulfill({ status: 503, json: { error: '服务暂不可用' } }))
   async function attempt(text: string) {
-    await dialog.getByLabel('任务描述').fill(text)
+    await dialog.getByLabel('需求描述').fill(text)
     const posted = page.waitForRequest('**/api/v1/tasks')
-    await dialog.getByRole('button', { name: '提交任务' }).click()
+    await dialog.getByRole('button', { name: '提交需求' }).click()
     const request = await posted
     await expect(dialog.getByRole('alert')).toHaveText('服务暂不可用')
     const key = request.headers()['idempotency-key']
@@ -188,15 +207,15 @@ test('a retry reuses the submission key while edits or another task get a new ke
   const edited = await attempt('检查改过的任务')
   expect(edited.key).not.toBe(first.key)
   await page.keyboard.press('Escape')
-  await page.getByRole('region', { name: '业务任务管理' }).getByRole('button', { name: '提交任务' }).click()
+  await page.getByRole('region', { name: '业务需求管理' }).getByRole('button', { name: '提交需求' }).click()
   expect((await attempt('检查改过的任务')).key).not.toBe(edited.key)
 })
 
 test('submit permission alone creates a pending order without asking for execution', async ({ page }) => {
   const dialog = await composer(page, { ...composerData(), allowed_actions: ['submit_task'] })
   await expect(dialog.getByText(/履约单将等待执行/)).toBeVisible()
-  await dialog.getByLabel('任务描述').fill('等待执行')
+  await dialog.getByLabel('需求描述').fill('等待执行')
   const posted = page.waitForRequest('**/api/v1/tasks')
-  await dialog.getByRole('button', { name: '提交任务' }).click()
+  await dialog.getByRole('button', { name: '提交需求' }).click()
   expect((await posted).postDataJSON().execute).toBe(false)
 })

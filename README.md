@@ -1,6 +1,6 @@
 # IFE（Integrated Fulfillment Environment）
 
-> 集成履约环境（IFE）面向业务人员提供业务履约能力，由 BeeOS 提供底层平台与运行时。
+> 集成履约环境（IFE）通过“系统构建与迭代工作台”支持业务人员提交需求、跟踪交付和核对验收结果。BeeOS 提供底层平台与运行时。
 
 IFE 用明确的输入、业务结果、验收标准和例外规则，把一项业务责任组织成可运行、可核对的 **beeBox（业务履约盒子）**。
 每次运行留下产物、执行轨迹与验收结论，供业务负责人和开发者检查交付是否成立。
@@ -27,7 +27,7 @@ IFE 把这些约定写进盒子的声明，并在执行前后检查。
 
 ## 快速开始
 
-需要 **Python 3.11+**、Git、PostgreSQL 和可访问依赖源的网络。构建四区控制台和体检台还需 Node.js 22.12+ 和 npm。以下为 macOS / Linux 的 Bash 命令，请在同一终端执行。
+需要 **Python 3.11+**、Git、PostgreSQL 和可访问依赖源的网络。构建 IFE 工作台和体检台还需 Node.js 22.12+ 和 npm。以下为 macOS / Linux 的 Bash 命令，请在同一终端执行。
 
 ```bash
 git clone https://github.com/Generic-Technology/beeOS.git
@@ -47,8 +47,8 @@ BEEOS_TRUSTED_LOCAL=1 python -m kanban.web
 
 如使用更高版本 Python，请将 `python3.11` 替换为对应解释器命令。
 `BEEOS_TRUSTED_LOCAL=1` 仅供本机回环地址上的独立开发服务使用。共享部署请使用企业账号登录。已有开发库时跳过 `createdb`，按实际连接串设置 `BEEOS_DATABASE_URL`。
-打开 [IFE 履约控制台](http://localhost:8765) 查看任务、BeeBox、履约评测和企业资产。打开 [BeeOS Workshop 体检台](http://localhost:8765/workshop) 检查声明。
-Python 服务直接托管两个页面的构建产物。缺少构建产物时，对应页面返回 HTTP 503 并提示构建，JSON API 仍可使用。开发与浏览器测试见[控制台说明](kanban/README.md)。
+打开 [IFE 工作台](http://localhost:8765)，在左侧“业务需求管理”提交需求，在中间“业务需求交付”跟踪进度，在右侧“业务需求验收”查看结果。打开 [BeeOS Workshop 体检台](http://localhost:8765/workshop) 检查声明。
+Python 服务直接托管两个页面的构建产物。缺少构建产物时，对应页面返回 HTTP 503 并提示构建，JSON API 仍可使用。开发与浏览器测试见[工作台说明](kanban/README.md)。
 新安装尚无履约历史，可在下方示例运行后刷新看板。停止服务使用 `Ctrl+C`；端口被占用时可用 `python -m kanban.web --port 8766`。
 
 启动页面和查看声明体检**不需要模型密钥**；真实调用自然语言抽取等能力需要 LLM，见[模型配置](#模型配置)。
@@ -79,7 +79,7 @@ BEEOS_API_URL=http://127.0.0.1:8766 beeos list_boxes
 
 ### 身份与部署
 
-控制台使用账号密码登录，平台管理员管理企业和授权盒子，企业管理员管理本企业业务员。企业成员只能访问所属企业及已授权盒子范围内的任务。体检台限平台管理员使用。外部 Agent、SaaS 使用企业 API 密钥。见[开通指南](docs/account-provision.md)和[权限说明](access/README.md)。
+工作台使用账号密码登录，平台管理员管理企业和授权盒子，企业管理员管理本企业业务员。企业成员只能访问所属企业及已授权盒子范围内的任务。体检台限平台管理员使用。外部 Agent、SaaS 使用企业 API 密钥。见[开通指南](docs/account-provision.md)和[权限说明](access/README.md)。
 
 `scripts/deploy.sh` 部署当前提交。服务器需要 PostgreSQL 客户端 `pg_dump`，以及 systemd 单元配置的 `BEEOS_DATABASE_URL` 和 `BEEOS_ACCESS_PRINCIPALS`。环境文件应置于同步目录之外。部署端设置 `BEEOS_ACCESS_TOKEN`，对应身份需要 `discover` 权限并能查看全部启用盒子。脚本先核对身份，在部署目录旁的 `.backups` 目录创建数据库备份，再按 `schema_version` 应用未执行的迁移，包括账号和任务归属迁移。首次升级后按开通指南创建账号，并明确指定历史任务归属。同步并重启后，通过 `GET /api/v1/boxes` 比对服务目录与提交清单。备份保留在服务器，失败时需根据日志决定恢复方式。
 
@@ -96,7 +96,7 @@ BEEOS_API_URL=http://127.0.0.1:8766 beeos list_boxes
 ## 架构概览
 
 **任务描述要完成的工作，任务子项指定承接的 BeeBox，履约单记录一次履约。**
-Runtime 为就绪的子项开单，执行时用 `ExecutionContext` 保存进程内状态。控制台通过 `order_id` 查询该次履约。
+Runtime 为就绪的子项开单，执行时用 `ExecutionContext` 保存进程内状态。工作台将任务（`task`）展示为业务需求，将任务子项（`task_item`）展示为子任务，通过履约单编号（`order_id`）查询单次交付的验收结果。
 每个盒子包含输入与结果定义、作业路线、处理实现、验收和例外规则；盒子在任务编排层面是原子履约单元，流转由任务的 `task_item` 图决定。
 
 ```mermaid
@@ -126,8 +126,8 @@ flowchart LR
 | `bootstrap.py` | 读取 `boxes/enabled.py`，将业务包登记到 `BoxRegistry` 并装配 `RuntimeService` |
 | [`access/`](access/README.md) | 校验身份和权限，统一请求、响应、错误与审计 |
 | [`runtime/`](runtime/README.md) | 任务管理、履约调度、盒内执行与验收，管理持久化与恢复 |
-| `frontend/` | 控制台与体检台的 Web 界面，使用 React 和 TypeScript |
-| `kanban/` / `workshop/` | 将已授权的运行事实组织成页面数据，托管控制台和体检台 |
+| `frontend/` | 工作台与体检台的 Web 界面，使用 React 和 TypeScript |
+| `kanban/` / `workshop/` | 将已授权的运行事实组织成页面数据，托管工作台和体检台 |
 
 ## 成熟度与限制
 
@@ -180,7 +180,7 @@ BEEOS_TRUSTED_LOCAL=1 BEEOS_DATABASE_URL=postgresql:///beeos_dev python -m kanba
 python scripts/new_box.py --help
 ```
 
-Python 测试验证服务与数据契约，Playwright 测试使用构建后的页面验证浏览器交互。首次运行浏览器测试请参阅[环境准备](kanban/README.md#四区控制台)。
+Python 测试验证服务与数据契约，Playwright 测试使用构建后的页面验证浏览器交互。首次运行浏览器测试请参阅[环境准备](kanban/README.md#启动工作台)。
 测试中的 LLM 桩用于隔离外部服务，测试通过不等于真实模型与生产环境已经验证。
 欢迎通过 [GitHub Issues](https://github.com/Generic-Technology/beeOS/issues) 报告问题、讨论场景和提出合作需求，通过 Pull Request 提交改进。
 报告问题时请附复现步骤、Python 版本与必要的脱敏日志；不要公开密钥或业务隐私数据。
@@ -278,7 +278,7 @@ Python 测试验证服务与数据契约，Playwright 测试使用构建后的�
   - `persistence/cas.py` — 内容寻址对象存储
   - `README.md` — 运行时职责、履约流程与本地示例
 
-- **`frontend/`** 是 Web 前端唯一的源码目录。控制台和体检台共用 React、TypeScript 和 Vite，浏览器测试位于 `frontend/tests/`。
+- **`frontend/`** 是 Web 前端唯一的源码目录。工作台和体检台共用 React、TypeScript 和 Vite，浏览器测试位于 `frontend/tests/`。
 
 - **`kanban/`** — 运行面板
   - `cli.py` — 本地终端看板

@@ -1,0 +1,335 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'">
+<title>IFE 业务需求交付与验收 · WMS 交互原型</title>
+<style>
+:root { color-scheme:light dark }
+body { max-width:1400px; margin:clamp(8px,2vw,28px) auto; padding-inline:8px }
+button,select { cursor:pointer }
+p,h3 { margin:0 }
+svg { flex-shrink:0 }
+#ife-workbench {
+  --paper:light-dark(#fff,#1b2529);--ink:light-dark(#172e38,#ebf2f3);--mut:light-dark(#58717f,#adc2cb);
+  --hair:light-dark(#d7e3e7,#36484f);--wash:light-dark(#f2f5f6,#121a1f);--jade:light-dark(#007b70,#58dac6);
+  --selected:light-dark(#edf9f7,#153836);--error:light-dark(#be4b32,#ff947b);--warn:light-dark(#965500,#ffc16d);
+  --board:light-dark(#fbfdfd,#182226);--grid:light-dark(#dbe9e8,#2c4145);
+  font:13px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--ink);
+  background:var(--wash);border:1px solid var(--hair);border-radius:10px;overflow-wrap:anywhere;container-type:inline-size;
+}
+#ife-workbench *{box-sizing:border-box}
+#ife-workbench [hidden]{display:none!important}
+#ife-workbench :is(button,input,textarea,select){font:inherit;color:inherit;background:var(--paper);border:1px solid var(--hair);padding:6px 8px;border-radius:5px;min-width:0}
+#ife-workbench button{display:flex;align-items:center;justify-content:center;gap:4px}
+#ife-workbench button:hover{background:var(--selected);color:var(--jade)}
+#ife-workbench button.main{background:#007d70;color:white;border-color:#007d70;white-space:nowrap;font-size:12px;font-weight:500}
+#ife-workbench button.main:hover{background:#00655b}
+#ife-workbench :is(header,.bar,h2,.row,.switch,.find,.who){display:flex;gap:7px;align-items:center}
+#ife-workbench header{padding:12px 15px;background:var(--paper);border-radius:10px 10px 0 0;border-bottom:1px solid var(--hair);flex-wrap:wrap}
+#ife-workbench header b{font-size:21px;line-height:1.15;letter-spacing:-.5px}
+#ife-workbench h1{margin:0 3px 0 6px;padding-left:14px;border-left:1px solid var(--hair);color:inherit;font-size:16px;font-weight:600}
+#ife-workbench .demo{font-size:11px;color:var(--jade);background:var(--selected);padding:2px 7px;border-radius:4px}
+#ife-workbench .work{display:grid;grid-template-columns:minmax(210px,25fr) minmax(256px,45fr) minmax(218px,30fr);gap:10px;padding:10px}
+#ife-workbench :is(section,form){min-width:0;background:var(--paper);border:1px solid var(--hair);border-radius:7px}
+#ife-workbench .bar{min-height:52px;border-bottom:1px solid var(--hair);padding:8px 12px;justify-content:space-between;flex-wrap:wrap}
+#ife-workbench h2{font-size:14px;color:inherit;margin:0;font-weight:600;gap:6px}
+#ife-workbench h2 svg,#ife-workbench .who svg{color:var(--jade)}
+#ife-workbench small{display:block;font-size:11.5px;color:var(--mut);font-weight:400}
+#ife-workbench .find{color:var(--mut);margin:12px;border-radius:5px;padding-left:7px;border:1px solid var(--hair);gap:1px}
+#ife-workbench .find input{width:100%;border:0;font-size:12px}
+#ife-workbench .item{display:block;text-align:left;border:0;background:transparent;border-radius:0;width:100%;border-top:1px solid var(--hair);padding:13px}
+#ife-workbench .item strong{display:block;font-weight:550;font-size:13px}
+#ife-workbench .item small{display:flex;justify-content:space-between;gap:4px;flex-wrap:wrap;margin-top:6px;font-variant-numeric:tabular-nums}
+#ife-workbench .item[aria-pressed=true]{box-shadow:inset 3px 0 var(--jade);color:var(--jade);background:var(--selected)}
+#ife-workbench .item:hover{background:var(--wash)}
+#ife-workbench .ok{color:var(--jade)}
+#ife-workbench .bad{color:var(--error)}
+#ife-workbench .wait{color:var(--warn)}
+#ife-workbench .center,#ife-flow{display:flex;flex-direction:column}
+#ife-workbench #ife-rounds select{font-size:12px;padding:4px 5px}
+#ife-flow{flex:1}
+#ife-workbench .summary{padding:15px 16px 16px}
+#ife-workbench h3{font-size:16px;font-weight:600;margin:5px 0;color:var(--ink);line-height:1.5}
+#ife-workbench p{font-size:12px;color:var(--mut);margin:4px 0 0;line-height:1.7}
+#ife-workbench .graph{flex:1;min-height:142px;border-block:1px solid var(--hair);display:flex;align-items:center;justify-content:space-evenly;padding:16px 6px;background:radial-gradient(var(--grid) 1px,transparent 1.3px) center/15px 15px var(--board)}
+#ife-workbench .node{width:29%;text-align:center;font-size:12px;font-weight:500}
+#ife-workbench .node svg{display:block;margin:0 auto 9px;width:49px;height:49px;filter:drop-shadow(0 4px 4px #0047401a)}
+#ife-workbench .node small{margin-top:3px}
+#ife-workbench .arrow{height:1.5px;background:var(--mut);width:10%;position:relative;transform:translateY(-23px);opacity:.7}
+#ife-workbench .arrow:after{content:'';width:6px;height:6px;border-right:1.5px solid var(--mut);border-top:1.5px solid var(--mut);position:absolute;top:-2.5px;right:0;transform:rotate(45deg)}
+#ife-workbench .info{padding:14px 15px}
+#ife-workbench .who{font-size:13px;font-weight:550;margin-bottom:6px}
+#ife-workbench .switch{padding:0 12px;border-bottom:1px solid var(--hair);gap:14px;flex-wrap:wrap}
+#ife-workbench .switch button{font-size:12px;border-radius:0;background:transparent;border:none;color:var(--mut);padding:10px 0;border-bottom:2px solid transparent}
+#ife-workbench .switch button[aria-pressed=true]{border-color:var(--jade);color:var(--jade);font-weight:600}
+#ife-result{padding:13px}
+#ife-workbench .row{justify-content:space-between;flex-wrap:wrap}
+#ife-workbench .ring{display:flex;gap:12px;background:var(--board);border-radius:7px;align-items:center;padding:12px 0;margin:8px 0 4px}
+#ife-workbench .ring b{display:grid;place-items:center;width:52px;height:52px;flex-shrink:0;border-radius:50%;background:conic-gradient(var(--jade) var(--pct),var(--hair) 0);font-size:12px;font-variant-numeric:tabular-nums}
+#ife-workbench .ring b span{border-radius:50%;background:var(--board);display:grid;place-items:center;width:42px;height:42px}
+#ife-workbench .rule{display:flex;align-items:flex-start;gap:8px;font-size:12px;padding:10px 0;border-bottom:1px solid var(--hair)}
+#ife-workbench .rule svg{flex-shrink:0;margin-top:2px}
+#ife-workbench .rule small{margin-top:2px}
+#ife-workbench .action{margin-top:14px;width:100%}
+#ife-workbench form{margin:12px auto;width:min(440px,94%);padding:0 18px 18px}
+#ife-workbench form .bar{padding-inline:0}
+#ife-workbench form label{display:grid;gap:5px;font-size:13px;margin:12px 0}
+#ife-workbench form .row{justify-content:flex-end}
+@container (max-width:840px){
+  #ife-workbench .work{padding:6px;gap:6px}
+  #ife-workbench .bar{padding-inline:8px}
+  #ife-workbench .bar h2{font-size:13px;gap:4px}
+  #ife-workbench .bar button.main{padding:6px}
+}
+@container (max-width:710px){
+  #ife-workbench .work{grid-template-columns:1fr 1fr}
+  #ife-workbench .rail{grid-column:1/-1}
+  #ife-workbench #ife-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+  #ife-workbench .rail .find{margin:7px 10px}
+  #ife-workbench .item{padding:9px}
+  #ife-workbench .switch{gap:10px}
+}
+@container (max-width:495px){
+  #ife-workbench .work{grid-template-columns:minmax(0,1fr)}
+  #ife-workbench header{padding:10px}
+  #ife-workbench header h1{font-size:14px;padding-left:8px}
+  #ife-workbench .demo{font-size:11px}
+  #ife-workbench #ife-list{display:block}
+  #ife-workbench .item{display:flex;justify-content:space-between;gap:8px}
+  #ife-workbench .item small{margin:0;gap:6px;flex-shrink:0;max-width:50%}
+}
+@media (pointer:coarse){
+  #ife-workbench :is(button,select,input){min-height:44px}
+  #ife-workbench :is(input,textarea,select),#ife-workbench .find input{font-size:16px}
+}
+</style>
+</head>
+<body>
+<!-- Lucide icons
+ISC License
+
+Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2023 as part of Feather (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2025.
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+
+The MIT License (MIT) (for portions derived from Feather)
+
+Copyright (c) 2013-2023 Cole Bemis
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" style="position:absolute;width:0;height:0">
+  <symbol id="icon-clipboard-list" viewBox="0 0 24 24"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"></rect><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path><path d="M12 11h4"></path><path d="M12 16h4"></path><path d="M8 11h.01"></path><path d="M8 16h.01"></path></symbol>
+  <symbol id="icon-plus" viewBox="0 0 24 24"><path d="M5 12h14"></path><path d="M12 5v14"></path></symbol>
+  <symbol id="icon-search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34"></path><circle cx="11" cy="11" r="8"></circle></symbol>
+  <symbol id="icon-boxes" viewBox="0 0 24 24"><path d="M2.97 12.92A2 2 0 0 0 2 14.63v3.24a2 2 0 0 0 .97 1.71l3 1.8a2 2 0 0 0 2.06 0L12 19v-5.5l-5-3-4.03 2.42Z"></path><path d="m7 16.5-4.74-2.85"></path><path d="m7 16.5 5-3"></path><path d="M7 16.5v5.17"></path><path d="M12 13.5V19l3.97 2.38a2 2 0 0 0 2.06 0l3-1.8a2 2 0 0 0 .97-1.71v-3.24a2 2 0 0 0-.97-1.71L17 10.5l-5 3Z"></path><path d="m17 16.5-5-3"></path><path d="m17 16.5 4.74-2.85"></path><path d="M17 16.5v5.17"></path><path d="M7.97 4.42A2 2 0 0 0 7 6.13v4.37l5 3 5-3V6.13a2 2 0 0 0-.97-1.71l-3-1.8a2 2 0 0 0-2.06 0l-3 1.8Z"></path><path d="M12 8 7.26 5.15"></path><path d="m12 8 4.74-2.85"></path><path d="M12 13.5V8"></path></symbol>
+  <symbol id="icon-clipboard-check" viewBox="0 0 24 24"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"></rect><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path><path d="m9 14 2 2 4-4"></path></symbol>
+  <symbol id="icon-bot" viewBox="0 0 24 24"><path d="M12 8V4H8"></path><rect width="16" height="12" x="4" y="8" rx="2"></rect><path d="M2 14h2"></path><path d="M20 14h2"></path><path d="M15 13v2"></path><path d="M9 13v2"></path></symbol>
+  <symbol id="icon-circle-x" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><path d="m15 9-6 6"></path><path d="m9 9 6 6"></path></symbol>
+  <symbol id="icon-circle-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><path d="m9 12 2 2 4-4"></path></symbol>
+  <symbol id="icon-clock" viewBox="0 0 24 24"><path d="M12 6v6l4 2"></path><circle cx="12" cy="12" r="10"></circle></symbol>
+  <symbol id="icon-undo-2" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"></path><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"></path></symbol>
+  <symbol id="icon-play" viewBox="0 0 24 24"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"></path></symbol>
+  <symbol id="icon-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"></path></symbol>
+  <symbol id="icon-package-check" viewBox="0 0 24 24"><path d="m16 16 2 2 4-4"></path><path d="M21 10V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l2-1.14"></path><path d="m7.5 4.27 9 5.15"></path><polyline points="3.29 7 12 12 20.71 7"></polyline><line x1="12" x2="12" y1="22" y2="12"></line></symbol>
+  <symbol id="icon-list-checks" viewBox="0 0 24 24"><path d="M13 5h8"></path><path d="M13 12h8"></path><path d="M13 19h8"></path><path d="m3 17 2 2 4-4"></path><path d="m3 7 2 2 4-4"></path></symbol>
+  <symbol id="icon-triangle-alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"></path><path d="M12 9v4"></path><path d="M12 17h.01"></path></symbol>
+  <symbol id="icon-git-branch" viewBox="0 0 24 24"><line x1="6" x2="6" y1="3" y2="15"></line><circle cx="18" cy="6" r="3"></circle><circle cx="6" cy="18" r="3"></circle><path d="M18 9a9 9 0 0 1-9 9"></path></symbol>
+  <symbol id="icon-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><path d="M12 16v-4"></path><path d="M12 8h.01"></path></symbol>
+</svg>
+<div id="ife-workbench" lang="zh-CN" aria-label="IFE 工作台设计">
+  <header>
+    <svg width="26" height="28" viewBox="0 0 34 36" aria-hidden="true"><path fill="#f8b329" d="M17 0 33 9 17 18 1 9Z"/><path fill="#10b5a3" d="M0 12 15.5 21V36L0 27Z"/><path fill="#06756a" d="M34 12 18.5 21V36L34 27Z"/></svg>
+    <b>IFE</b><h1>系统构建与迭代工作台</h1><span class="demo">WMS 交互原型</span>
+  </header>
+  <div class="work">
+    <section class="rail">
+      <div class="bar"><h2><svg width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><use href="#icon-clipboard-list"/></svg><span>业务需求管理</span></h2>
+        <button type="button" class="main" data-key="add"><svg width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><use href="#icon-plus"/></svg>提交需求</button>
+      </div>
+      <label class="find"><svg width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><use href="#icon-search"/></svg><input aria-label="搜索需求" type="search" placeholder="搜索需求名称或编号"></label>
+      <div id="ife-list"></div>
+    </section>
+    <section class="center">
+      <div class="bar"><h2><svg width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><use href="#icon-boxes"/></svg><span>业务需求交付</span></h2><div id="ife-rounds"></div></div>
+      <div id="ife-flow"></div>
+    </section>
+    <section class="accept">
+      <div class="bar"><h2><svg width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><use href="#icon-clipboard-check"/></svg><span>业务需求验收</span></h2></div>
+      <div class="switch">
+        <button type="button" data-view="0">验收结果</button>
+        <button type="button" data-view="1">操作记录</button>
+        <button type="button" data-view="2">异常记录</button>
+      </div>
+      <div id="ife-result" aria-live="polite"></div>
+    </section>
+  </div>
+  <form id="ife-compose" hidden>
+    <div class="bar"><h2>提交需求</h2><small>仅在示例中生效</small></div>
+    <label>需求名称<input name="name" required maxlength="36" placeholder="例如，入库时核对批次"></label>
+    <label>业务流程<select name="area"><option>入库管理</option><option>出库管理</option><option>库位管理</option></select></label>
+    <label>验收标准<textarea name="criteria" required maxlength="128" rows="2" placeholder="怎样才算满足了这个需求？"></textarea></label>
+    <div class="row"><button type="button" data-key="close">取消</button><button class="main" data-key="create" type="button">提交需求</button></div>
+  </form>
+</div>
+<script>
+(()=>{
+  const root=document.getElementById('ife-workbench')
+  const $=q=>root.querySelector(q)
+  const list=$('#ife-list'), form=$('#ife-compose'), search=$('.find input')
+  const examples=[
+    {name:'入库单防重复入账',area:'入库管理',criteria:'同一张入库单重复提交或同时提交，库存都只增加一次。',tests:[
+      ['首次确认入库','库存增加 10 件'],['重复提交同一单据','库存仍只增加 10 件'],['两人同时确认','库存只增加 10 件']
+    ],detail:'已增加单据状态校验。两人同时确认时，系统仍会重复记账。'},
+    {name:'库存不足时阻止出库',area:'出库管理',criteria:'出库数量超过可用库存时，阻止出库并提示可用数量。',tests:[
+      ['出库量小于可用量','允许出库'],['出库量等于可用量','允许出库'],['出库量超过可用量','已阻止并提示可用量']
+    ],detail:'已增加可用库存检查，并在出库表单中显示可用数量。'},
+    {name:'库位编码唯一性校验',area:'库位管理',criteria:'同一仓库内不能创建编码相同的库位，不同仓库可以复用编码。',tests:[
+      ['同仓同编码','拒绝创建'],['同仓不同编码','允许创建'],['不同仓库同编码','允许创建']
+    ],detail:'已按仓库和库位编码校验唯一性。'}
+  ]
+  const stages=['未通过','待复验','待确认','已验收','待交付']
+  const cls=['bad','wait','wait','ok','']
+  const state={ix:0,round:1,view:0,fix:0,second:2,added:[]}
+  const all=()=>[...examples,...state.added]
+  const code=i=>'WMS-'+String(i<3?24-i:22+i).padStart(3,'0')
+  const stage=i=>[state.fix,state.second,3][i]??4
+  const latest=i=>(i===0 && state.fix?2:1)
+  const escaped=v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
+  const icon=s=>'<svg width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><use href="#icon-'+s+'"/></svg>'
+  function showList(){
+    const q=search.value.trim().toLowerCase()
+    const ids=all().map((e,i)=>i).sort((a,b)=>code(b).localeCompare(code(a)))
+    list.innerHTML=ids.filter(i=>(all()[i].name+' '+code(i)).toLowerCase().includes(q)).map(i=>{
+      const r=all()[i],s=stage(i)
+      return '<button class="item" type="button" data-ix="'+i+'" aria-pressed="'+(state.ix===i)+'"><strong>'+escaped(r.name)+'</strong><small>'+code(i)+'<span class="'+cls[s]+'">'+(s===0?'验收未通过':stages[s])+'</span></small></button>'
+    }).join('') || '<div class="info">没有匹配的需求</div>'
+  }
+  function cube(k){
+    const c={ok:['#86ece4','#0da99c','#05786c'],bad:['#ffc3aa','#ed8365','#bc4f39'],wait:['#ffe3a4','#e8a032','#b77512'],blank:['#d8e5e9','#9ab2bd','#6b8892']}[k]
+    return '<svg viewBox="0 0 52 52" aria-hidden="true"><path d="M2 38 26 27 50 38 26 50Z" fill="'+c[2]+'" opacity=".24"/><path d="M5 34 26 24 47 34 26 45Z" fill="'+c[0]+'"/><path d="M9 12 26 4 43 12 26 20Z" fill="'+c[0]+'"/><path d="M9 12 26 20V40L9 32Z" fill="'+c[1]+'"/><path d="M26 20 43 12V32L26 40Z" fill="'+c[2]+'"/><path d="M10 13 26 21 42 13M26 21V39" stroke="#fff" opacity=".42" fill="none"/></svg>'
+  }
+  function node(name,label,k){
+    return '<div class="node">'+cube(k)+name+'<small class="'+k+'">'+label+'</small></div>'
+  }
+  function line(key,name,detail,k=''){
+    return '<div class="rule"><span class="'+k+'">'+icon(key)+'</span><div>'+escaped(name)+'<small>'+escaped(detail)+'</small></div></div>'
+  }
+  function render(){
+    const {ix,round,view}=state
+    const r=all()[ix],history=round!==latest(ix),s=history?0:stage(ix)
+    const pending=s===4,ran=s!==1&&!pending,failed=s===0
+    const fix=ix===0 && round===2
+    const desc=pending?'需求已登记，等待分配交付任务。':fix?'将单据校验与库存更新合并为一次原子操作，避免两个请求重复入账。':r.detail
+    showList()
+    $('#ife-rounds').innerHTML=pending?'<small>待交付</small>':latest(ix)===1?'<small>第 1 轮交付</small>':'<select aria-label="交付轮次"><option value="1" '+(history?'selected':'')+'>第 1 轮 · 历史</option><option value="2" '+(!history?'selected':'')+'>第 2 轮 · 当前</option></select>'
+    const status=pending?['待开始','blank']:failed?['未通过','bad']:ran?['已通过','ok']:['待复验','wait']
+    $('#ife-flow').innerHTML='<div class="summary"><small>'+code(ix)+'　/　'+escaped(r.area)+'</small><h3>'+escaped(r.name)+'</h3><p>'+escaped(r.criteria)+'</p></div>'+
+      '<div class="graph">'+node('业务需求',pending?'已提交':'已确认','ok')+'<span class="arrow"></span>'+node('代码实现',pending?'待开始':'已交付',pending?'blank':'ok')+'<span class="arrow"></span>'+node('验收测试',...status)+'</div>'+
+      '<div class="info"><div class="who">'+icon('bot')+'交付 Agent<small>'+(pending?'待分配':'WMS · '+(fix?'修正记录':'交付记录'))+'</small></div><p>'+escaped(desc)+'</p></div>'
+    root.querySelectorAll('[data-view]').forEach((b,i)=>b.setAttribute('aria-pressed',String(i===view)))
+    let result='<div class="row"><strong>'+(pending?'需求整体':(history?'历史记录':'第 '+round+' 轮')+' · 验收')+'</strong><span class="'+cls[s]+'">'+stages[s]+'</span></div>'
+    if(view===0){
+      if(ran){
+        result+='<div class="ring"><b style="--pct:'+(failed?67:100)+'%"><span>'+(failed?67:100)+'%</span></b><div><small>本轮检查通过率</small><strong>'+(failed?2:3)+' / 3 项通过</strong></div></div>'
+        result+=r.tests.map(([n,d],j)=>failed&&j===2?line('circle-x',n,'预期增加 10 件，实际增加 20 件','bad'):line('circle-check',n,d,'ok')).join('')
+      }else result+=line('clock',pending?'等待首次交付':'修正版已交付',pending?'尚无验收结果':'沿用第 1 轮的 3 项验收标准','wait')
+      if(!pending && !history && s!==3){
+        result+='<button type="button" class="action main" data-key="next">'+icon(['undo-2','play','check'][s])+['退回修正','开始复验','确认验收'][s]+'</button>'
+      }else if(history) result+='<button type="button" class="action" data-key="latest">返回第 2 轮</button>'
+    }else if(view===1){
+      result+=line('clipboard-list',fix?'已退回修正':'已提交需求',fix?'沿用原需求和验收标准':code(ix))
+      if(!pending) result+=line('package-check',fix?'已提交修正版':'已完成交付','第 '+round+' 轮')
+      if(ran) result+=line('list-checks',fix?'已执行复验':'已执行检查',failed?'1 项未通过':'全部通过')
+      if(s===3) result+=line('check','已确认验收','需求已完成','ok')
+      if(history) result+=line('undo-2','已退回修正','转入第 2 轮')
+    }else{
+      result+=failed?line('triangle-alert','并发确认重复入账','两个请求同时通过了状态检查，导致库存被增加两次。','bad')+line('git-branch','初步归因 · 实现缺陷','先修正当前系统，并保留并发测试用例。'):line('info',ran?'本轮无异常记录':'暂无检查记录',pending?'等待交付':ran?'3 项检查均通过':'等待复验')
+    }
+    $('#ife-result').innerHTML=result
+  }
+  function compose(on){
+    form.hidden=!on
+    $('.work').hidden=on
+    if(on){
+      form.reset()
+      form.elements.area.value=all()[state.ix].area
+      form.elements.namedItem('name').focus()
+    }else $('[data-key="add"]').focus()
+  }
+  root.addEventListener('click',e=>{
+    const b=e.target.closest('button')
+    if(!b) return
+    const {key,ix,view}=b.dataset
+    if(key==='add')return compose(true)
+    if(key==='close')return compose(false)
+    if(ix!==undefined){
+      state.ix=Number(ix);state.round=latest(state.ix);state.view=0
+    }else if(view!==undefined)state.view=Number(view)
+    else if(key==='latest')state.round=latest(state.ix)
+    else if(key==='next'){
+      if(state.ix===0 && state.fix<3){state.fix++;state.round=2}
+      else if(state.ix===1)state.second=3
+    }else return
+    render()
+    if(ix!==undefined)list.querySelector('[aria-pressed=true]')?.focus({preventScroll:true})
+  })
+  root.addEventListener('change',e=>{
+    if(e.target.closest('#ife-rounds')){
+      state.round=Number(e.target.value);state.view=0;render()
+      $('#ife-rounds select')?.focus({preventScroll:true})
+    }
+  })
+  search.addEventListener('input',showList)
+  form.addEventListener('keydown',e=>{
+    if(e.key==='Escape')compose(false)
+    if(e.key==='Enter' && e.target.tagName==='INPUT' && !e.isComposing){e.preventDefault();create()}
+  })
+  form.addEventListener('submit',e=>{e.preventDefault();create()})
+  $('[data-key="create"]').addEventListener('click',create)
+  function create(){
+    const data={area:form.elements.area.value}
+    for(const key of ['name','criteria']){
+      const input=form.elements.namedItem(key)
+      input.value=input.value.trim()
+      if(!input.reportValidity())return
+      data[key]=input.value
+    }
+    state.added.push(data)
+    state.ix=all().length-1;state.round=1;state.view=0;search.value=''
+    compose(false);render()
+  }
+  render()
+})()
+</script>
+</body>
+</html>

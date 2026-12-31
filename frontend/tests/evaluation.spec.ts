@@ -21,13 +21,13 @@ test('a rejected historical order keeps its original asset, trace and business c
   await mockData(page)
   await page.route('**/api/v1/orders/historical/report', route => route.fulfill({ json: order }))
   await page.goto(link)
-  const report = page.getByRole('region', { name: '任务履约评测' })
+  const report = page.getByRole('region', { name: '业务需求验收' })
   await expect(report.locator('.badge')).toHaveText('未通过')
   await expect(report.getByRole('button', { name: '查看企业资产' })).toHaveCount(0)
   await report.getByRole('tab', { name: '操作记录' }).click()
   await expect(report).toContainText('generate_model_elements')
   await expect(report).toContainText('未记录插件轨迹')
-  await report.getByText('履约详情').click()
+  await report.getByText('交付详情').click()
   await expect(report).toContainText('sales-order-10')
   await expect(report).toContainText('test-agent')
   await report.getByRole('tab', { name: '异常记录' }).click()
@@ -43,9 +43,9 @@ test('execution errors and plugin calls appear on the same order without implyin
   }
   await page.route('**/api/v1/orders/historical/report', route => route.fulfill({ json: failed }))
   await page.goto(link)
-  const report = page.getByRole('region', { name: '任务履约评测' })
+  const report = page.getByRole('region', { name: '业务需求验收' })
   await expect(report.locator('.badge')).toHaveText('已失败')
-  await expect(report).toContainText('履约中止')
+  await expect(report).toContainText('交付中止')
   await expect(report.getByRole('button', { name: '查看企业资产' })).toHaveCount(0)
   await report.getByRole('tab', { name: '操作记录' }).click()
   await expect(report.locator('.step')).toContainText(['ReadTimeout', 'audit'])
@@ -68,7 +68,7 @@ test('manual decisions post to the fulfillment order decision endpoint', async (
   await page.route('**/api/v1/orders/order-9/decision', route =>
     route.fulfill({ json: { order: { order_status: 'completed' } } }))
   await page.goto('/?box=demo_box&order=order-9')
-  const report = page.getByRole('region', { name: '任务履约评测' })
+  const report = page.getByRole('region', { name: '业务需求验收' })
   await expect(report.getByRole('heading', { name: '待人工判定' })).toBeVisible()
   await report.getByLabel('判定意见').fill('人看过，同意')
   const posted = page.waitForRequest('**/api/v1/orders/order-9/decision')
@@ -87,9 +87,9 @@ test('four regions keep separate scroll positions and selections across polling'
     ...order, op_trace: trace, plugin_trace: [], originator: 'actor-' + ++reads,
   } }))
   await page.goto(link)
-  await expect(page.getByRole('heading', { name: '集成履约环境' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '系统构建与迭代工作台' })).toBeVisible()
   const [tasks, map, report, access] = await Promise.all(
-    ['业务任务管理', '任务履约', '任务履约评测', '履约 Agent'].map(async name => {
+    ['业务需求管理', '业务需求交付', '业务需求验收', '交付 Agent'].map(async name => {
       const region = page.getByRole('region', { name, exact: true })
       await expect(region).toBeInViewport()
       return (await region.boundingBox())!
@@ -108,7 +108,7 @@ test('four regions keep separate scroll positions and selections across polling'
   await expect(page.locator('.access-log')).toContainText('actor-2')
   await expect(page.getByRole('tab', { name: '操作记录' })).toHaveAttribute('aria-selected', 'true')
   await expect(panel).toHaveJSProperty('scrollTop', 180)
-  await expect(page.getByRole('region', { name: '业务任务管理' })).toBeInViewport()
+  await expect(page.getByRole('region', { name: '业务需求管理' })).toBeInViewport()
   expect(await page.evaluate(() => window.scrollY)).toBe(0)
 })
 
@@ -138,7 +138,7 @@ test('read-only access hides actions and uses the server verdict totals', async 
   } }))
   await page.goto(link)
   await expect(page.locator('.result-summary')).toContainText('2 / 3 项通过')
-  await expect(page.getByRole('button', { name: /放行|拒绝|确认版本|执行履约单|提交任务|提交至/ })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /放行|拒绝|确认版本|执行履约单|提交需求|提交至/ })).toHaveCount(0)
 })
 
 test('execution is offered only when the order permits it', async ({ page }) => {

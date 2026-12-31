@@ -25,7 +25,7 @@ function asObject(value: string): Record<string, unknown> {
     throw new Error('JSON 格式有误，请检查括号、双引号和逗号。')
   }
   if (!parsed || Array.isArray(parsed) || typeof parsed !== 'object') {
-    throw new Error('任务参数须为 JSON 对象。')
+    throw new Error('需求参数须为 JSON 对象。')
   }
   return parsed as Record<string, unknown>
 }
@@ -33,7 +33,7 @@ function asObject(value: string): Record<string, unknown> {
 function freeTextPayload(entry: TaskEntry, text: string): Record<string, unknown> {
   const required = entry.fields.filter(field => field.required)
   if (required.length !== 1) {
-    throw new Error('自然语言投料要求任务入口恰有一个必填字段（当前 ' + required.length + ' 个）。')
+    throw new Error('使用文字描述时，所选需求类型应只有一个必填字段（当前 ' + required.length + ' 个）。')
   }
   return { [required[0].name]: text.trim() }
 }
@@ -144,7 +144,7 @@ function TaskForm({ box, entry, execute, onSubmitted, pending, setPending, onClo
   function fillExample() {
     setError('')
     if (!media) {
-      if (text && text !== example && !window.confirm('清空已填写的任务内容？')) return
+      if (text && text !== example && !window.confirm('清空已填写的需求内容？')) return
       setText(text ? '' : example)
       return
     }
@@ -163,7 +163,7 @@ function TaskForm({ box, entry, execute, onSubmitted, pending, setPending, onClo
 
   function payload() {
     if (!media) {
-      if (!text.trim()) throw new Error('请填写任务参数。')
+      if (!text.trim()) throw new Error('请填写需求参数。')
       return asObject(text.trim())
     }
     const data: Record<string, unknown> = {}
@@ -176,7 +176,7 @@ function TaskForm({ box, entry, execute, onSubmitted, pending, setPending, onClo
       else if (f.type === 'number' || f.type === 'integer') data[f.name] = Number(v)
       else data[f.name] = v
     }
-    if (!Object.keys(data).length) throw new Error('请选择图片或填写任务信息。')
+    if (!Object.keys(data).length) throw new Error('请选择图片或填写需求信息。')
     return data
   }
 
@@ -185,7 +185,7 @@ function TaskForm({ box, entry, execute, onSubmitted, pending, setPending, onClo
     if (pending || reading) return
     setError('')
     try {
-      if (freeText && !text.trim()) throw new Error('请填写任务描述。')
+      if (freeText && !text.trim()) throw new Error('请填写需求描述。')
       const taskPayload = freeText ? freeTextPayload(entry, text) : payload()
       const description = entry.trigger.split('\n')[0].trim() || entry.task_type
       setPending(true)
@@ -205,7 +205,7 @@ function TaskForm({ box, entry, execute, onSubmitted, pending, setPending, onClo
       const data = await post<{ task_id: string; orders: { order_id: string }[] }>(
         api.tasks, { ...task, biz_id: id }, id,
       )
-      if (!data.task_id) throw new Error('未返回任务编号，请先核对任务记录。')
+      if (!data.task_id) throw new Error('未返回需求编号，请先核对需求记录。')
       onSubmitted({ task_id: data.task_id, box_id: box.box_id, order_id: data.orders[0]?.order_id })
     } catch (err) {
       setError((err as Error).message)
@@ -225,7 +225,7 @@ function TaskForm({ box, entry, execute, onSubmitted, pending, setPending, onClo
       <fieldset disabled={pending}>
         <>
           <div className="composer-caption">
-            <label htmlFor="composer-content">{media ? '任务图片' : freeText ? '任务描述' : '任务参数 · JSON'}</label>
+            <label htmlFor="composer-content">{media ? '需求图片' : freeText ? '需求描述' : '需求参数 · JSON'}</label>
             {Object.keys(sample).length > 0 && (
               <button type="button" disabled={reading} onClick={fillExample}>{!media && text ? '清空' : '填入示例'}</button>
             )}
@@ -264,7 +264,7 @@ function TaskForm({ box, entry, execute, onSubmitted, pending, setPending, onClo
           </> : (
             <textarea id="composer-content" className={freeText ? '' : 'structured'}
               autoFocus spellCheck={false} rows={freeText ? 5 : 10} value={text}
-              placeholder={freeText ? '描述需要完成的业务任务' : '{}'}
+              placeholder={freeText ? '描述你的业务需求' : '{}'}
               onChange={e => { setText(e.target.value); setError('') }} />
           )}
         </>
@@ -273,7 +273,7 @@ function TaskForm({ box, entry, execute, onSubmitted, pending, setPending, onClo
       <div className="composer-actions">
         <button type="button" disabled={pending} onClick={onClose}>取消</button>
         <button className="composer-primary" disabled={pending || reading} type="submit">
-          {pending ? <LoaderCircle size={16} /> : <Send size={15} />}{pending ? '提交中…' : '提交任务'}
+          {pending ? <LoaderCircle size={16} /> : <Send size={15} />}{pending ? '提交中…' : '提交需求'}
         </button>
       </div>
     </form>
@@ -282,7 +282,7 @@ function TaskForm({ box, entry, execute, onSubmitted, pending, setPending, onClo
 
 export default function Composer({ boxes, initialBox, execute, onClose, onSubmitted }: ComposerProps) {
   const targets = boxes.filter(b => b.task_entries.length)
-  const [target, setTarget] = useState(() => initialBox
+  const [target, setTarget] = useState(() => targets.find(b => b.box_id === initialBox)?.box_id
     ?? targets.find(b => b.task_entries.some(t => t.accepts_free_text))?.box_id ?? targets[0]?.box_id)
   const [task, setTask] = useState('')
   const [pending, setPending] = useState(false)
@@ -301,7 +301,7 @@ export default function Composer({ boxes, initialBox, execute, onClose, onSubmit
     <dialog className="bee-composer" ref={dialog} aria-labelledby="composer-title"
       onCancel={e => { e.preventDefault(); if (!pending) onClose() }}>
       <div className="composer-heading">
-        <h2 id="composer-title">提交任务</h2>
+        <h2 id="composer-title">提交需求</h2>
         <button type="button" aria-label="关闭" title="关闭" disabled={pending} onClick={onClose}><X size={18} /></button>
       </div>
       <label className="composer-target">
@@ -312,7 +312,7 @@ export default function Composer({ boxes, initialBox, execute, onClose, onSubmit
       </label>
       {box && entry ? <>
         {box.task_entries.length > 1 && <label className="composer-target">
-          <span>任务类型</span>
+          <span>需求类型</span>
           <select disabled={pending} value={entry.task_type} onChange={e => setTask(e.target.value)}>
             {box.task_entries.map(t => <option key={t.task_type}>{t.task_type}</option>)}
           </select>
@@ -321,7 +321,7 @@ export default function Composer({ boxes, initialBox, execute, onClose, onSubmit
         {!execute && <small className="composer-description">当前权限仅可提交，履约单将等待执行。</small>}
         <TaskForm execute={execute} key={box.box_id + ':' + entry.task_type} entry={entry} box={box}
           onSubmitted={onSubmitted} pending={pending} setPending={setPending} onClose={onClose} />
-      </> : <p role="alert">没有可用的任务入口。</p>}
+      </> : <p role="alert">没有可用的需求入口。</p>}
     </dialog>
   )
 }

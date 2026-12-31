@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { Check, CircleCheck, CircleMinus, CircleX, ClipboardCheck, Plus, X } from 'lucide-react'
-import { Badge, Empty, Tabs } from './Panels'
+import { Check, CircleCheck, CircleMinus, CircleX, ClipboardCheck, X } from 'lucide-react'
+import { Badge, Empty, Tabs, itemStateText, taskStates } from './Panels'
 import { boxName, dateTime, tone, type OrderReport, type Box, type Task, type TaskItem } from './types'
 import { api, post } from './api'
 
@@ -41,7 +41,7 @@ function Decision({order, refresh}:{order:OrderReport; refresh:()=>void}) {
   }
   if (!order.waiting_reason && !execute) return null
   return <div className="decision">
-    <h3>{version ? '待确认履约版本' : decision ? '待人工判定' : '待执行'}</h3>
+    <h3>{version ? '待确认交付版本' : decision ? '待人工判定' : '待执行'}</h3>
     {order.pending_external && <pre>{JSON.stringify(order.pending_external,null,2)}</pre>}
     {canRespond && <>
       <textarea aria-label={label} value={note} placeholder={label} onChange={e=>setNote(e.target.value)}/>
@@ -62,7 +62,7 @@ function Decision({order, refresh}:{order:OrderReport; refresh:()=>void}) {
 function Results({order}:{order:OrderReport}) {
   const rules = order.acceptance_detail || []
   if (!rules.length && !order.acceptance_status && ['failed','partially_completed'].includes(order.status)) {
-    return <><h3>履约中止 · 未进入验收</h3><p className="explain">{order.error_reason || order.error_kind || '未记录错误详情'}</p></>
+    return <><h3>交付中止 · 未进入验收</h3><p className="explain">{order.error_reason || order.error_kind || '未记录错误详情'}</p></>
   }
   const { applicable, passed } = order.acceptance_summary ?? { applicable: 0, passed: 0 }
   const rate = applicable ? Math.round(100*passed/applicable) : null
@@ -71,7 +71,7 @@ function Results({order}:{order:OrderReport}) {
       <div className="donut" style={{background: 'conic-gradient(var(--brand) ' + (rate || 0) + '%, #dfe9ed 0)'}}>
         <b>{rate == null ? '—' : rate + '%'}</b>
       </div>
-      <div><span>判据通过率</span><strong>{passed} / {applicable} 项通过</strong></div>
+      <div><span>本次判据通过率</span><strong>{passed} / {applicable} 项通过</strong></div>
       <div><span>执行耗时</span><strong>{order.duration_ms == null ? '—' : order.duration_ms < 1000 ? order.duration_ms + ' ms' : (order.duration_ms / 1000).toFixed(2)+' s'}</strong></div>
     </div>}
     {order.human_decision && <p className="explain">人工{order.human_decision.decision === 'approve' ? '放行':'拒绝'} · {order.human_decision.decided_by} {order.human_decision.note}</p>}
@@ -88,7 +88,7 @@ function Results({order}:{order:OrderReport}) {
         <span>{skipped ? '—' : fmt(rule.actual)}</span>
       </div>
     })}
-    {!rules.length && <Empty text="本次履约没有判据明细"/>}
+    {!rules.length && <Empty text="本次交付没有判据明细"/>}
   </>
 }
 
@@ -101,7 +101,7 @@ function Trace({order}:{order:OrderReport}) {
       <small>{op.started_at && dateTime(op.started_at,true)} {op.status}</small>
       {op.error && <p className="bad">{op.error}</p>}</div>
     </div>)}
-    {!ops.length && <Empty text="本次履约没有操作轨迹"/>}
+    {!ops.length && <Empty text="本次交付没有操作轨迹"/>}
     <h3>插件记录</h3>
     {order.plugin_trace?.map((p,i)=><div className="step" key={i}>
       <div><strong>{p.plugin_id || p.extension_point}</strong><small>{p.op_id} {p.status} {p.calls != null && p.calls+' 次'}</small></div>
@@ -113,9 +113,9 @@ function Trace({order}:{order:OrderReport}) {
 function Exceptions({order}:{order:OrderReport}) {
   const errors = order.op_trace?.filter(op=>op.error) ?? []
   if (!errors.length && !order.rejection_class && !order.error_kind && tone(order.status,order.acceptance_status)==='good' && !order.human_decision)
-    return <Empty text="本次履约无异常记录"/>
+    return <Empty text="本次交付无异常记录"/>
   return <>
-    <h3>履约异常</h3>
+    <h3>交付异常</h3>
     <p className="explain">{order.rejection_class || order.error_kind || order.status}</p>
     {order.error_reason && <p>{order.error_reason}</p>}
     {errors.map((op,i)=><div key={i}><strong>{op.op_id}</strong><p>{op.error}</p></div>)}
@@ -124,40 +124,36 @@ function Exceptions({order}:{order:OrderReport}) {
   </>
 }
 
-export default function Evaluation({task,item,box,order,loading,error,refresh,submit}:{
-  task?:Task; item?:TaskItem; box?:Box; order?:OrderReport; loading:boolean; error?:string; refresh:()=>void; submit?:()=>void
+export default function Evaluation({task,item,box,order,loading,error,refresh}:{
+  task?:Task; item?:TaskItem; box?:Box; order?:OrderReport; loading:boolean; error?:string; refresh:()=>void
 }) {
   const [tab,setTab] = useState(0)
-  return <section className="panel evaluation" aria-label="任务履约评测">
-    <div className="panel-head"><h2><ClipboardCheck/>任务履约评测</h2></div>
-    <Tabs options={['评测结果','操作记录','异常记录']} current={tab} onChange={setTab}/>
+  return <section className="panel evaluation" aria-label="业务需求验收">
+    <div className="panel-head"><h2><ClipboardCheck/>业务需求验收</h2></div>
+    <Tabs options={['验收结果','操作记录','异常记录']} current={tab} onChange={setTab}/>
     <div className="list-scroll report" key={order?.order_id + '-' + tab}>
       {box && (!task || item || order) && <div className="order-header"><div><strong>{boxName(box)}</strong>{order && <Badge {...order}/>}</div>
-        <small title={order?.order_id}>{box.meta.display_name} {order && '· ' + dateTime(order.created_at)}</small>
+        {order && <small title={order.order_id}>{item?.item_name || item?.item_key || '本次交付'} · {dateTime(order.created_at)}</small>}
       </div>}
       {!order && task && !item && !error && <div className="task-evaluation-summary">
-        <div className="scope-title"><strong>{task.label || task.ref}</strong><span className={'badge ' + (task.state === 'done' ? 'good' : task.state === 'failed' ? 'bad' : 'info')}><i className="dot"/>{({done:'已完成',failed:'已失败',cancelled:'已取消',waiting:'等待处理',in_progress:'履约中'} as Record<string,string>)[task.state]}</span></div>
-        <small>任务整体 · {task.boxes.length} 个企业业务流程 · {task.items.length} 个子任务</small>
-        <p>这里展示任务整体的履约概览。选择左侧的子任务后，可查看对应履约单的详细评测。</p>
+        <div className="scope-title"><strong>{task.label || task.ref}</strong><span className={'badge ' + taskStates[task.state][1]}><i className="dot"/>{taskStates[task.state][0]}</span></div>
+        <small>需求整体 · {task.boxes.length} 个企业业务流程 · {task.items.length} 个子任务</small>
+        <p>在业务需求管理中选择子任务，查看对应交付的验收结果。</p>
       </div>}
       {!order && task && item && !error && <div className="task-evaluation-summary">
-        <div className="scope-title"><strong>{item.item_name || item.item_key}</strong><span className={'badge ' + (item.item_status === 'completed' ? 'good' : item.item_status === 'failed' ? 'bad' : 'info')}><i className="dot"/>{item.item_status === 'completed' ? '已完成' : item.item_status === 'failed' ? '已失败' : item.item_status || '未开始'}</span></div>
-        <small>子任务履约 · {box ? boxName(box) : item.beebox_id}</small>
-        <p>{loading ? '正在读取履约评测' : '当前子任务暂无可用的履约评测。'}</p>
+        <div className="scope-title"><strong>{item.item_name || item.item_key}</strong><span className={'badge ' + (item.item_status === 'completed' ? 'good' : item.item_status === 'failed' ? 'bad' : 'info')}><i className="dot"/>{itemStateText(item.item_status)}</span></div>
+        <small>子任务交付 · {box ? boxName(box) : item.beebox_id}</small>
+        <p>{loading ? '正在读取验收结果' : '当前子任务暂无验收结果。'}</p>
       </div>}
       {error && <Empty error text={error}/>}
       {order ? <>
         <Decision key={order.waiting_reason} order={order} refresh={refresh}/>
         {tab===0 ? <Results order={order}/> : tab===1 ? <Trace order={order}/> : <Exceptions order={order}/>}
-        <details className="facts"><summary>履约详情</summary>
-          <dl>{[['履约编号',order.order_id],['业务对象',order.subject_ref],['任务类型',order.intent],['发起来源',order.originator],
+        <details className="facts"><summary>交付详情</summary>
+          <dl>{[['交付编号',order.order_id],['业务对象',order.subject_ref],['需求类型',order.intent],['发起来源',order.originator],
             ['执行状态',order.status],['验收结论',order.acceptance_status]].map(([key,val])=>
               <div key={key}><dt>{key}</dt><dd>{val || '—'}</dd></div>)}</dl></details>
-      </> : !error && !task && <Empty text={loading ? '正在读取履约记录' : '暂无履约记录'}/>}
+      </> : !error && !task && <Empty text={loading ? '正在读取交付记录' : '暂无交付记录'}/>}
     </div>
-    {box && <div className="report-actions">
-      {submit && <button className={order?.artifact ? 'tool' : 'secondary'} disabled={!box.task_entries.length}
-        title={'提交至' + boxName(box)} onClick={submit}><Plus/>{!order?.artifact && '提交至' + boxName(box)}</button>}
-    </div>}
   </section>
 }

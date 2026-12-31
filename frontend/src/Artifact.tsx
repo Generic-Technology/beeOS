@@ -209,7 +209,7 @@ export default function Artifact({ order, box, onClose }: Props) {
     <div className="art-body" key={raw ? 'raw' : view}>
       {order.rejection_class && <p className="art-warning">拒绝原因　{order.rejection_class}</p>}
       {truncated ? <p className="art-warning">产物已超出存储上限，记录不完整，无法下载。</p>
-        : !data ? <p>本次履约没有保存产物。</p>
+        : !data ? <p>本次交付没有保存产物。</p>
         : raw || !Preview ? <pre>{json}</pre>
         : <>{text(data._extractor_note) && <p className="art-warning">{text(data._extractor_note)}</p>}<Preview data={data} /></>}
     </div>
