@@ -306,6 +306,10 @@ time,.sync,.donut { font-variant-numeric: tabular-nums }
   .panel-head { height:48px }
   .toast { width:90% }
 }
+@media (max-width:380px) {
+  .app-head .brand { font-size:17px; gap:4px }
+  .app-head h1 { font-size:13px; line-height:18px; text-wrap:balance }
+}
 
 .task-choice { display: grid; gap: 12px; padding: 24px; width: min(100%, 400px) }
 .task-choice small { color: var(--muted) }

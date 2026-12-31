@@ -168,7 +168,10 @@
   .inspection-table td { display: grid; grid-template-columns: 72px 1fr; border: 0; padding: 5px 0 }
   .inspection-table td::before { content: attr(data-label); color: var(--muted); font-weight: 400 }
 }
-@media (max-width: 365px) {
+@media (max-width: 380px) {
+  .app-head .brand { font-size: 0; gap: 0 }
   .app-head small { display: none }
+}
+@media (max-width: 365px) {
   .inspection { --pad: 12px }
 }

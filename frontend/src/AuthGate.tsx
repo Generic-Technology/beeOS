@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { api, ApiError, json, post, setCsrfToken } from './api'
 import type { Session } from './types'
-import Brand from './Brand'
+import Brand, { workbenchLabel } from './Brand'
 import './account.css'
 
 type Auth = {session: Session; endSession: (message?: string) => void}
@@ -101,7 +101,7 @@ export function Logout() {
 
 function Screen({children, workshop = false}: {children: ReactNode; workshop?: boolean}) {
   return <main className="access-screen">
-    <section className="panel account-form"><Brand name={workshop ? 'BeeOS' : 'IFE'}/>{children}</section>
+    <section className="panel account-form"><Brand workshop={workshop}/>{children}</section>
   </main>
 }
 
@@ -160,7 +160,7 @@ export default function AuthGate({ children, workshop }: { children: ReactNode; 
     {session.must_change_password ? <Screen workshop={workshop}><ChangePassword/><Logout/></Screen>
       : workshop && session.role !== 'platform_admin'
         ? <Screen workshop={workshop}><h1>无访问权限</h1><p role="alert">体检台仅对平台管理员开放。</p>
-          <a className="action" href="/">返回 IFE 工作台</a><Logout/></Screen>
+          <a className="action" href="/">返回 {workbenchLabel}</a><Logout/></Screen>
         : children}
   </SessionContext.Provider>
 }

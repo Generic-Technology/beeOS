@@ -11,6 +11,7 @@ import Artifact from './Artifact'
 import { api } from './api'
 import AuthGate from './AuthGate'
 import AppHeader from './AppHeader'
+import { workbenchLabel } from './Brand'
 import './style.css'
 
 type ComposeState = {
@@ -182,7 +183,7 @@ function App() {
   const reload = () => setRefresh(n=>n+1)
   return <>
     <AppHeader error={error} at={at} refresh={refresh} reload={reload}/>
-    {data ? <Workspace data={data} refresh={refresh} refreshing={refreshing} reload={reload}/> : <Empty text={error || '正在载入 IFE 工作台'} error={!!error}/>}
+    {data ? <Workspace data={data} refresh={refresh} refreshing={refreshing} reload={reload}/> : <Empty text={error || '正在载入 ' + workbenchLabel} error={!!error}/>}
   </>
 }
 

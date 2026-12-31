@@ -37,6 +37,8 @@ test('login uses a session cookie, refresh restores it and logout requires CSRF'
     headers:{'Set-Cookie':'beeos_session=; Path=/; Max-Age=0'}}))
   await page.route('**/api/data',route=>route.fulfill({json:data}))
   await page.goto('/')
+  await expect(page).toHaveTitle('iBuild · 系统构建与迭代工作台')
+  await expect(page.locator('.access-screen .brand')).toHaveText('iBuild')
   await page.getByLabel('账号').fill('owner')
   await page.getByLabel('密码').fill('incorrect')
   await page.getByRole('button',{name:'登录'}).click()
@@ -70,7 +72,7 @@ test('workshop requires a platform account including direct links', async ({page
   await expect(page.getByRole('link',{name:'体检台'})).toHaveCount(0)
   await page.goto('/workshop')
   await expect(page.getByRole('alert')).toContainText('仅对平台管理员开放')
-  await expect(page.getByRole('link',{name:'返回 IFE 工作台'})).toHaveAttribute('href','/')
+  await expect(page.getByRole('link',{name:'返回 iBuild 工作台'})).toHaveAttribute('href','/')
   expect(requests).toEqual([])
 })
 

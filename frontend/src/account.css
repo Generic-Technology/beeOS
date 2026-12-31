@@ -59,7 +59,3 @@
   .account-form input:not([type=checkbox]),.account-form select,.admin-tools input { font-size:16px }
   .access-screen .panel { padding:24px }
 }
-@media(max-width:380px) {
-  .app-head .brand { font-size:0; gap:0 }
-  .app-head>small { display:none }
-}

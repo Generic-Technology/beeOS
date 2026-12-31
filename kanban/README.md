@@ -1,6 +1,6 @@
-# IFE 系统构建与迭代工作台
+# iBuild ｜ 系统构建与迭代工作台
 
-集成履约环境（IFE）运行在 BeeOS 上。业务人员在工作台提交需求、跟踪交付、核对验收结果和处理待判定事项。[体检台](../workshop/README.md)用于检查 BeeBox 声明、作业路线和指标。两个页面共用 [Access](../access/README.md) 的身份、权限和可见范围。
+iBuild 运行在 BeeOS 上。业务人员在工作台提交需求、跟踪交付、核对验收结果和处理待判定事项。[体检台](../workshop/README.md)用于检查 BeeBox 声明、作业路线和指标。两个页面共用 [Access](../access/README.md) 的身份、权限和可见范围。
 
 ## 模块
 
@@ -27,7 +27,7 @@ npm --prefix frontend run build
 python -m kanban.web
 ```
 
-打开[IFE 工作台](http://127.0.0.1:8765/)，使用账号和密码登录。浏览器自动携带 HttpOnly 会话 Cookie，刷新页面或切换至[BeeOS Workshop 体检台](http://127.0.0.1:8765/workshop)时沿用当前会话。过期或退出后，页面会清除业务数据并要求重新登录。前端发起登录后的写请求时，通过 `X-CSRF-Token` 请求头提供当前会话的校验值。
+打开 [iBuild 工作台](http://127.0.0.1:8765/)，使用账号和密码登录。浏览器自动携带 HttpOnly 会话 Cookie，刷新页面或切换至[BeeOS Workshop 体检台](http://127.0.0.1:8765/workshop)时沿用当前会话。过期或退出后，页面会清除业务数据并要求重新登录。前端发起登录后的写请求时，通过 `X-CSRF-Token` 请求头提供当前会话的校验值。
 
 仅在隔离的本机开发环境中，可用 `BEEOS_TRUSTED_LOCAL=1 python -m kanban.web` 开启受信任的环回访问。该模式不演示真实账号的登录和退出。
 
