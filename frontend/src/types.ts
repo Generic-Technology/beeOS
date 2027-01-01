@@ -133,6 +133,7 @@ export type OrderReport = State & {
   artifact_truncated?: boolean
   error_reason?: string | null
   error_kind?: string | null
+  exception_count?: number
   allowed_actions?: string[]
   waiting_reason?: 'acceptance_decision' | 'version_check' | null
   acceptance_summary?: {applicable: number; passed: number}
@@ -144,6 +145,7 @@ export type OrderReport = State & {
     op_id: string
     status: string
     error?: string
+    error_kind?: string
     started_at?: string
     finished_at?: string
     plugins?: Record<string,unknown>[]

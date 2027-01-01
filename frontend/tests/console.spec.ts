@@ -68,8 +68,9 @@ for (const [width, height] of [[1440, 900], [390, 844], [320, 720]]) {
     if (width < 980) await page.getByRole('button', { name: '业务需求验收', exact: true }).click()
     await expect(page.getByRole('heading', { name: '业务需求验收' })).toBeVisible()
     await expect(page.locator('.overview')).toContainText('暂无需求可验收')
-    await page.getByRole('tab', { name: '操作记录' }).click()
-    await expect(page.getByRole('tab', { name: '操作记录' })).toHaveAttribute('aria-selected', 'true')
+    const report = page.getByRole('region', { name: '业务需求验收' })
+    await expect(report.getByRole('tab')).toHaveCount(0)
+    await expect(report).not.toContainText(/操作记录|异常记录/)
   })
 }
 

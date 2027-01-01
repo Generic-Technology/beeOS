@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { ArrowLeft, ChevronRight, Check, CircleCheck, CircleMinus, CircleX, ClipboardCheck, X } from 'lucide-react'
-import { Badge, Empty, Tabs, itemStateText, taskStates } from './Panels'
+import { ArrowLeft, ChevronRight, Check, CircleCheck, CircleMinus, CircleX, ClipboardCheck, TriangleAlert, X } from 'lucide-react'
+import { Badge, Empty, itemStateText, taskStates } from './Panels'
 import { boxName, dateTime, tone, type OrderReport, type Box, type Task, type TaskItem } from './types'
 import { deliveries, deliveryVerdict, requirementVerdict, verdicts, type Verdict } from './acceptance'
 import { api, post } from './api'
@@ -63,7 +63,7 @@ function Decision({order, refresh}:{order:OrderReport; refresh:()=>void}) {
 function Results({order}:{order:OrderReport}) {
   const rules = order.acceptance_detail || []
   if (!rules.length && !order.acceptance_status && ['failed','partially_completed'].includes(order.status)) {
-    return <><h3>交付中止 · 未进入验收</h3><p className="explain">{order.error_reason || order.error_kind || '未记录错误详情'}</p></>
+    return <h3>交付中止 · 未进入验收</h3>
   }
   const { applicable, passed } = order.acceptance_summary ?? { applicable: 0, passed: 0 }
   const rate = applicable ? Math.round(100*passed/applicable) : null
@@ -76,8 +76,6 @@ function Results({order}:{order:OrderReport}) {
       <div><span>执行耗时</span><strong>{order.duration_ms == null ? '—' : order.duration_ms < 1000 ? order.duration_ms + ' ms' : (order.duration_ms / 1000).toFixed(2)+' s'}</strong></div>
     </div>}
     {order.human_decision && <p className="explain">人工{order.human_decision.decision === 'approve' ? '放行':'拒绝'} · {order.human_decision.decided_by} {order.human_decision.note}</p>}
-    {order.rejection_class && <p className="explain">{order.rejection_class}</p>}
-    {order.status === 'failed' && <p className="explain">{order.error_reason || order.error_kind}</p>}
     <h3>验收判据 <small>{rules.length}</small></h3>
     {rules.map((rule,i)=>{
       const skipped = rule.not_applicable || rule.outcome === 'not_applicable'
@@ -95,12 +93,13 @@ function Results({order}:{order:OrderReport}) {
 
 function Trace({order}:{order:OrderReport}) {
   const ops = order.op_trace ?? []
-  return <>
-    <h3>执行步骤 <small>{ops.length}</small></h3>
+  return <details>
+    <summary><ChevronRight size={16}/>操作记录{ops.length > 0 && <small>{ops.length} 步</small>}</summary>
+    <h3>执行步骤</h3>
     {ops.map((op,i)=><div className="step" key={i}>
       <i className={'dot ' + tone(op.status)}/><div><strong>{op.op_id}</strong>
       <small>{op.started_at && dateTime(op.started_at,true)} {op.status}</small>
-      {op.error && <p className="bad">{op.error}</p>}</div>
+      {(op.error || op.error_kind) && <p className="bad">{op.error || op.error_kind}</p>}</div>
     </div>)}
     {!ops.length && <Empty text="本次交付没有操作轨迹"/>}
     <h3>插件记录</h3>
@@ -108,21 +107,32 @@ function Trace({order}:{order:OrderReport}) {
       <div><strong>{p.plugin_id || p.extension_point}</strong><small>{p.op_id} {p.status} {p.calls != null && p.calls+' 次'}</small></div>
     </div>)}
     {!order.plugin_trace?.length && <p className="muted">{order.plugin_trace ? '无插件执行' : '未记录插件轨迹'}</p>}
-  </>
+  </details>
 }
 
 function Exceptions({order}:{order:OrderReport}) {
-  const errors = order.op_trace?.filter(op=>op.error) ?? []
-  if (!errors.length && !order.rejection_class && !order.error_kind && tone(order.status,order.acceptance_status)==='good' && !order.human_decision)
-    return <Empty text="本次交付无异常记录"/>
-  return <>
-    <h3>交付异常</h3>
-    <p className="explain">{order.rejection_class || order.error_kind || order.status}</p>
-    {order.error_reason && <p>{order.error_reason}</p>}
-    {errors.map((op,i)=><div key={i}><strong>{op.op_id}</strong><p>{op.error}</p></div>)}
-    {order.policy_decision != null && <pre>{JSON.stringify(order.policy_decision,null,2)}</pre>}
-    {order.human_decision && <pre>{JSON.stringify(order.human_decision,null,2)}</pre>}
-  </>
+  const verdict = deliveryVerdict(order)
+  const failed = verdict === 'failed' || verdict === 'rejected'
+  const errors = order.op_trace?.filter(op=>op.status === 'failed' || op.error || op.error_kind) ?? []
+  // The report counts all failed attempts. The trace only keeps the latest attempt of each step.
+  const count = order.exception_count || errors.length
+  if (!failed && !count && !order.rejection_class && !order.error_kind && !order.error_reason) return null
+  return <details className={'exceptions ' + (failed ? 'bad' : 'warn')} open={failed}>
+    <summary><ChevronRight size={16}/><TriangleAlert size={15}/>异常记录{count > 0 && <small>{count} 次</small>}</summary>
+    <div className="exception-info">
+      {order.rejection_class && <strong>{order.rejection_class}</strong>}
+      {order.error_kind && <strong>{order.error_kind}</strong>}
+      {order.error_reason && <p>{order.error_reason}</p>}
+      {errors.map((op,i)=>{
+        const reason = op.error || op.error_kind || '执行失败'
+        return <div key={i}><strong>{op.op_id}</strong>
+          {reason !== order.error_reason && reason !== order.error_kind && <p>{reason}</p>}
+        </div>
+      })}
+      {!order.rejection_class && !order.error_kind && !order.error_reason && !errors.length &&
+        <p>{failed ? verdicts[verdict][0] + '，未记录具体原因' : '交付过程中曾出现异常，未记录具体原因'}</p>}
+    </div>
+  </details>
 }
 
 function VerdictBadge({value}:{value:Verdict}) {
@@ -130,8 +140,8 @@ function VerdictBadge({value}:{value:Verdict}) {
   return <span className={'badge ' + color}><i className="dot"/>{label}</span>
 }
 
-function Overview({tasks,filtered}:{tasks:Task[]; filtered:boolean}) {
-  const counts: Record<Verdict,number> = {accepted:0,rejected:0,pending:0,failed:0,cancelled:0}
+function Overview({tasks,filtered,onVerdict}:{tasks:Task[]; filtered:boolean; onVerdict:(value:Verdict)=>void}) {
+  const counts: Record<Verdict,number> = {accepted:0,pending:0,rejected:0,failed:0,cancelled:0}
   for (const task of tasks) counts[requirementVerdict(task)]++
   const rate = tasks.length ? Math.round(100*counts.accepted/tasks.length) : null
   return <div className="overview">
@@ -144,56 +154,74 @@ function Overview({tasks,filtered}:{tasks:Task[]; filtered:boolean}) {
         <div><span>需求通过率</span><strong>{counts.accepted} / {tasks.length} 项需求已通过</strong></div>
       </div>
       {(Object.keys(counts) as Verdict[]).map(value=>
-        <div key={value} className="verdict-count">
-          <VerdictBadge value={value}/><strong>{counts[value]} 项</strong>
-        </div>)}
-      <p className="overview-note">每条需求只统计一次。选择需求可查看各子任务的最新验收结果。</p>
+        <button key={value} className="verdict-count" disabled={!counts[value]} onClick={()=>onVerdict(value)}>
+          <VerdictBadge value={value}/><strong>{counts[value]} 项</strong><ChevronRight size={15}/>
+        </button>)}
+      <p className="overview-note">每条需求只统计一次。点击状态查看对应需求。</p>
     </>}
   </div>
 }
 
+function RequirementList({tasks,verdict,openTask}:{tasks:Task[]; verdict:Verdict; openTask:(task:Task)=>void}) {
+  const matches = tasks.filter(task=>requirementVerdict(task)===verdict)
+  return <>
+    <h3>{verdicts[verdict][0]}的需求 <small>{matches.length} 项</small></h3>
+    {matches.map(task=><button key={task.task_id} className="delivery-row" onClick={()=>openTask(task)}>
+      <span><strong>{task.label || task.ref}</strong>
+        <small>{[task.label && task.label !== task.ref && task.ref, dateTime(task.at)].filter(Boolean).join(' · ')}</small>
+      </span>
+      <ChevronRight size={15}/>
+    </button>)}
+    {!matches.length && <Empty text="当前筛选范围内暂无匹配需求"/>}
+  </>
+}
+
 type OpenOrder = (row: Pick<OrderReport, 'task_id'|'task_item_id'|'box_id'|'order_id'>)=>void
 
-function DeliveryList({tasks,tab,openOrder}:{tasks:Task[]; tab:number; openOrder:OpenOrder}) {
-  const rows = tasks.flatMap(task=>deliveries(task).map(row=>({...row,task}))).filter(({order})=>{
-    if (!tab) return true
-    if (!order) return false
-    return tab === 1 || order.has_exception || ['failed','rejected'].includes(deliveryVerdict(order))
-  })
+function DeliveryList({task,openOrder}:{task:Task; openOrder:OpenOrder}) {
+  const rows = deliveries(task)
   return <>
-    <h3>{['验收明细','最近交付','异常交付'][tab]} <small>{rows.length}</small></h3>
-    {rows.map(({task,id,name,order})=>{
-      const caption = [tab ? task.label || task.ref : '', name].filter(Boolean).join(' · ')
+    <div className="task-evaluation-summary">
+      <div className="scope-title"><strong>{task.label || task.ref}</strong><VerdictBadge value={requirementVerdict(task)}/></div>
+      <small>{taskStates[task.state][0]} · {task.boxes.length} 个需求交付流程 · {task.items.length} 个子任务</small>
+    </div>
+    <h3>验收明细 <small>{rows.length}</small></h3>
+    {rows.map(({id,name,order})=>{
+      const verdict = deliveryVerdict(order)
       const content = <>
-        <span><strong>{caption}</strong><small>{order
+        <span><strong>{name}</strong><small>{order
           ? [order.display_name === name ? '' : order.display_name, dateTime(order.at)].filter(Boolean).join(' · ')
-          : '暂无交付记录'}</small></span>
-        <VerdictBadge value={deliveryVerdict(order)}/>
+          : '暂无交付记录'}</small>
+          {order?.has_exception && verdict==='accepted' && <small className="warn">曾有异常</small>}
+        </span>
+        <VerdictBadge value={verdict}/>
       </>
       return order ? <button className="delivery-row" key={order.order_id} onClick={()=>openOrder({
         task_id:task.task_id, task_item_id:order.task_item_id ?? undefined, box_id:order.box_id, order_id:order.order_id,
       })}>{content}<ChevronRight size={15}/></button> : <div className="delivery-row" key={id}>{content}</div>
     })}
-    {!rows.length && <Empty text={tab===2 ? '暂无异常记录' : '暂无交付记录'}/>}
+    {!rows.length && <Empty text="暂无交付记录"/>}
   </>
 }
 
-export default function Evaluation({tasks,filtered,task,item,box,order,loading,error,refresh,tab,onTab,openOrder,back}:{
+export default function Evaluation({tasks,filtered,task,item,box,order,loading,error,refresh,verdict,onVerdict,openTask,openOrder}:{
   tasks:Task[]; filtered:boolean; task?:Task; item?:TaskItem; box?:Box; order?:OrderReport; loading:boolean; error?:string; refresh:()=>void
-  tab:number; onTab:(tab:number)=>void; openOrder:OpenOrder; back:()=>void
+  verdict?:Verdict; onVerdict:(value?:Verdict)=>void; openTask:(task?:Task)=>void; openOrder:OpenOrder
 }) {
   const detail = !!(order || item || loading || error)
+  const backLabel = detail && task ? '返回需求验收' : (detail || task) && verdict ? '返回需求列表' : '返回验收汇总'
+  function back() {
+    if (detail) openTask(task)
+    else if (task) openTask()
+    else onVerdict()
+  }
   return <section className="panel evaluation" aria-label="业务需求验收">
     <div className="panel-head"><h2><ClipboardCheck/>业务需求验收</h2></div>
-    <Tabs options={['验收结果','操作记录','异常记录']} current={tab} onChange={onTab}/>
-    <div className="list-scroll report" key={[task?.task_id,item?.task_item_id,order?.order_id,tab].join('-')}>
-      {detail && <button className="report-back" onClick={back}><ArrowLeft size={14}/>{task ? '返回需求验收' : '返回验收汇总'}</button>}
-      {!detail && task && <div className="task-evaluation-summary">
-        <div className="scope-title"><strong>{task.label || task.ref}</strong><VerdictBadge value={requirementVerdict(task)}/></div>
-        <small>{taskStates[task.state][0]} · {task.boxes.length} 个需求交付流程 · {task.items.length} 个子任务</small>
-      </div>}
-      {!detail && (!task && !tab ? <Overview tasks={tasks} filtered={filtered}/>
-        : <DeliveryList tasks={task ? [task] : tasks} tab={tab} openOrder={openOrder}/>)}
+    <div className="list-scroll report" key={[task?.task_id,item?.task_item_id,order?.order_id,verdict].join('-')}>
+      {(detail || task || verdict) && <button className="report-back" onClick={back}><ArrowLeft size={14}/>{backLabel}</button>}
+      {!detail && (task ? <DeliveryList task={task} openOrder={openOrder}/>
+        : verdict ? <RequirementList tasks={tasks} verdict={verdict} openTask={openTask}/>
+        : <Overview tasks={tasks} filtered={filtered} onVerdict={onVerdict}/>)}
       {order && box && <div className="order-header"><div><strong>{boxName(box)}</strong><Badge {...order}/></div>
         <small title={order.order_id}>{item?.item_name || item?.item_key || '本次交付'} · {dateTime(order.created_at)}</small>
       </div>}
@@ -206,11 +234,18 @@ export default function Evaluation({tasks,filtered,task,item,box,order,loading,e
       {error && <Empty error text={error}/>}
       {order && <>
         <Decision key={order.waiting_reason} order={order} refresh={refresh}/>
-        {tab===0 ? <Results order={order}/> : tab===1 ? <Trace order={order}/> : <Exceptions order={order}/>}
-        <details className="facts"><summary>交付详情</summary>
-          <dl>{[['交付编号',order.order_id],['业务对象',order.subject_ref],['需求类型',order.intent],['发起来源',order.originator],
-            ['执行状态',order.status],['验收结论',order.acceptance_status]].map(([key,val])=>
-              <div key={key}><dt>{key}</dt><dd>{val || '—'}</dd></div>)}</dl></details>
+        <Results order={order}/>
+        <div className="order-records">
+          <details className="facts"><summary><ChevronRight size={16}/>交付详情</summary>
+            <dl>{[['交付编号',order.order_id],['业务对象',order.subject_ref],['需求类型',order.intent],['发起来源',order.originator],
+              ['执行状态',order.status],['验收结论',order.acceptance_status]].map(([key,val])=>
+                <div key={key}><dt>{key}</dt><dd>{val || '—'}</dd></div>)}</dl>
+            {order.policy_decision != null && <><h3>策略判定</h3><pre>{JSON.stringify(order.policy_decision,null,2)}</pre></>}
+            {order.human_decision && <><h3>人工判定</h3><pre>{JSON.stringify(order.human_decision,null,2)}</pre></>}
+          </details>
+          <Trace order={order}/>
+          <Exceptions order={order}/>
+        </div>
       </>}
     </div>
   </section>

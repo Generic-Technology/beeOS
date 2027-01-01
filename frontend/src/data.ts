@@ -30,6 +30,7 @@ export function useResource<T>(url: string | undefined, refresh: number, poll = 
 }
 
 export type Selection = {
+  verdict?: string
   task_id?: string
   task?: string
   kind?: string
@@ -52,6 +53,7 @@ export function normalizeOrderUrl() {
 function selection(): Selection {
   const query = new URLSearchParams(location.search)
   return {
+    verdict: query.get('verdict') || undefined,
     task_id: query.get('task_id') || undefined,
     task: query.get('task') || undefined,
     kind: query.get('kind') || undefined,

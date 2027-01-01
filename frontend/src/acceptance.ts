@@ -10,7 +10,7 @@ export const verdicts = {
 } as const
 export type Verdict = keyof typeof verdicts
 
-export function deliveryVerdict(order?: TaskBox): Verdict {
+export function deliveryVerdict(order?: Pick<TaskBox, 'status' | 'acceptance_status'>): Verdict {
   if (!order || ['pending','running','waiting_external'].includes(order.status)) return 'pending'
   if (order.status === 'cancelled') return 'cancelled'
   if (order.status === 'rejected' || order.acceptance_status === 'rejected') return 'rejected'
