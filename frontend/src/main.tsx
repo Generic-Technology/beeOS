@@ -43,13 +43,7 @@ function Workspace({ data, refresh, refreshing, reload }: {data: Dashboard; refr
       ? selected.data.task_item_id === item.task_item_id
       : item.beebox_id === selected.data.box_id && task?.items.filter(i=>i.beebox_id === item.beebox_id).length === 1)))
     ? selected.data : undefined
-  const visibleIds = new Set(visibleTasks.map(t=>t.task_id))
   const filtered = !!(search.trim() || filter)
-  const items = data.recent.filter(r=>boxes.some(b=>b.box_id===r.box_id) &&
-    (task ? r.task_id === task.task_id : !filtered || visibleIds.has(r.task_id || '')) &&
-    (!item || r.task_item_id === item.task_item_id))
-  const records = [...new Map([...items, ...(order ? [order] : [])].map(r=>[r.order_id,r])).values()]
-    .sort((a,b)=>b.created_at.localeCompare(a.created_at))
   const taskRoute = { task_id: task?.task_id, item: route.item }
   const viewAsset = artifact && artifact === orderId && order?.artifact
   const mappedBoxes = boxes.map(b => {
@@ -67,7 +61,7 @@ function Workspace({ data, refresh, refreshing, reload }: {data: Dashboard; refr
     }
   }
   // A poll can also move the selected requirement outside an active filter.
-  const selectionHidden = !!task && !visibleIds.has(task.task_id)
+  const selectionHidden = !!task && !visibleTasks.includes(task)
   useEffect(()=>{
     if (selectionHidden) {
       navigate({}, true)
@@ -79,8 +73,7 @@ function Workspace({ data, refresh, refreshing, reload }: {data: Dashboard; refr
     setTab(0)
     navigate({...taskRoute,box:id})
   }
-  function selectOrder(row:OrderSelection, nextTab = 0) {
-    setTab(nextTab)
+  function selectOrder(row:OrderSelection) {
     const t = taskForOrder(tasks, row)
     const candidates = t?.items.filter(i => i.beebox_id === row.box_id) ?? []
     const itemId = row.task_item_id ? candidates.find(i=>i.task_item_id === row.task_item_id)?.task_item_id
@@ -142,7 +135,7 @@ function Workspace({ data, refresh, refreshing, reload }: {data: Dashboard; refr
       <Tasks tasks={visibleTasks} hasTasks={!!tasks.length} search={search} filter={filter} onFilter={changeFilter}
         active={task} boxes={data.box_stats} activeItemId={route.item}
         choose={choose} chooseItem={chooseItem} compose={canSubmit ? ()=>setCompose({initialBox}) : undefined}/>
-      <div className="middle" style={{gridTemplateRows:'minmax(0,1fr) ' + (collapsed?'46px':accessHeight?accessHeight+'px':'clamp(156px, 25%, 255px)')}}>
+      <div className="middle" style={{gridTemplateRows:'minmax(0,1fr) ' + (collapsed?'46px':accessHeight?accessHeight+'px':'auto')}}>
         <section className={'panel fulfillment' + (expanded?' maximized':'')} aria-label="业务需求交付">
           <div className="panel-head">
             <h2><Boxes/><span>业务需求交付</span>{task && <span className="scope-context" aria-label="当前交付范围">
@@ -196,11 +189,11 @@ function Workspace({ data, refresh, refreshing, reload }: {data: Dashboard; refr
             const rect=e.currentTarget.parentElement!.getBoundingClientRect()
             setAccessHeight(Math.max(118,Math.min(rect.height-400,rect.bottom-e.clientY-6)))
           }}/>}
-        <Access agent={data.agent_accesses || data.agent_access} task={task} current={order} records={records} boxes={data.box_stats} orderId={orderId} collapsed={collapsed} toggle={()=>setCollapsed(!collapsed)}
-          select={r=>{selectOrder(r);setSection(2)}}/>
+        <Access agent={data.agent_accesses || data.agent_access} task={task} current={order} boxes={data.box_stats}
+          collapsed={collapsed} toggle={()=>setCollapsed(!collapsed)}/>
       </div>
       <Evaluation tasks={visibleTasks} filtered={filtered} task={task} item={item} box={box} order={order}
-        tab={tab} onTab={setTab} openOrder={row=>selectOrder(row,tab)}
+        tab={tab} onTab={setTab} openOrder={selectOrder}
         back={()=>{setTab(0);navigate({task_id:task?.task_id})}}
         error={selected.error || (route.item && !item ? '未找到对应子任务' : selected.data && !order
           ? route.item ? '交付记录与所选子任务不匹配' : '交付记录与所选需求不匹配' : undefined)}

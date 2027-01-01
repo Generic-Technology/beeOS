@@ -218,8 +218,8 @@ function accessStatusLabel(status?: string | null) {
   return ['待接入', 'muted']
 }
 
-export function Access({ records, boxes, orderId, select, collapsed, toggle, agent, task, current }: {
-  records: OrderReport[]; boxes: Box[]; orderId?: string; select:(order:OrderReport)=>void; collapsed:boolean; toggle:()=>void
+export function Access({ boxes, collapsed, toggle, agent, task, current }: {
+  boxes: Box[]; collapsed:boolean; toggle:()=>void
   agent?: AgentAccess | AgentAccess[] | null
   task?: Task
   current?: OrderReport
@@ -235,8 +235,7 @@ export function Access({ records, boxes, orderId, select, collapsed, toggle, age
   }
 
   // A past creator can highlight an existing Agent, but cannot establish access.
-  const selected = current || records.find(r => r.order_id === orderId)
-  const creator = selected?.creator_type ? selected : task
+  const creator = current?.creator_type ? current : task
   const creatorId = creator?.creator_type === 'agent' ? creator.creator_id : undefined
   const preferredKey = creatorId && agents.has(creatorId) ? creatorId : agents.keys().next().value
   const [activeKey, setActiveKey] = useState<string | undefined>(preferredKey)
@@ -262,21 +261,6 @@ export function Access({ records, boxes, orderId, select, collapsed, toggle, age
           </button>
         })}
       </div>}
-      <details className="access-history">
-        <summary>调用记录 <small>{records.length}</small></summary>
-        <div className="access-log">
-          <div className="access-line log-head"><span>发起来源</span><span>交付目标</span><span>时间</span><span>交付状态</span></div>
-          {records.map(r=>{
-            const box = boxes.find(b=>b.box_id === r.box_id)
-            return <button key={r.order_id} className="access-line" onClick={()=>select(r)} aria-pressed={r.order_id === orderId}
-              title={[r.originator, r.intent, r.order_id].filter(Boolean).join(' · ')}>
-              <span className="source">{r.originator || '未记录'}</span><span>{box?.meta.display_name || r.box_id}</span>
-              <time>{dateTime(r.created_at)}</time><Badge {...r}/><ArrowUpRight size={14}/>
-            </button>
-          })}
-          {!records.length && <Empty text="当前需求暂无调用记录"/>}
-        </div>
-      </details>
     </div>}
   </section>
 }
