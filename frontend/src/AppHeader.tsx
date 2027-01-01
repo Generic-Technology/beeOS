@@ -13,8 +13,9 @@ type Props = {
 
 export default function AppHeader({ workshop, refresh, reload }: Props) {
   const { session } = useSession()
-  return <header className="app-head">
+  return <header className={workshop ? 'app-head' : 'app-head workbench-head'}>
     <Brand workshop={workshop}/>
+    {!workshop && <span className="native-label">AI 原生</span>}
     <h1>{workshop ? 'BeeOS Workshop｜盒子体检台' : '系统构建与迭代工作台'}</h1>
     {workshop && <small>只读</small>}
     <div className="header-actions">

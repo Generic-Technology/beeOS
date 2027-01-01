@@ -25,6 +25,7 @@ for (const [width, height] of [[1440, 900], [390, 844], [320, 720]]) {
     await page.goto('/')
     await expect(page.locator('.app-head .brand')).toHaveText('iBuild')
     await expect(page.locator('.app-head .brand')).not.toHaveCSS('font-size', '0px')
+    await expect(page.locator('.app-head').getByText('AI 原生', { exact: true })).toBeVisible()
     await expect(page.getByRole('heading', { name: '系统构建与迭代工作台' })).toBeVisible()
     if (width < 980) {
       await expect(page.locator('.mobile-nav').getByRole('button')).toHaveText(['业务需求管理', '业务需求交付', '业务需求验收'])

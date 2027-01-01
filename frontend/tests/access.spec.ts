@@ -21,6 +21,19 @@ async function openSettings(page:Page) {
   return page.getByRole('dialog')
 }
 
+test('workbench title and admin controls fit narrow headers', async ({page})=>{
+  await mockSession(page, {...admin, username:'operations.administrator'})
+  await page.goto('/')
+  const header = page.locator('.app-head')
+  for (const width of [320, 441, 561, 641]) {
+    await page.setViewportSize({width, height:800})
+    await expect(header.getByText('AI 原生', {exact:true})).toBeInViewport({ratio:1})
+    await expect(header.getByRole('heading')).toBeInViewport({ratio:1})
+    await expect(header.getByRole('link',{name:'体检台'})).toBeInViewport({ratio:1})
+    await expect(header.getByRole('button',{name:'账号设置'})).toBeInViewport({ratio:1})
+  }
+})
+
 test('login uses a session cookie, refresh restores it and logout requires CSRF', async ({ page }) => {
   const cookie = 'beeos_session=fixture-session; HttpOnly; SameSite=Lax; Path=/'
   const denied = {status:401,json:{error:'账号或密码错误'}}

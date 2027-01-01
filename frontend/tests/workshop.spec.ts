@@ -49,6 +49,7 @@ test('workshop prioritizes issues and preserves selection in browser history', a
   await page.route('**/api/workshop', route => route.fulfill({ json: catalog }))
   await page.goto('/workshop?box=a')
   await expect(page.locator('.app-head .brand')).toHaveText('BeeOS')
+  await expect(page.locator('.app-head').getByText('AI 原生', { exact: true })).toHaveCount(0)
   await expect(page.getByRole('link', { name: 'iBuild 工作台' })).toHaveAttribute('href', '/')
   const article = page.locator('article')
   await expect(article.locator('h2')).toHaveText('出库盒')
