@@ -50,6 +50,177 @@ def test_read_only_preflight(install, monkeypatch):
         scaffold.ensure_configured("crm", verify=False)
 
 
+@pytest.fixture
+def factory(install):
+    path = install / "examples/factory-ai-system.json"
+    path.parent.mkdir()
+    path.write_text(
+        json.dumps(
+            {
+                "id": "factory-ai-system",
+                "scaffold_version": "0.4.0",
+                "factory": True,
+                "template": {"id": "basic_system", "version": "0.4.0"},
+                "capabilities": ["crud-resource"],
+                "resources": [
+                    {"id": key}
+                    for key in ("customer", "supplier", "product", "design", "followup")
+                ],
+            }
+        )
+    )
+    return path
+
+
+def test_factory_profile_uses_fixed_manifest_without_modifying_it(
+    factory, tmp_path, monkeypatch
+):
+    original = json.loads(factory.read_text())
+    original["resources"].append({"id": "order"})
+    factory.write_text(json.dumps(original))
+
+    def run(root, script, flag, manifest, output, target, *, timeout):
+        spec = json.loads(manifest.read_text())
+        assert spec["resources"] == original["resources"]
+        assert spec["id"] == f"app-{PROJECT_ID}" and spec["name"] == "工厂"
+        spec["$schema"] = "./docs/system-manifest.schema.json"
+        target.mkdir()
+        (target / "system.manifest.json").write_text(json.dumps(spec))
+
+    monkeypatch.setattr(scaffold, "_run", run)
+    scaffold.ensure_configured("basic_system", verify=True, profile="factory-ai-system")
+    scaffold.generate(
+        tmp_path / "factory",
+        name="工厂",
+        template="basic_system",
+        profile="factory-ai-system",
+        project_id=PROJECT_ID,
+    )
+    assert json.loads(factory.read_text()) == original
+
+
+@pytest.mark.parametrize(
+    "problem",
+    ["missing", "file_link", "dir_link", "invalid", "wrong_template", "no_factory"],
+)
+def test_factory_profile_never_falls_back_to_default(factory, problem):
+    if problem == "missing":
+        factory.unlink()
+    elif problem in ("file_link", "dir_link"):
+        entry = factory if problem == "file_link" else factory.parent
+        entry.symlink_to(entry.rename(entry.with_suffix(".moved")))
+    else:
+        spec = json.loads(factory.read_text())
+        if problem == "invalid":
+            spec["resources"].pop()
+        elif problem == "no_factory":
+            spec.pop("factory")
+        else:
+            spec["template"]["id"] = "wms"
+        factory.write_text(json.dumps(spec))
+    with pytest.raises(ValueError, match="清单"):
+        scaffold.ensure_configured(
+            "basic_system", verify=True, profile="factory-ai-system"
+        )
+    scaffold.ensure_configured("basic_system", verify=True)
+
+
+@pytest.fixture
+def baseline(factory, tmp_path):
+    base = json.loads(factory.read_text())
+    base.pop("factory")
+    base["resources"] = base["resources"][:3]
+    base["id"] = "factory-base"
+    factory.with_name("factory-base.json").write_text(json.dumps(base))
+    scaffold.ensure_configured("basic_system", verify=False, profile="factory-base")
+    base.update(
+        id="app-old",
+        name="原系统",
+        version="1.1.0",
+        package={"name": "app-old", "group": "org.original"},
+    )
+    source = tmp_path / "old"
+    source.mkdir()
+    (source / "system.manifest.json").write_text(json.dumps(base))
+    (source / "scaffold.lock.json").write_text("lock")
+    return source
+
+
+@pytest.mark.parametrize("stale", [None, "source", "generator", "extension"])
+def test_update_uses_original_identity_and_binds_to_the_preview(
+    baseline, install, monkeypatch, stale
+):
+    calls = []
+    extension = install / "extensions/factory/frontend/page.vue"
+    extension.parent.mkdir(parents=True)
+    extension.write_text("before")
+    original = json.loads((baseline / "system.manifest.json").read_text())
+
+    def run(root, script, flag, manifest, command, directory, *args, timeout, stdout):
+        assert (script, flag, command, directory) == (
+            "generate-system.mjs",
+            "--manifest",
+            "--update",
+            baseline,
+        )
+        spec = json.loads(manifest.read_text())
+        for key in ("id", "name", "package", "version"):
+            assert spec[key] == original[key]
+        assert spec["factory"] and len(spec["resources"]) == 5
+        calls.append(args)
+        if not args:
+            (baseline / "new.java").write_text("example")
+            spec["$schema"] = "./docs/system-manifest.schema.json"
+            (baseline / "system.manifest.json").write_text(json.dumps(spec))
+        stdout.write(b'{"created":["new.java"],"updated":["system.manifest.json"]}')
+
+    monkeypatch.setattr(scaffold, "_run", run)
+    preview = scaffold.update(baseline, profile="factory-ai-system", dry_run=True)
+    assert preview["created"] == ["new.java"] and preview["updated"] == [
+        "system.manifest.json"
+    ]
+    assert not (baseline / "new.java").exists()
+    options = {
+        "profile": "factory-ai-system",
+        "dry_run": False,
+        "preview_sha256": preview["preview_sha256"],
+    }
+    if stale:
+        changed = {
+            "source": baseline / "manual.js",
+            "generator": install / "scripts/generate-system.mjs",
+            "extension": extension,
+        }[stale]
+        changed.write_text("changed")
+        with pytest.raises(ValueError, match="重新预览"):
+            scaffold.update(baseline, **options)
+    else:
+        assert scaffold.update(baseline, **options) == preview
+    assert calls == [("--dry-run",), ()]
+
+
+@pytest.mark.parametrize("problem", ["missing_lock", "path", "changed", "bad_json"])
+def test_update_fails_closed(baseline, monkeypatch, problem):
+    if problem == "missing_lock":
+        (baseline / "scaffold.lock.json").unlink()
+
+    def run(*args, timeout, stdout):
+        assert problem != "missing_lock"
+        if problem == "changed":
+            (baseline / "unwanted").touch()
+        stdout.write(
+            {
+                "changed": b'{"created":[],"updated":[]}',
+                "path": b'{"created":["../secret"],"updated":[]}',
+                "bad_json": b"bad",
+            }[problem]
+        )
+
+    monkeypatch.setattr(scaffold, "_run", run)
+    with pytest.raises((ValueError, RuntimeError)):
+        scaffold.update(baseline, profile="factory-ai-system", dry_run=True)
+
+
 @pytest.mark.parametrize(
     "field,value",
     [
@@ -57,6 +228,8 @@ def test_read_only_preflight(install, monkeypatch):
         ("name", "系统\n名称"),
         ("name", "名" * 81),
         ("template", "../wms"),
+        ("profile", "../examples/factory-ai-system.json"),
+        ("profile", "factory-ai-system"),  # CRM 不接收基础系统业务项目
         ("project_id", "../../project"),
     ],
 )
@@ -142,6 +315,16 @@ def test_verify_scopes_and_failures(tmp_path, install, monkeypatch, template, sc
     ]
     assert result["ok"] and result["scope"] == scope
     assert ("未执行端到端业务验收" in result["summary"]) == (template != "basic_system")
+    assert "经营版" not in result["summary"]
+    if template == "basic_system":
+        (tmp_path / "system.manifest.json").write_text(
+            json.dumps({"template": {"id": template}, "factory": True})
+        )
+        summary = scaffold.verify(tmp_path)["summary"]
+        assert all(
+            key in summary for key in ("经营版", "导入", "跟单审批", "问答", "权限")
+        )
+        assert "ERP" not in summary and "现场" not in summary
     proc.wait.return_value = 1
     assert not scaffold.verify(tmp_path)["ok"]  # 遗留产物不能掩盖本次构建失败
     kill = MagicMock()

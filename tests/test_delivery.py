@@ -50,13 +50,15 @@ def service(db=None, *, boxes=BOX_IDS, subject="alice"):
 @pytest.fixture
 def tools(tmp_path, monkeypatch):
     monkeypatch.setenv("BEEOS_DELIVERY_ROOT", str(tmp_path / "work"))
-    monkeypatch.setattr(scaffold, "ensure_configured", lambda template, verify: None)
+    monkeypatch.setattr(
+        scaffold, "ensure_configured", lambda template, verify, profile=None: None
+    )
     monkeypatch.delenv("BEEOS_CODING_ISOLATED", raising=False)
     builds = []
 
-    def generate(target, *, name, template, project_id):
+    def generate(target, *, name, template, project_id, profile=None):
         (target / "frontend").mkdir(parents=True)
-        (target / "frontend/index.html").write_text("原页面")
+        (target / "frontend/index.html").write_text(profile or "原页面")
         return {"scaffold_version": "0.2.0"}
 
     def verify(target):
@@ -101,12 +103,35 @@ def test_plan_selects_registered_beelines_without_writes(tmp_path, tools):
     assert not (tmp_path / "work").exists() and not tools
 
 
+def test_factory_plan_checks_profile_before_acceptance(tools, monkeypatch):
+    calls = []
+
+    def preflight(template, *, verify, profile):
+        calls.append((template, verify, profile))
+        raise ValueError("未安装业务项目清单")
+
+    monkeypatch.setattr(scaffold, "ensure_configured", preflight)
+    for action in ("check_intake", "submit_task"):
+        with pytest.raises(AccessError, match="未安装业务项目清单"):
+            service().call(action, body=request(profile="factory-ai-system"))
+    assert calls == [("basic_system", True, "factory-ai-system")] * 2
+    assert not tools
+
+
 @pytest.mark.parametrize(
     "payload",
     [
         {"name": " "},
         {"name": "a" * 81},
         {"template": "../private"},
+        {"profile": "../examples/factory-ai-system.json"},
+        {"profile": "unknown"},
+        {"profile": "factory-ai-system", "template": "crm"},
+        {"profile": "factory-ai-system", "customize": True, "base_id": "a" * 32},
+        {"profile": "factory-base", "base_id": "a" * 32},
+        {"profile": "factory-ai-system", "goal": "generate", "base_id": "a" * 32},
+        {"profile": "factory-ai-system", "preview_sha256": "f" * 64},
+        {"profile": "factory-ai-system", "base_id": "a" * 32, "preview_sha256": "bad"},
         {"requirement": " "},
         {"command": "bad"},
         {"tenant": "a" * 64},
@@ -154,29 +179,102 @@ def organization(clean_db):  # noqa: F811
 
 
 @requires_pg
-def test_release_through_runtime_and_download(organization, tools):
+@pytest.mark.parametrize("profile", [None, "factory-ai-system"])
+def test_release_through_runtime_and_download(organization, tools, profile):
     api = service(organization)
-    body = request()
+    body = request(profile=profile) if profile else request()
+    plan = api.call("check_intake", body=body)
+    assert len(plan["items"]) == 5
     result = api.call("submit_task", body=body, idempotency_key=body["biz_id"])
     assert result["task_status"] == "completed" and len(result["orders"]) == 5
     for i in range(5):
         assert report(api, result, i)["acceptance_status"] == "accepted"
     replay = api.call("submit_task", body=body, idempotency_key=body["biz_id"])
     assert not replay["created"] and replay["orders"] == result["orders"]
-    assert tools == ["原页面"]
+    assert tools == [profile or "原页面"]
     final = report(api, result)
     assert final["artifact_view"] == "system_delivery" and final["can_download_package"]
     assert final["artifact"]["scope"] == "basic_e2e"
+    assert final["artifact"].get("profile") == profile
     key = final["order_id"]
     response = api.call("get_order_package", key=key, query={"download": "1"})
     with ZipFile(io.BytesIO(response.content)) as archive:
         assert archive.namelist() == ["frontend/index.html"]
-        assert archive.read("frontend/index.html").decode() == "原页面"
+        assert archive.read("frontend/index.html").decode() == (profile or "原页面")
     other = service(organization, subject="bob")
     assert not report(other, result)["can_download_package"]
     with pytest.raises(AccessError) as exc:
         other.call("get_order_package", key=key)
     assert exc.value.status == 404
+
+
+@requires_pg
+def test_profile_update_inspects_a_new_version_and_preserves_original(
+    organization, tools, monkeypatch
+):
+    api = service(organization)
+    original = api.call(
+        "submit_task", body=request(profile="factory-base", goal="generate")
+    )
+    ref = report(api, original)["artifact"]
+    base = workspace.project(ref["tenant"], ref["project_id"])
+    changes = {
+        "created": ["new.sql"],
+        "updated": ["frontend/index.html"],
+        "preview_sha256": "5" * 64,
+    }
+    calls = []
+
+    def update(source, *, profile, dry_run, preview_sha256=None):
+        assert profile == "factory-ai-system"
+        assert not source.is_relative_to(base)
+        page = source / "frontend/index.html"
+        assert page.read_text() == "factory-base"
+        calls.append(dry_run)
+        if not dry_run:
+            assert preview_sha256 == changes["preview_sha256"]
+            page.write_text(profile)
+            (source / "new.sql").write_text("new migration")
+        return changes
+
+    monkeypatch.setattr(scaffold, "update", update)
+    body = request(profile="factory-ai-system", base_id=ref["project_id"])
+    with pytest.raises(AccessError, match="已有工程不可用"):
+        service(organization, subject="bob").call("check_intake", body=body)
+    with pytest.raises(AccessError, match="目标不可用"):
+        service(organization, boxes=BOX_IDS - {"system_analysis_box"}).call(
+            "check_intake", body=body
+        )
+    assert not calls
+    preview = api.call("check_intake", body=body)
+    assert preview["changes"] == changes
+    assert [i["item_key"] for i in preview["items"]] == [
+        "requirement",
+        "system_analysis",
+        "system_scaffold",
+        "verification",
+        "deployment",
+        "inspection",
+    ]
+    assert list(base.parent.iterdir()) == [base] and calls == [True] and not tools
+    body["payload"]["preview_sha256"] = preview["changes"]["preview_sha256"]
+    result = api.call("submit_task", body=body, idempotency_key=body["biz_id"])
+    assert result["task_status"] == "completed" and len(result["orders"]) == 6
+    final = report(api, result)
+    assert (
+        final["can_download_package"]
+        and final["artifact"]["project_id"] != ref["project_id"]
+    )
+    assert final["artifact"]["changed_files"] == changes["created"] + changes["updated"]
+    response = api.call(
+        "get_order_package", key=final["order_id"], query={"download": "1"}
+    )
+    with ZipFile(io.BytesIO(response.content)) as archive:
+        assert archive.read("new.sql") == b"new migration"
+        assert archive.read("frontend/index.html") == b"factory-ai-system"
+    assert calls == [True, False] and tools == ["factory-ai-system"]
+    assert (base / "source/frontend/index.html").read_text() == "factory-base"
+    assert not (base / "source/new.sql").exists()
 
 
 @requires_pg

@@ -4,7 +4,7 @@ import { Camera, CircleAlert, FileImage, ListOrdered, LoaderCircle, Send, Upload
 import type { Box, OrderReport, TaskEntry } from './types'
 import { boxName } from './types'
 import { api, post } from './api'
-import { systemTemplates } from './delivery'
+import { systemProfiles, systemTemplates } from './delivery'
 import './composer.css'
 
 interface ComposerProps {
@@ -287,14 +287,23 @@ function TaskForm({ box, entry, execute, onSubmitted, pending, setPending, onClo
 }
 
 type PlanStep = { item_key: string; box_id: string; box_task: string; ready: boolean }
-type PlanCheck = { valid: boolean; items: PlanStep[] }
+type Changes = { created: string[]; updated: string[]; preview_sha256: string }
+type PlanCheck = { valid: boolean; items: PlanStep[]; changes?: Changes }
 
 function SystemDeliveryForm({ boxes, box, entry, execute, onSubmitted, pending, setPending, onClose }: FormProps & { boxes: Box[] }) {
   const [template, setTemplate] = useState('basic_system')
+  const [profile, setProfile] = useState('')
+  const [title, setTitle] = useState<string>()
+  const [description, setDescription] = useState<string>()
+  const [base, setBase] = useState('')
   const [goal, setGoal] = useState('verify')
   const [customize, setCustomize] = useState(false)
+  const canSelectProfile = template === 'basic_system' && !(base.trim() && customize)
+  const selected = canSelectProfile ? systemProfiles.find(p => p.id === profile) : undefined
+  const canUpdate = selected?.id === 'factory-ai-system' && !customize
+  const updating = canUpdate && !!base.trim()
   const [error, setError] = useState('')
-  const [checked, setChecked] = useState<{ body: ReturnType<typeof request>; items: PlanStep[] }>()
+  const [checked, setChecked] = useState<{ body: ReturnType<typeof request>; items: PlanStep[]; changes?: Changes }>()
   const preview = checked?.body.execute === execute ? checked : undefined
   const formRef = useRef<HTMLFormElement>(null)
 
@@ -312,7 +321,11 @@ function SystemDeliveryForm({ boxes, box, entry, execute, onSubmitted, pending, 
     return {
       execute, biz_id: newBizId(), biz_type: 'system_delivery', task_type: 'system_delivery',
       task_name: name, task_content: requirement, box_id: box.box_id, box_task: entry.task_type,
-      payload: { name, requirement, template, goal, customize, ...(baseId && { base_id: baseId }) },
+      payload: {
+        name, requirement, template, goal, customize,
+        ...(baseId && { base_id: baseId }),
+        ...(selected && { profile: selected.id }),
+      },
     }
   }
 
@@ -326,12 +339,16 @@ function SystemDeliveryForm({ boxes, box, entry, execute, onSubmitted, pending, 
         setPending(true)
         const result = await post<PlanCheck>(api.tasks + '/check', body)
         if (!result.valid || !result.items?.length) throw new Error('未生成交付计划，请检查需求和流程权限。')
-        setChecked({ body, items: result.items })
+        if (updating && !result.changes?.preview_sha256) throw new Error('未返回增量变更清单，请检查服务版本。')
+        setChecked({ body, items: result.items, changes: result.changes })
         return
       }
-      // Submit exactly the checked request and reuse its key after a failed response.
+      // Bind updates to the preview and reuse the checked key after a failed response.
       setPending(true)
-      const { body } = preview
+      const { body: checkedBody, changes } = preview
+      const body = changes ? {
+        ...checkedBody, payload: { ...checkedBody.payload, preview_sha256: changes.preview_sha256 },
+      } : checkedBody
       const data = await post<Submission>(api.tasks, body, body.biz_id)
       if (!data.task_id) throw new Error('未返回需求编号，请先核对需求记录。')
       // Show the last executed step, including a failed check or the final archive inspection.
@@ -354,40 +371,55 @@ function SystemDeliveryForm({ boxes, box, entry, execute, onSubmitted, pending, 
   return (
     <form ref={formRef} onSubmit={submit}>
       <fieldset className="delivery-fields" disabled={pending} onChange={() => { setChecked(undefined); setError('') }}>
-        <label>系统名称
-          <input name="name" autoFocus required maxLength={80} placeholder="例如，项目档案管理系统" />
+        <label>{updating ? '本次需求名称' : '系统名称'}
+          <input name="name" autoFocus required maxLength={80} placeholder="例如，订单管理系统"
+            value={title ?? selected?.name ?? ''} onChange={e => setTitle(e.target.value)} />
         </label>
         <div className="composer-fields">
           <label>系统模板
-            <select value={template} onChange={e => setTemplate(e.target.value)}>
+            <select value={template} onChange={e => { setTemplate(e.target.value); setProfile(''); setBase('') }}>
               {systemTemplates.map(([id, title]) => <option key={id} value={id}>{title}</option>)}
             </select>
           </label>
           <label>交付目标
             <select value={goal} onChange={e => setGoal(e.target.value)}>
-              <option value="generate" disabled={customize}>仅生成工程</option>
+              <option value="generate" disabled={customize || updating}>仅生成工程</option>
               <option value="verify">生成并验证</option>
               <option value="release">验证并生成本地发布包</option>
             </select>
           </label>
         </div>
+        {canSelectProfile && <label>业务项目
+          <select value={profile} onChange={e => { setProfile(e.target.value); setBase('') }}>
+            <option value="">模板默认</option>
+            {systemProfiles.map(p => <option key={p.id} value={p.id}>{p.name}（{p.edition}）</option>)}
+          </select>
+        </label>}
+        {selected && <small>{selected.scope}</small>}
         <small>{goal === 'generate' ? '仅生成模板工程，不运行构建或验收。'
           : template === 'basic_system' ? '验证前后端构建、数据库持久化和浏览器端到端流程。'
             : '验证后端架构、接口契约和前端构建，不含端到端业务验收。'}
           {goal === 'release' && '源码包仅在本地归档并巡检，不部署到生产环境。'}</small>
         <label>业务需求
-          <textarea name="requirement" required maxLength={4000} rows={4} placeholder="描述使用者、业务流程和验收标准" />
+          <textarea name="requirement" required maxLength={4000} rows={4} placeholder="描述使用者、业务流程和验收标准"
+            value={description ?? selected?.requirement ?? ''} onChange={e => setDescription(e.target.value)} />
         </label>
         <label className="delivery-customize">
-          <input type="checkbox" checked={customize} disabled={goal === 'generate'}
-            onChange={e => setCustomize(e.target.checked)} />
+          <input type="checkbox" checked={customize} disabled={goal === 'generate' || updating}
+            onChange={e => { setCustomize(e.target.checked); setBase('') }} />
           使用 Coding Agent 定制功能
         </label>
-        {customize ? <>
+        {(customize || canUpdate) ? <>
           <label>已有工程编号（选填）
-            <input name="base_id" spellCheck={false} placeholder="填写 32 位工程编号，留空新建" />
+            <input name="base_id" value={base} spellCheck={false} placeholder="填写 32 位工程编号，留空新建"
+              onChange={e => {
+                setBase(e.target.value)
+                if (customize) setProfile('')
+                if (canUpdate && e.target.value.trim() && goal === 'generate') setGoal('verify')
+              }} />
           </label>
-          <small>请选用原工程的模板。定制会生成独立副本，保留原工程。</small>
+          <small>{customize ? '请选用原工程的模板。定制会生成独立副本，保留原工程。'
+            : '留空新建经营版。填写编号后按经营版清单增量更新副本，保留原系统名称和包名，验收后获得新工程编号。'}</small>
         </> : <small>默认按模板生成，需求中的个性化功能需开启定制并完成验证。</small>}
       </fieldset>
       {preview && <section className="delivery-plan" aria-live="polite">
@@ -396,6 +428,11 @@ function SystemDeliveryForm({ boxes, box, entry, execute, onSubmitted, pending, 
           const target = boxes.find(b => b.box_id === step.box_id)
           return <li key={step.item_key}>{target ? boxName(target) : step.item_key}</li>
         })}</ol>
+        {preview.changes && <details>
+          <summary>增量变更 · 新增 {preview.changes.created.length} 个文件，修改 {preview.changes.updated.length} 个文件</summary>
+          {preview.changes.created.map(name => <code key={name}>新增 {name}</code>)}
+          {preview.changes.updated.map(name => <code key={name}>修改 {name}</code>)}
+        </details>}
         {pending && execute && <small>正在执行交付计划，构建可能需要几分钟。</small>}
       </section>}
       {error && <div role="alert"><CircleAlert size={16} />{error}</div>}

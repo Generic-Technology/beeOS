@@ -115,15 +115,19 @@ class AccessService:
         for item in request.items if plan else [request]:
             if item.box_id.strip() not in self.catalog.registry:
                 raise AccessError(400, "invalid_target", "任务目标不可用")
+        changes = None
         if spec is not None:
             try:
-                spec.preflight(tenant)
+                changes = spec.preflight(tenant, preview=action == "check_intake")
             except ValueError as error:
                 raise AccessError(400, "invalid_request", str(error)) from None
         fields = request.model_dump()
         fields["biz_source"] = self.actor.source
         if action == "check_intake":
-            return self.runtime.check_intake(**fields)
+            plan = self.runtime.check_intake(**fields)
+            if changes is not None:
+                plan["changes"] = changes
+            return plan
         if execute:
             self.actor.require("execute_order")
         if self.actor.role != "legacy":

@@ -14,14 +14,38 @@
 
 本地发布只生成源码包，巡检核对文件名、内容摘要和压缩包完整性。包内没有构建缓存。流程不执行 Git 推送、远程部署或线上服务探测。
 
+## AI 工厂经营管理系统
+
+后续项目统一从 iBuild 发起交付。项目一的[交付范围与业务验收](../docs/factory-ai-delivery.md)按阶段区分工程验收、数据核对与客户验收。
+
+新建时选择「基础系统」，再选择「业务项目」。工作台自动填写空白的系统名称和业务需求，可以继续编辑。选择「模板默认」或省略 `payload.profile` 时使用模板自带的示例清单。
+
+| 业务项目 | `payload.profile` | 交付范围 |
+|---|---|---|
+| AI 工厂经营管理系统（基础版） | `factory-base` | 客户、供应商和产品三个基础资料模块，产品可关联主供应商 |
+| AI 工厂经营管理系统（经营版） | `factory-ai-system` | 基础资料、新品开发、客户跟进、经营驾驶舱、订单跟单与审批、预警、采购建议、岗位问答和复购分析 |
+
+经营版支持只读导入授权的 CSV 和 Excel 文件，不直连宏图 ERP，不回写原始业务系统。岗位问答默认按规则回答，模型服务由管理员配置。实际交付还需用经授权数据核对业务口径、权限和预警结果。
+
+新建经营版时留空已有工程编号，选择「验证并生成本地发布包」并保持定制关闭，即可预览需求规划、系统生成、构建验收、本地发布、发布包巡检五步。新建工程采用选定清单的应用版本。服务端从可信 SystemScaffold 0.4.0 安装的 `examples/factory-base.json` 或 `examples/factory-ai-system.json` 读取清单，只接受登记的项目标识。文件缺失、符号链接、项目或必需资源不匹配会导致预检失败。
+
+### 从基础版增量升级
+
+1. 在基础版交付结果中复制工程编号。编号须属于当前账号和组织，且工程保留原始 `system.manifest.json` 和 `scaffold.lock.json`。
+2. 新提交一条需求，选择「基础系统」和「AI 工厂经营管理系统（经营版）」，填写已有工程编号。增量更新与 Coding Agent 定制互斥，交付目标可选「生成并验证」或「验证并生成本地发布包」。
+3. 点「预览交付计划」，展开「增量变更」核对新增和修改的文件。服务端校验归属和源码摘要后，在临时副本运行 `--update --dry-run`，不写入原工程或建立交付记录。
+4. 确认后按需求规划、已有系统分析、系统生成、构建验收、本地发布、发布包巡检执行。仅验证时省去最后两步。服务端在独立副本上应用清单，保留旧系统的标识、名称、应用版本与包名。工作台核对变更后为本次交付提供新工程编号。原源码、历史迁移及旧发布包保持不变。
+
+工作台用原工程内容、目标清单、生成器与扩展源码和文件变更列表计算预览摘要。确认时如果摘要不符、托管文件被手改或迁移版本冲突，则停止交付。应重新核对已有工程和清单后再预览。此操作只生成和验证源码，不会对线上数据库执行迁移。
+
 ## 本地配置
 
 按[快速启动](../README.md)准备 BeeOS 和开发数据库。在启动 API 或工作台前配置服务进程环境。
 
-- 将独立的 SystemScaffold 安装在与 BeeOS 仓库同级的目录，或将 `BEEOS_SCAFFOLD_ROOT` 指向可信安装的绝对路径。安装 wheel 时请显式配置此路径。保持模板及脚本只读，使用固定版本。已验证 0.2.0 和本地 0.3.0 模板。
+- 将独立的 SystemScaffold 安装在与 BeeOS 仓库同级的目录，或将 `BEEOS_SCAFFOLD_ROOT` 指向可信安装的绝对路径。安装 wheel 时请显式配置此路径。保持模板及脚本只读，使用固定版本。项目一已通过 0.4.0 的本地五步交付验收。旧工程验收需保留匹配的脚手架版本，0.3.0 工程不能直接交给 0.4.0 验收。
 - 按对应版本的 SystemScaffold 说明安装依赖。完整验收需要 Python、JDK 21、Maven 3.9.1+、Node.js 22.12+、npm、PostgreSQL 服务端工具和 Playwright Chromium。用非 root 账号运行。首次构建须可获取 Maven 和 npm 依赖或备好缓存。
 - `BEEOS_DELIVERY_ROOT` 默认为 `~/.local/share/beeos/deliveries`。用服务账号专属的持久化目录，放在代码和静态资源目录之外。结构为 `<身份摘要>/<工程编号>/source`，发布包为同级的 `release.zip`。多进程须共享该目录。备份与清理需同时考虑数据库、工程和压缩包。删除文件后历史报告依然存在，下载或再次迭代将失败。
-- 企业账号需要授权整条计划涉及的盒子。基础生成需要 `requirement_box` 和 `system_scaffold_box`，验收增加 `verification_box`，发布再增加 `deployment_box` 和 `inspection_box`。定制需要 `development_box`。基于已有工程的定制用 `system_analysis_box` 代替生成步骤。
+- 企业账号需要授权整条计划涉及的盒子。基础生成需要 `requirement_box` 和 `system_scaffold_box`，验收增加 `verification_box`，发布再增加 `deployment_box` 和 `inspection_box`。增量更新在生成前增加 `system_analysis_box`。定制需要 `development_box`。基于已有工程的定制用 `system_analysis_box` 代替生成步骤。
 - 预检会核对授权、模板、Node 和脚本路径，以及定制配置和已有工程。实际工具链能否完成构建，以执行结果为准。提交默认同步执行，构建可能持续几分钟。生成限时 60 秒，每轮验证限时 900 秒。使用代理时相应设置超时，连接中断后用原请求和幂等键核对进度。
 
 ## 计划与交接
@@ -47,18 +71,23 @@
   "biz_type": "system_delivery",
   "biz_id": "delivery-demo-001",
   "task_type": "system_delivery",
-  "task_name": "订单管理",
-  "task_content": "生成基础系统并验证数据持久化",
+  "task_name": "AI 工厂经营管理系统",
+  "task_content": "生成工厂经营版并验证订单跟单和经营驾驶舱。",
   "box_id": "requirement_box",
   "box_task": "plan_system",
   "payload": {
-    "name": "订单管理",
-    "requirement": "生成基础系统并验证数据持久化",
+    "name": "AI 工厂经营管理系统",
+    "requirement": "生成工厂经营版并验证订单跟单和经营驾驶舱。",
     "template": "basic_system",
+    "profile": "factory-ai-system",
     "goal": "release",
     "customize": false
   }
 }
 ```
 
-开启定制时将 `customize` 设为 `true`，选择 `verify` 或 `release`，可在 `payload` 中传入已有工程编号 `base_id`。按返回的任务子项和履约单编号查询 `GET /api/v1/orders/{order_id}/report`。巡检单报告的 `can_download_package` 为真时，可使用 `GET /api/v1/orders/{order_id}/package` 核对文件名、长度和 SHA-256，追加 `?download=1` 下载。下载时再次核验提交人及文件摘要。
+增量更新时在上例的 `payload` 中增加 `base_id`，取值为原有的 32 位十六进制工程编号。预览响应的 `changes.created` 和 `changes.updated` 分别列出新增与修改的相对文件名。提交时把 `changes.preview_sha256` 回填到 `payload.preview_sha256` 以核对预览内容。客户端不得传递路径、命令或自定义清单。
+
+开启定制时将 `customize` 设为 `true`，选择 `verify` 或 `release`。基于已有工程定制时传入 `base_id` 并省略 `profile` 和 `preview_sha256`。
+
+按返回的任务子项和履约单编号查询 `GET /api/v1/orders/{order_id}/report`。巡检单报告的 `can_download_package` 为真时，可使用 `GET /api/v1/orders/{order_id}/package` 核对文件名、长度和 SHA-256，追加 `?download=1` 下载。下载时再次核验提交人及文件摘要。

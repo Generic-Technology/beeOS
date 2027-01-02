@@ -9,7 +9,7 @@ from core.contract import AcceptanceRule, ExceptionRule, FieldDef, SchemaDef
 from runtime.plugins.queen import EXTENSION_ESCALATE, QUEEN_ESCALATION_PLUGIN
 
 from .plan import STEPS, task_type
-from .scaffold import TEMPLATES
+from .scaffold import PROFILES, TEMPLATES
 
 
 def strings(name, required=True):
@@ -25,9 +25,17 @@ REQUEST = [
     FieldDef(name="name", type="string", description="系统名称"),
     FieldDef(name="requirement", type="string", description="业务需求"),
     FieldDef(name="template", type="enum", values=list(TEMPLATES)),
+    FieldDef(
+        name="profile",
+        type="enum",
+        values=list(PROFILES),
+        required=False,
+        description="基础系统的业务项目清单",
+    ),
     FieldDef(name="goal", type="enum", values=["generate", "verify", "release"]),
     FieldDef(name="customize", type="boolean", required=False),
     FieldDef(name="base_id", type="string", required=False),
+    FieldDef(name="preview_sha256", type="string", required=False),
     FieldDef(
         name="tenant",
         type="string",

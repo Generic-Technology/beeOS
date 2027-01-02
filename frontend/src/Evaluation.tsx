@@ -4,7 +4,7 @@ import { Badge, Empty, itemStateText, taskStates } from './Panels'
 import { boxName, dateTime, tone, type OrderReport, type Box, type Task, type TaskItem } from './types'
 import { deliveries, deliveryVerdict, requirementVerdict, verdicts, type Verdict } from './acceptance'
 import { api, post } from './api'
-import { systemTemplates } from './delivery'
+import { systemProfiles, systemTemplates } from './delivery'
 import './delivery.css'
 
 const terms:Record<string,string> = {
@@ -72,6 +72,8 @@ function DeliveryOutcome({order}:{order:OrderReport}) {
   const downloadable = order.can_download_package === true && stage === 'inspection' && ok === true &&
     typeof archive_sha256 === 'string' && archive_sha256.trim()
   const template = systemTemplates.find(([id]) => id === data.template)?.[1]
+  const project = systemProfiles.find(p => p.id === data.profile)
+  const profile = project && project.name + '（' + project.edition + '）'
   const files = Array.isArray(changed_files) ? changed_files.filter(f => typeof f === 'string') : []
   const checks = scope === 'basic_e2e' ? '端到端验证' : scope === 'template_build' ? '模板构建与契约测试' : ''
   async function copyId() {
@@ -87,7 +89,7 @@ function DeliveryOutcome({order}:{order:OrderReport}) {
     <strong>系统交付结果</strong>
     {typeof summary === 'string' && <span>{summary}</span>}
     {(template || checks || typeof attempts === 'number') &&
-      <small>{[template, checks, typeof attempts === 'number' && '定制尝试 ' + attempts + ' 次'].filter(Boolean).join(' · ')}</small>}
+      <small>{[template, profile, checks, typeof attempts === 'number' && '定制尝试 ' + attempts + ' 次'].filter(Boolean).join(' · ')}</small>}
     {files.length > 0 && <details>
       <summary>变更文件 · {files.length}</summary>
       {files.map((file,i) => <code key={i}>{file}</code>)}

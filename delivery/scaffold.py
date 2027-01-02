@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -10,9 +11,19 @@ import signal
 import subprocess
 from contextlib import suppress
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, TemporaryFile
+
+from .tree import snapshot
 
 TEMPLATES = ("basic_system", "crm", "wms")
+# 客户端只传项目标识。文件名和必需的资源由服务端决定，允许清单增加资源。
+PROFILES = {
+    "factory-base": ("factory-base.json", {"customer", "supplier", "product"}),
+    "factory-ai-system": (
+        "factory-ai-system.json",
+        {"customer", "supplier", "product", "design", "followup"},
+    ),
+}
 _DEFAULT_ROOT = Path(__file__).resolve().parents[2] / "SystemScaffold"
 _BUILD_ENV = ("PATH", "HOME", "LANG", "JAVA_HOME", "TMPDIR", "PLAYWRIGHT_BROWSERS_PATH")
 
@@ -52,20 +63,46 @@ def _manifest(path: Path) -> dict:
     raise RuntimeError("系统清单缺失或格式无效")
 
 
-def _template(template: str) -> tuple[Path, dict]:
+def _template(template: str, profile: str | None = None) -> tuple[Path, dict]:
     if template not in TEMPLATES:
         raise ValueError("不支持的系统模板")
+    if profile is not None and (
+        not isinstance(profile, str)
+        or profile not in PROFILES
+        or template != "basic_system"
+    ):
+        raise ValueError("业务项目清单无效或与系统模板不匹配")
     root = _root()
-    spec = _manifest(root / "templates" / template / "system.manifest.example.json")
+    if profile is None:
+        spec = _manifest(root / "templates" / template / "system.manifest.example.json")
+    else:
+        filename, required = PROFILES[profile]
+        examples = root / "examples"
+        if examples.is_symlink():
+            raise RuntimeError("业务项目清单目录不能是符号链接")
+        spec = _manifest(examples / filename)
+        resources = spec.get("resources")
+        if (
+            spec.get("id") != profile
+            or (profile == "factory-ai-system" and spec.get("factory") is not True)
+            or not isinstance(resources, list)
+            or not all(
+                isinstance(r, dict) and isinstance(r.get("id"), str) for r in resources
+            )
+            or not required.issubset({r["id"] for r in resources})
+        ):
+            raise RuntimeError("业务项目清单与选定项目或必需模块不匹配")
     if spec["template"].get("id") != template:
         raise RuntimeError("示例清单与选定模板不一致")
     return root, spec
 
 
-def ensure_configured(template: str, *, verify: bool) -> None:
+def ensure_configured(
+    template: str, *, verify: bool, profile: str | None = None
+) -> None:
     """只读预检，不执行 Node 或构建命令。"""
     try:
-        root, _ = _template(template)
+        root, _ = _template(template, profile)
     except RuntimeError as error:
         raise ValueError(str(error)) from None
     scripts = ["generate-system.mjs"]
@@ -78,7 +115,9 @@ def ensure_configured(template: str, *, verify: bool) -> None:
         raise ValueError("未找到 Node.js，请检查 PATH")
 
 
-def _run(root: Path, script: str, *args: str | Path, timeout: int) -> None:
+def _run(
+    root: Path, script: str, *args: str | Path, timeout: int, stdout=subprocess.DEVNULL
+) -> None:
     command = root / "scripts" / script
     if not command.is_file():
         raise RuntimeError(f"SystemScaffold 缺少 {script}，请核对安装版本")
@@ -89,7 +128,7 @@ def _run(root: Path, script: str, *args: str | Path, timeout: int) -> None:
             cwd=root,
             env={key: os.environ[key] for key in _BUILD_ENV if key in os.environ},
             stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
+            stdout=stdout,
             stderr=subprocess.DEVNULL,
             start_new_session=True,
         ) as proc:
@@ -116,7 +155,14 @@ def _run(root: Path, script: str, *args: str | Path, timeout: int) -> None:
         )
 
 
-def generate(target: Path, *, name: str, template: str, project_id: str) -> dict:
+def generate(
+    target: Path,
+    *,
+    name: str,
+    template: str,
+    project_id: str,
+    profile: str | None = None,
+) -> dict:
     """只从受信模板取得模块、版本和能力。项目标识同时区分工程、包名及 Maven 坐标。"""
     name = validate_name(name)
     if not isinstance(project_id, str) or not re.fullmatch(
@@ -124,7 +170,7 @@ def generate(target: Path, *, name: str, template: str, project_id: str) -> dict
     ):
         raise ValueError("无效的系统工程编号")
     project_id = project_id.lower()
-    root, spec = _template(template)
+    root, spec = _template(template, profile)
     key = f"app-{project_id}"
     spec.update(
         id=key, name=name, package={"name": key, "group": f"com.ibuild.p{project_id}"}
@@ -145,6 +191,93 @@ def generate(target: Path, *, name: str, template: str, project_id: str) -> dict
     if actual != {**spec, "$schema": "./docs/system-manifest.schema.json"}:
         raise RuntimeError("生成的系统清单与请求不一致")
     return actual
+
+
+def _generator_inputs(root: Path) -> dict:
+    # --dry-run 只列文件名，同名文件的内容也可能随生成器和工厂扩展变化。
+    return {
+        name: snapshot(root / name)
+        for name in (
+            "scripts",
+            "catalog",
+            "templates/basic_system/scripts",
+            "extensions/factory",
+        )
+        if (root / name).exists()
+    }
+
+
+def update(
+    target: Path, *, profile: str, dry_run: bool, preview_sha256: str | None = None
+) -> dict:
+    """只在已核对来源的副本执行。保留原工程身份，由登记清单提供业务能力。"""
+    if profile != "factory-ai-system":
+        raise ValueError("请选择 AI 工厂经营版进行增量更新")
+    root, spec = _template("basic_system", profile)
+    inputs = _generator_inputs(root)
+    before = snapshot(target)
+    original = _manifest(target / "system.manifest.json")
+    if (
+        "scaffold.lock.json" not in before
+        or original["template"] != spec["template"]
+        or original.get("scaffold_version") != spec.get("scaffold_version")
+        or not all(k in original for k in ("id", "name", "version", "package"))
+    ):
+        raise ValueError("已有工程缺少增量生成记录或脚手架版本不匹配")
+    for key in ("id", "name", "version", "package"):
+        spec[key] = original[key]
+    with TemporaryDirectory(prefix="ibuild-update-") as temp, TemporaryFile() as output:
+        manifest = Path(temp) / "request.json"
+        manifest.write_text(json.dumps(spec, ensure_ascii=False), encoding="utf-8")
+        _run(
+            root,
+            "generate-system.mjs",
+            "--manifest",
+            manifest,
+            "--update",
+            target.absolute(),
+            *(["--dry-run"] if dry_run else []),
+            timeout=60,
+            stdout=output,
+        )
+        output.seek(0)
+        try:
+            changes = json.loads(output.read(2 * 1024 * 1024))
+        except (ValueError, RecursionError):
+            raise RuntimeError("增量生成未返回有效的变更清单") from None
+    if not isinstance(changes, dict) or set(changes) != {"created", "updated"}:
+        raise RuntimeError("增量变更清单格式无效")
+    for names in changes.values():
+        if not isinstance(names, list) or any(
+            not isinstance(name, str)
+            or not name.isprintable()
+            or "\\" in name
+            or ":" in name
+            or any(p in ("", ".", "..") for p in name.split("/"))
+            for name in names
+        ):
+            raise RuntimeError("增量变更清单含无效文件名")
+        names.sort()
+    after = snapshot(target)
+    if dry_run:
+        if after != before:
+            raise RuntimeError("预览期间工程副本发生变化")
+    elif (
+        _manifest(target / "system.manifest.json")
+        != {**spec, "$schema": "./docs/system-manifest.schema.json"}
+        or not before.keys() <= after.keys()
+        or changes["created"] != sorted(after.keys() - before.keys())
+        or changes["updated"] != sorted(k for k in before if before[k] != after[k])
+    ):
+        raise RuntimeError("增量生成的源码与变更清单不符")
+    if inputs != _generator_inputs(root):
+        raise ValueError("生成器或扩展在执行期间发生变化，请重新预览增量变更")
+    checksum = hashlib.sha256(
+        json.dumps([before, spec, inputs, changes], sort_keys=True).encode()
+    ).hexdigest()
+    if preview_sha256 and checksum != preview_sha256:
+        raise ValueError("工程、业务清单或生成器已变化，请重新预览增量变更")
+    return {**changes, "preview_sha256": checksum}
 
 
 def _missing_artifacts(target: Path) -> str:
@@ -193,9 +326,10 @@ def verify(target: Path) -> dict:
             str(error) if isinstance(error, RuntimeError) else "无法读取系统构建产物"
         )
         return {"ok": False, "scope": scope, "summary": message}
-    summary = (
-        "基础系统前后端构建、数据库持久化及浏览器端到端验收通过"
-        if basic
-        else f"{template.upper()} 后端架构与契约测试、静态前端构建通过，未执行端到端业务验收"
-    )
+    if basic and spec.get("factory") is True:
+        summary = "工厂经营版通过隔离环境验收，覆盖数据导入与回滚、缺料预警、跟单审批、问答证据与权限隔离、重启持久化及浏览器操作"
+    elif basic:
+        summary = "基础系统前后端构建、数据库持久化及浏览器端到端验收通过"
+    else:
+        summary = f"{template.upper()} 后端架构与契约测试、静态前端构建通过，未执行端到端业务验收"
     return {"ok": True, "scope": scope, "summary": summary}
