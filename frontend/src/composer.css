@@ -192,6 +192,59 @@
   align-items: start;
 }
 
+.bee-composer .delivery-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.bee-composer .delivery-fields .composer-fields {
+  margin-top: 0;
+}
+
+.bee-composer .delivery-fields small {
+  margin-top: -6px;
+}
+
+.bee-composer .delivery-customize {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.bee-composer .delivery-customize input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--brand);
+}
+
+.bee-composer .delivery-plan {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border-radius: 6px;
+  background: #f1f9f7;
+  color: #08695f;
+  font-size: 13px;
+}
+
+.bee-composer .delivery-plan ol {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style-position: inside;
+  color: #344d54;
+  overflow-wrap: anywhere;
+}
+
+.bee-composer .delivery-plan li::marker {
+  color: var(--brand);
+  font-weight: 600;
+}
+
 .bee-composer [role="alert"] {
   padding: 10px 12px;
   border-radius: 6px;

@@ -1,0 +1,46 @@
+.delivery-outcome {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  margin: 14px 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 13px;
+}
+
+.delivery-outcome summary {
+  cursor: pointer;
+  color: var(--brand);
+}
+
+.delivery-outcome code {
+  display: block;
+  margin-top: 3px;
+  font-size: 12px;
+  user-select: all;
+}
+
+.delivery-id, .delivery-id button {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.delivery-id {
+  justify-content: space-between;
+  border-top: 1px solid var(--line);
+  padding-top: 6px;
+}
+
+.delivery-id button {
+  color: var(--brand);
+  font-size: 12px;
+  min-height: 24px;
+  flex: none;
+}
+
+.delivery-outcome a {
+  color: var(--brand);
+  text-decoration: none;
+}

@@ -60,7 +60,7 @@ BUILD_DIR="$(mktemp -d)"
 trap 'rm -rf "$BUILD_DIR"' EXIT
 TARBALL="$BUILD_DIR/release.tar.gz"
 git archive --format=tar --output="$BUILD_DIR/release.tar" "$COMMIT"
-tar -xf "$BUILD_DIR/release.tar" -C "$BUILD_DIR" frontend boxes runtime core bootstrap.py
+tar -xf "$BUILD_DIR/release.tar" -C "$BUILD_DIR" frontend boxes delivery runtime core bootstrap.py
 LOCAL_PY="$(command -v python3)"
 [ -x .venv/bin/python ] && LOCAL_PY="$PWD/.venv/bin/python"
 LOCAL_BOXES="$(cd "$BUILD_DIR" && "$LOCAL_PY" -c '

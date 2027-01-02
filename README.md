@@ -47,7 +47,7 @@ BEEOS_TRUSTED_LOCAL=1 python -m kanban.web
 
 如使用更高版本 Python，请将 `python3.11` 替换为对应解释器命令。
 `BEEOS_TRUSTED_LOCAL=1` 仅供本机回环地址上的独立开发服务使用。共享部署请使用企业账号登录。已有开发库时跳过 `createdb`，按实际连接串设置 `BEEOS_DATABASE_URL`。
-打开 [iBuild 工作台](http://localhost:8765) 查看业务需求、交付流程和验收结果。新安装默认没有启用的业务盒子，需求交付流程和 Agent 列表为空。按[业务场景](#业务场景)接入盒子后，可在 [BeeOS Workshop 体检台](http://localhost:8765/workshop) 检查声明。
+打开 [iBuild 工作台](http://localhost:8765) 查看业务需求、交付流程和验收结果。默认启用[系统交付流程](delivery/README.md)，生成与验收需要单独安装 SystemScaffold。按[业务场景](#业务场景)接入其他盒子后，可在 [BeeOS Workshop 体检台](http://localhost:8765/workshop) 检查声明。
 Python 服务直接托管两个页面的构建产物。缺少构建产物时，对应页面返回 HTTP 503 并提示构建，JSON API 仍可使用。开发与浏览器测试见[工作台说明](kanban/README.md)。
 停止服务使用 `Ctrl+C`。端口被占用时可用 `python -m kanban.web --port 8766`。
 
@@ -225,6 +225,13 @@ Python 测试验证服务与数据契约，Playwright 测试使用构建后的�
 
   | 目录 | box_id | 判据 | 例外 | 状态 |
   |---|---|---|---|---|
+  | [`requirement/`](boxes/requirement/) | `requirement_box` | 1 | 1 | live |
+  | [`system_analysis/`](boxes/system_analysis/) | `system_analysis_box` | 1 | 1 | live |
+  | [`system_scaffold/`](boxes/system_scaffold/) | `system_scaffold_box` | 1 | 1 | live |
+  | [`development/`](boxes/development/) | `development_box` | 1 | 1 | live |
+  | [`verification/`](boxes/verification/) | `verification_box` | 1 | 1 | live |
+  | [`deployment/`](boxes/deployment/) | `deployment_box` | 1 | 1 | live |
+  | [`inspection/`](boxes/inspection/) | `inspection_box` | 1 | 1 | live |
 
   运行 `python scripts/new_box.py picking_box --apply` 可生成新盒子、写入 `boxes/enabled.py` 并更新上表和打包清单。需要外部集成时加 `--integrations`。
 

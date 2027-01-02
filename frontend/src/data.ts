@@ -112,11 +112,16 @@ export function project(data: Dashboard, route: Selection) {
     ? taskForOrder(candidates, referenced || { order_id: route.order }) : undefined
   const unresolved = !!(route.task_id || route.task) && !task
   const item = task?.items.find(i => i.task_item_id === route.item)
+  // The task projection is already in dependency order. A step may not have an order yet.
+  const planned = new Set(task?.items.map(i => i.beebox_id))
+  const catalog = new Map(data.box_stats.map(box => [box.box_id, box]))
   const boxes: Box[] = []
-  for (const box of data.box_stats) {
+  for (const id of new Set([...planned, ...catalog.keys()])) {
+    const box = catalog.get(id)
+    if (!box) continue
     if (item && item.beebox_id !== box.box_id) continue
     const sample = task && item ? latestOrder(task, item) : task?.boxes.find(b => b.box_id === box.box_id)
-    if (task && !sample && !item) continue
+    if (task && !sample && !planned.has(id)) continue
     // Within a requirement a missing order must not inherit another requirement's status.
     boxes.push({ ...box, order: sample ?? null, ...(task && !sample
       ? {last_order_status:null, last_order_acceptance_status:null} : {}) })

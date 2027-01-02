@@ -131,6 +131,7 @@ export type OrderReport = State & {
   artifact?: Record<string,unknown> | null
   artifact_view?: string | null
   artifact_truncated?: boolean
+  can_download_package?: boolean
   error_reason?: string | null
   error_kind?: string | null
   exception_count?: number

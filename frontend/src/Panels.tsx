@@ -186,7 +186,7 @@ export function Tasks({ tasks, hasTasks, search, filter, onFilter, active, boxes
               <div className="task-chain">
               {taskItems.map(item => {
                 const box = boxes.find(b => b.box_id === item.beebox_id)
-                const meta = [
+                const meta = item.item_desc || [
                   item.item_key,
                   item.item_type && item.item_type !== item.item_key ? item.item_type : '',
                   box ? boxName(box) : item.beebox_id,

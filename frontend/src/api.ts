@@ -19,7 +19,7 @@ export const api = {
     const suffix = query.toString()
     return '/api/v1/assets' + (suffix ? '?' + suffix : '')
   },
-  order: (id: string, action: 'report' | 'decision' | 'confirm-version' | 'execute') =>
+  order: (id: string, action: 'report' | 'decision' | 'confirm-version' | 'execute' | 'package') =>
     '/api/v1/orders/' + encodeURIComponent(id) + '/' + action,
 }
 

@@ -1,6 +1,6 @@
 """HTTP、命令行和 MCP 使用同一份动作目录。"""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass(frozen=True)
@@ -8,6 +8,12 @@ class Endpoint:
     method: str
     path: str
     permission: str
+
+
+@dataclass(frozen=True)
+class PackageDownload:
+    filename: str
+    content: bytes = field(repr=False)
 
 
 PREFIX = "/api/v1"
@@ -26,6 +32,7 @@ ENDPOINTS = {
     "cancel_task": Endpoint("POST", "/tasks/{task_id}/cancel", "cancel"),
     "get_order": Endpoint("GET", "/orders/{order_id}", "read"),
     "get_order_report": Endpoint("GET", "/orders/{order_id}/report", "read"),
+    "get_order_package": Endpoint("GET", "/orders/{order_id}/package", "read"),
     "execute_order": Endpoint("POST", "/orders/{order_id}/execute", "execute"),
     "submit_decision": Endpoint("POST", "/orders/{order_id}/decision", "decide"),
     "confirm_order_version": Endpoint(

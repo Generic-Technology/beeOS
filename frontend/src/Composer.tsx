@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { Camera, CircleAlert, FileImage, LoaderCircle, Send, Upload, X } from 'lucide-react'
+import { Camera, CircleAlert, FileImage, ListOrdered, LoaderCircle, Send, Upload, X } from 'lucide-react'
 import type { Box, OrderReport, TaskEntry } from './types'
 import { boxName } from './types'
 import { api, post } from './api'
+import { systemTemplates } from './delivery'
 import './composer.css'
 
 interface ComposerProps {
@@ -14,6 +15,15 @@ interface ComposerProps {
   onSubmitted: (order: Pick<OrderReport, 'task_id'|'order_id'|'box_id'>) => void
 }
 
+type FormProps = Pick<ComposerProps, 'onSubmitted' | 'onClose' | 'execute'> & {
+  box: Box; entry: TaskEntry; pending: boolean; setPending: (value: boolean) => void
+}
+
+type Submission = {
+  task_id: string
+  orders: { order_id: string; task_item_id?: string }[]
+  items?: { task_item_id: string; item_key: string }[]
+}
 type Field = TaskEntry['fields'][number]
 type ImageFile = { name: string; data: string }
 
@@ -105,9 +115,7 @@ function ExtraField({ field, value, onChange }: {
   )
 }
 
-function TaskForm({ box, entry, execute, onSubmitted, pending, setPending, onClose }: {
-  box: Box; entry: TaskEntry; pending: boolean; setPending: (value: boolean) => void
-} & Pick<ComposerProps, 'onSubmitted' | 'onClose' | 'execute'>) {
+function TaskForm({ box, entry, execute, onSubmitted, pending, setPending, onClose }: FormProps) {
   const media = entry.media_fields[0]
   const freeText = entry.accepts_free_text
   const fields = entry.fields.filter(f => !f.media)
@@ -202,9 +210,7 @@ function TaskForm({ box, entry, execute, onSubmitted, pending, setPending, onClo
       const body = JSON.stringify(task)
       if (attempt.current?.body !== body) attempt.current = { body, id: newBizId() }
       const { id } = attempt.current
-      const data = await post<{ task_id: string; orders: { order_id: string }[] }>(
-        api.tasks, { ...task, biz_id: id }, id,
-      )
+      const data = await post<Submission>(api.tasks, { ...task, biz_id: id }, id)
       if (!data.task_id) throw new Error('未返回需求编号，请先核对需求记录。')
       onSubmitted({ task_id: data.task_id, box_id: box.box_id, order_id: data.orders[0]?.order_id })
     } catch (err) {
@@ -280,16 +286,147 @@ function TaskForm({ box, entry, execute, onSubmitted, pending, setPending, onClo
   )
 }
 
+type PlanStep = { item_key: string; box_id: string; box_task: string; ready: boolean }
+type PlanCheck = { valid: boolean; items: PlanStep[] }
+
+function SystemDeliveryForm({ boxes, box, entry, execute, onSubmitted, pending, setPending, onClose }: FormProps & { boxes: Box[] }) {
+  const [template, setTemplate] = useState('basic_system')
+  const [goal, setGoal] = useState('verify')
+  const [customize, setCustomize] = useState(false)
+  const [error, setError] = useState('')
+  const [checked, setChecked] = useState<{ body: ReturnType<typeof request>; items: PlanStep[] }>()
+  const preview = checked?.body.execute === execute ? checked : undefined
+  const formRef = useRef<HTMLFormElement>(null)
+
+  useEffect(() => {
+    if (preview || error) formRef.current?.scrollIntoView({ block: 'end' })
+  }, [preview, error])
+
+  function request(form: HTMLFormElement) {
+    const fields = new FormData(form)
+    const name = String(fields.get('name') || '').trim()
+    const requirement = String(fields.get('requirement') || '').trim()
+    const baseId = String(fields.get('base_id') || '').trim().toLowerCase()
+    if (!name || !requirement) throw new Error('请填写系统名称和业务需求。')
+    if (baseId && !/^[0-9a-f]{32}$/.test(baseId)) throw new Error('已有工程编号应为 32 位十六进制字符。')
+    return {
+      execute, biz_id: newBizId(), biz_type: 'system_delivery', task_type: 'system_delivery',
+      task_name: name, task_content: requirement, box_id: box.box_id, box_task: entry.task_type,
+      payload: { name, requirement, template, goal, customize, ...(baseId && { base_id: baseId }) },
+    }
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (pending) return
+    setError('')
+    try {
+      if (!preview) {
+        const body = request(event.currentTarget)
+        setPending(true)
+        const result = await post<PlanCheck>(api.tasks + '/check', body)
+        if (!result.valid || !result.items?.length) throw new Error('未生成交付计划，请检查需求和流程权限。')
+        setChecked({ body, items: result.items })
+        return
+      }
+      // Submit exactly the checked request and reuse its key after a failed response.
+      setPending(true)
+      const { body } = preview
+      const data = await post<Submission>(api.tasks, body, body.biz_id)
+      if (!data.task_id) throw new Error('未返回需求编号，请先核对需求记录。')
+      // Show the last executed step, including a failed check or the final archive inspection.
+      for (const step of [...preview.items].reverse()) {
+        const item = data.items?.find(i => i.item_key === step.item_key)
+        const order = item && data.orders.find(o => o.task_item_id === item.task_item_id)
+        if (order) {
+          onSubmitted({ task_id: data.task_id, box_id: step.box_id, order_id: order.order_id })
+          return
+        }
+      }
+      onSubmitted({ task_id: data.task_id, box_id: body.box_id, order_id: data.orders[0]?.order_id })
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setPending(false)
+    }
+  }
+
+  return (
+    <form ref={formRef} onSubmit={submit}>
+      <fieldset className="delivery-fields" disabled={pending} onChange={() => { setChecked(undefined); setError('') }}>
+        <label>系统名称
+          <input name="name" autoFocus required maxLength={80} placeholder="例如，项目档案管理系统" />
+        </label>
+        <div className="composer-fields">
+          <label>系统模板
+            <select value={template} onChange={e => setTemplate(e.target.value)}>
+              {systemTemplates.map(([id, title]) => <option key={id} value={id}>{title}</option>)}
+            </select>
+          </label>
+          <label>交付目标
+            <select value={goal} onChange={e => setGoal(e.target.value)}>
+              <option value="generate" disabled={customize}>仅生成工程</option>
+              <option value="verify">生成并验证</option>
+              <option value="release">验证并生成本地发布包</option>
+            </select>
+          </label>
+        </div>
+        <small>{goal === 'generate' ? '仅生成模板工程，不运行构建或验收。'
+          : template === 'basic_system' ? '验证前后端构建、数据库持久化和浏览器端到端流程。'
+            : '验证后端架构、接口契约和前端构建，不含端到端业务验收。'}
+          {goal === 'release' && '源码包仅在本地归档并巡检，不部署到生产环境。'}</small>
+        <label>业务需求
+          <textarea name="requirement" required maxLength={4000} rows={4} placeholder="描述使用者、业务流程和验收标准" />
+        </label>
+        <label className="delivery-customize">
+          <input type="checkbox" checked={customize} disabled={goal === 'generate'}
+            onChange={e => setCustomize(e.target.checked)} />
+          使用 Coding Agent 定制功能
+        </label>
+        {customize ? <>
+          <label>已有工程编号（选填）
+            <input name="base_id" spellCheck={false} placeholder="填写 32 位工程编号，留空新建" />
+          </label>
+          <small>请选用原工程的模板。定制会生成独立副本，保留原工程。</small>
+        </> : <small>默认按模板生成，需求中的个性化功能需开启定制并完成验证。</small>}
+      </fieldset>
+      {preview && <section className="delivery-plan" aria-live="polite">
+        <strong>交付计划 · {preview.items.length} 步</strong>
+        <ol>{preview.items.map(step => {
+          const target = boxes.find(b => b.box_id === step.box_id)
+          return <li key={step.item_key}>{target ? boxName(target) : step.item_key}</li>
+        })}</ol>
+        {pending && execute && <small>正在执行交付计划，构建可能需要几分钟。</small>}
+      </section>}
+      {error && <div role="alert"><CircleAlert size={16} />{error}</div>}
+      <div className="composer-actions">
+        <button type="button" disabled={pending} onClick={onClose}>取消</button>
+        <button className="composer-primary" disabled={pending} type="submit">
+          {pending ? <LoaderCircle size={16} /> : preview ? <Send size={15} /> : <ListOrdered size={16} />}
+          {preview ? pending ? '提交中…' : '确认提交' : pending ? '预览中…' : '预览交付计划'}
+        </button>
+      </div>
+    </form>
+  )
+}
+
+const isPlanner = (entry: TaskEntry) => entry.task_type === 'plan_system'
+const hasPlanner = (box: Box) => box.task_entries.some(isPlanner)
+
 export default function Composer({ boxes, initialBox, execute, onClose, onSubmitted }: ComposerProps) {
-  const targets = boxes.filter(b => b.task_entries.length)
+  // Delivery workers only run as part of the plan returned by the task service.
+  const targets = boxes.map(b => ({
+    ...b, task_entries: b.task_entries.filter(t => !t.task_type.startsWith('delivery_')),
+  })).filter(b => b.task_entries.length)
   const [target, setTarget] = useState(() => targets.find(b => b.box_id === initialBox)?.box_id
+    ?? targets.find(hasPlanner)?.box_id
     ?? targets.find(b => b.task_entries.some(t => t.accepts_free_text))?.box_id ?? targets[0]?.box_id)
   const [task, setTask] = useState('')
   const [pending, setPending] = useState(false)
   const dialog = useRef<HTMLDialogElement>(null)
   const box = targets.find(b => b.box_id === target)
   const entry = box?.task_entries.find(t => t.task_type === task)
-    ?? box?.task_entries.find(t => t.accepts_free_text) ?? box?.task_entries[0]
+    ?? box?.task_entries.find(isPlanner) ?? box?.task_entries.find(t => t.accepts_free_text) ?? box?.task_entries[0]
 
   useEffect(() => {
     const el = dialog.current!
@@ -304,12 +441,12 @@ export default function Composer({ boxes, initialBox, execute, onClose, onSubmit
         <h2 id="composer-title">提交需求</h2>
         <button type="button" aria-label="关闭" title="关闭" disabled={pending} onClick={onClose}><X size={18} /></button>
       </div>
-      <label className="composer-target">
+      {targets.length > 0 && <label className="composer-target">
         <span>需求交付流程</span>
         <select disabled={pending} value={target} onChange={e => { setTarget(e.target.value); setTask('') }}>
-          {targets.map(b => <option key={b.box_id} value={b.box_id}>{boxName(b)}</option>)}
+          {targets.map(b => <option key={b.box_id} value={b.box_id}>{hasPlanner(b) ? '系统构建与迭代' : boxName(b)}</option>)}
         </select>
-      </label>
+      </label>}
       {box && entry ? <>
         {box.task_entries.length > 1 && <label className="composer-target">
           <span>需求类型</span>
@@ -317,11 +454,14 @@ export default function Composer({ boxes, initialBox, execute, onClose, onSubmit
             {box.task_entries.map(t => <option key={t.task_type}>{t.task_type}</option>)}
           </select>
         </label>}
-        <small className="composer-description">{entry.trigger.split('\n')[0]}</small>
+        {!isPlanner(entry) && <small className="composer-description">{entry.trigger.split('\n')[0]}</small>}
         {!execute && <small className="composer-description">当前权限仅可提交，履约单将等待执行。</small>}
-        <TaskForm execute={execute} key={box.box_id + ':' + entry.task_type} entry={entry} box={box}
-          onSubmitted={onSubmitted} pending={pending} setPending={setPending} onClose={onClose} />
-      </> : <p role="alert">没有可用的需求入口。</p>}
+        {isPlanner(entry)
+          ? <SystemDeliveryForm key={box.box_id} boxes={boxes} box={box} entry={entry} execute={execute}
+              onSubmitted={onSubmitted} pending={pending} setPending={setPending} onClose={onClose} />
+          : <TaskForm execute={execute} key={box.box_id + ':' + entry.task_type} entry={entry} box={box}
+              onSubmitted={onSubmitted} pending={pending} setPending={setPending} onClose={onClose} />}
+      </> : <p role="alert">当前账号没有可用的需求入口，请联系管理员开通。</p>}
     </dialog>
   )
 }

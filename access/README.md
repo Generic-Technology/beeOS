@@ -52,12 +52,15 @@
 | cancel_task | POST /api/v1/tasks/{id}/cancel | cancel |
 | get_order | GET /api/v1/orders/{id} | read |
 | get_order_report | GET /api/v1/orders/{id}/report | read |
+| get_order_package | GET /api/v1/orders/{id}/package | read，限工程本人 |
 | execute_order | POST /api/v1/orders/{id}/execute | execute |
 | submit_decision | POST /api/v1/orders/{id}/decision | decide |
 | confirm_order_version | POST /api/v1/orders/{id}/confirm-version | confirm_version |
 | open_refill_order | POST /api/v1/items/{id}/refill | refill |
 
-预检只验证投料。提交默认同步执行，只有 submit 权限时必须传 `execute=false`。所有 POST 请求使用 JSON 对象，体积上限 32 MiB。产物列表支持 `accepted_only=1`，默认最多返回 20 条，单次上限 200 条。查询、报告、产物、资产、指标和页面使用同一任务范围。资产接口首期从验收通过的履约结果生成只读投影，支持 `type`、`task_id`、`task_item_id`、`box_id`、`order_id` 和 `status` 筛选；没有稳定资产引用的历史产物会返回 `asset_ref: null`。
+[系统交付](../delivery/README.md)预检会校验计划中的所有盒子、工具配置和已有工程。巡检成功后，提交人可用巡检单编号查询源码包文件名、大小和 SHA-256，HTTP 追加 `?download=1` 下载 ZIP。
+
+预检不执行任务。提交默认同步执行，只有 submit 权限时必须传 `execute=false`。所有 POST 请求使用 JSON 对象，体积上限 32 MiB。产物列表支持 `accepted_only=1`，默认最多返回 20 条，单次上限 200 条。查询、报告、产物、资产、指标和页面使用同一任务范围。资产接口首期从验收通过的履约结果生成只读投影，支持 `type`、`task_id`、`task_item_id`、`box_id`、`order_id` 和 `status` 筛选；没有稳定资产引用的历史产物会返回 `asset_ref: null`。
 
 响应头 `X-Request-ID` 可关联服务端的结构化审计日志。日志记录组织、主体、操作、请求编号、状态码和适用的目标编号，不记录请求体和令牌。错误响应包含 code、error、request_id。400 表示请求或投料无效，401 表示未认证，403 表示操作未授权，404 表示资源不可见或不存在，409 表示状态或幂等冲突，503 表示服务暂不可用。客户端超时后按原键核对任务，避免换号后产生重复写入。
 

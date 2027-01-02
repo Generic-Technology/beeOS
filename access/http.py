@@ -18,7 +18,7 @@ from runtime.persistence.database import Database
 from runtime.service import to_jsonable
 
 from . import accounts, browser, sessions
-from .contract import ENDPOINTS, PREFIX, AccessError, not_found
+from .contract import ENDPOINTS, PREFIX, AccessError, PackageDownload, not_found
 from .identity import account_actor, authenticate, machine_actor
 from .service import AccessService
 
@@ -232,9 +232,12 @@ class AccessRequestHandler(BaseHTTPRequestHandler):
                         body=self._body() if self.command == "POST" else None,
                         idempotency_key=idem,
                     )
-            payload = json.dumps(
-                to_jsonable(result), ensure_ascii=False, allow_nan=False
-            ).encode()
+            if isinstance(result, PackageDownload):
+                payload = result.content
+            else:
+                payload = json.dumps(
+                    to_jsonable(result), ensure_ascii=False, allow_nan=False
+                ).encode()
         except Exception as exc:  # noqa: BLE001 - HTTP 边界统一隐藏服务异常
             error = translate(exc)
             status = error.status
@@ -261,7 +264,12 @@ class AccessRequestHandler(BaseHTTPRequestHandler):
             self.send_header("Set-Cookie", cookie)
         if status == 401:
             self.send_header("WWW-Authenticate", "Bearer")
-        self.send_header("Content-Type", "application/json; charset=utf-8")
+        if isinstance(result, PackageDownload):
+            self.send_header("Content-Type", "application/zip")
+            self.send_header("Content-Disposition", f'attachment; filename="{result.filename}"')
+            self.send_header("X-Content-Type-Options", "nosniff")
+        else:
+            self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(payload)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()

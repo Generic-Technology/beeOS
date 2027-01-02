@@ -1,11 +1,14 @@
 import { useState } from 'react'
-import { ArrowLeft, ChevronRight, Check, CircleCheck, CircleMinus, CircleX, ClipboardCheck, TriangleAlert, X } from 'lucide-react'
+import { ArrowLeft, ChevronRight, Check, CircleCheck, CircleMinus, CircleX, ClipboardCheck, Copy, Download, TriangleAlert, X } from 'lucide-react'
 import { Badge, Empty, itemStateText, taskStates } from './Panels'
 import { boxName, dateTime, tone, type OrderReport, type Box, type Task, type TaskItem } from './types'
 import { deliveries, deliveryVerdict, requirementVerdict, verdicts, type Verdict } from './acceptance'
 import { api, post } from './api'
+import { systemTemplates } from './delivery'
+import './delivery.css'
 
 const terms:Record<string,string> = {
+  ok:'本阶段交付成功',
   no_hallucination:'原文一致性',
   contract_compliance:'契约合规性',source_coverage:'原文覆盖率',trace_integrity:'溯源完整性',
   requirement_coverage:'需求覆盖率', reference_integrity:'引用完整性', requirement_count:'需求数量',
@@ -58,6 +61,51 @@ function Decision({order, refresh}:{order:OrderReport; refresh:()=>void}) {
     {execute && <button disabled={pending} className="action" onClick={()=>submit('execute')}>执行履约单</button>}
     {error && <p role="alert">{error}</p>}
   </div>
+}
+
+function DeliveryOutcome({order}:{order:OrderReport}) {
+  const [copy, setCopy] = useState('')
+  const data = order.artifact
+  if (order.artifact_view !== 'system_delivery' || !data || order.artifact_truncated) return null
+  const { summary, project_id, stage, ok, scope, changed_files, attempts, archive_sha256 } = data
+  const projectId = typeof project_id === 'string' ? project_id : ''
+  const downloadable = order.can_download_package === true && stage === 'inspection' && ok === true &&
+    typeof archive_sha256 === 'string' && archive_sha256.trim()
+  const template = systemTemplates.find(([id]) => id === data.template)?.[1]
+  const files = Array.isArray(changed_files) ? changed_files.filter(f => typeof f === 'string') : []
+  const checks = scope === 'basic_e2e' ? '端到端验证' : scope === 'template_build' ? '模板构建与契约测试' : ''
+  async function copyId() {
+    try {
+      await navigator.clipboard.writeText(projectId)
+      setCopy('已复制')
+    } catch {
+      setCopy('请手动复制工程编号')
+    }
+  }
+
+  return <section className="delivery-outcome" aria-label="系统交付结果">
+    <strong>系统交付结果</strong>
+    {typeof summary === 'string' && <span>{summary}</span>}
+    {(template || checks || typeof attempts === 'number') &&
+      <small>{[template, checks, typeof attempts === 'number' && '定制尝试 ' + attempts + ' 次'].filter(Boolean).join(' · ')}</small>}
+    {files.length > 0 && <details>
+      <summary>变更文件 · {files.length}</summary>
+      {files.map((file,i) => <code key={i}>{file}</code>)}
+    </details>}
+    {projectId && <div>
+      <div className="delivery-id">
+        <small>工程编号</small>
+        <small role="status">{copy}</small>
+        <button type="button" aria-label="复制工程编号" onClick={copyId}>
+          {copy === '已复制' ? <Check size={14}/> : <Copy size={14}/>}复制
+        </button>
+      </div>
+      <code>{projectId}</code>
+    </div>}
+    {downloadable && <a className="secondary" href={api.order(order.order_id,'package') + '?download=1'}>
+      <Download/>下载源码包
+    </a>}
+  </section>
 }
 
 function Results({order}:{order:OrderReport}) {
@@ -234,6 +282,7 @@ export default function Evaluation({tasks,filtered,task,item,box,order,loading,e
       {error && <Empty error text={error}/>}
       {order && <>
         <Decision key={order.waiting_reason} order={order} refresh={refresh}/>
+        <DeliveryOutcome order={order}/>
         <Results order={order}/>
         <div className="order-records">
           <details className="facts"><summary><ChevronRight size={16}/>交付详情</summary>

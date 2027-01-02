@@ -3,6 +3,8 @@
 from functools import cached_property
 from typing import Any
 
+from delivery import plan as delivery_plan
+from delivery import workspace
 from runtime.catalog import BoxCatalog
 from runtime.metrics import WINDOW
 from runtime.persistence.read_model import RuntimeReadModel
@@ -12,7 +14,7 @@ from runtime.service import to_jsonable
 from runtime.support.box_health import inspect_box
 
 from . import models
-from .contract import ENDPOINTS, AccessError, not_found
+from .contract import ENDPOINTS, AccessError, PackageDownload, not_found
 from .identity import Principal
 
 
@@ -84,9 +86,40 @@ class AccessService:
         plan = "items" in data
         model = models.TaskPlan if plan else models.DirectTask
         request = model.model_validate(data)
+        targets = (
+            {item.box_id.strip() for item in request.items}
+            if plan
+            else {request.box_id.strip()}
+        )
+        spec = None
+        if targets & delivery_plan.BOX_IDS:
+            # 工作区、前置步骤、执行版本和交接数据只能由服务端确定。
+            if (
+                plan
+                or request.box_id != "requirement_box"
+                or request.box_task != "plan_system"
+                or request.model_fields_set
+                - set(models.Task.model_fields)
+                - {"box_id", "box_task", "payload"}
+            ):
+                raise AccessError(
+                    400, "invalid_target", "请通过需求规划入口提交系统交付任务"
+                )
+            spec = delivery_plan.Request.model_validate(request.payload)
+            tenant = workspace.tenant_id(self.actor.owner)
+            request = models.TaskPlan(
+                **request.model_dump(include=set(models.Task.model_fields)),
+                items=spec.items(tenant),
+            )
+            plan = True
         for item in request.items if plan else [request]:
             if item.box_id.strip() not in self.catalog.registry:
                 raise AccessError(400, "invalid_target", "任务目标不可用")
+        if spec is not None:
+            try:
+                spec.preflight(tenant)
+            except ValueError as error:
+                raise AccessError(400, "invalid_request", str(error)) from None
         fields = request.model_dump()
         fields["biz_source"] = self.actor.source
         if action == "check_intake":
@@ -224,11 +257,39 @@ class AccessService:
             )
             return {"items": assets, "next_cursor": None}
 
-        if action == "get_order_report":
+        if action in {"get_order_report", "get_order_package"}:
             report = self.reader.get_order_record(key)
             if report is None:
                 raise not_found()
-            return self._actions(report)
+            artifact = report.get("artifact")
+            can_download = (
+                report.get("status") == "completed"
+                and report.get("acceptance_status") == "accepted"
+                and report.get("box_id") == "inspection_box"
+                and isinstance(artifact, dict)
+                and artifact.get("ok") is True
+                and artifact.get("stage") == "inspection"
+                and artifact.get("tenant") == workspace.tenant_id(self.actor.owner)
+            )
+            if action == "get_order_report":
+                if report.get("box_id") == "inspection_box":
+                    report["can_download_package"] = can_download
+                return self._actions(report)
+            if not can_download:
+                raise not_found()
+            # 即使有权查看全组织的履约单，也只能下载本人通过巡检的工程。
+            try:
+                content = workspace.package_bytes(artifact, self.actor.owner)
+            except (OSError, ValueError, KeyError, TypeError):
+                raise not_found() from None
+            filename = f"{artifact['project_id']}.zip"
+            if (query or {}).get("download") == "1":
+                return PackageDownload(filename, content)
+            return {
+                "filename": filename,
+                "archive_sha256": artifact["archive_sha256"],
+                "size": len(content),
+            }
         resource = {"tasks": "task", "orders": "order", "items": "item"}[
             path.split("/")[1]
         ]
