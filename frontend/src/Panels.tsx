@@ -37,7 +37,7 @@ export function itemStateText(status?: string | null) {
 export function AssetPicker({boxes,selected,task,item,select}: {
   boxes: Box[]; selected?: Box; task?: Task; item?: TaskItem; select:(boxId:string,orderId:string)=>void
 }) {
-  const [assetType,setAssetType] = useState<'system'|'document'|'data'>('document')
+  const [assetType,setAssetType] = useState<AssetView['asset_type']>('system')
   const [id,setId] = useState(selected?.box_id ?? boxes[0]?.box_id)
   const box = boxes.find(b=>b.box_id===id)
   const assets = useResource<{items: AssetView[]; next_cursor?: string | null}>(assetType === 'document' && !box ? undefined : api.assets({
@@ -105,8 +105,8 @@ export function AssetPicker({boxes,selected,task,item,select}: {
   return <>
     <div className="asset-types" role="tablist" aria-label="企业资产类型">
       <button role="tab" aria-selected={assetType==='system'} onClick={()=>setAssetType('system')}>系统资产</button>
-      <button role="tab" aria-selected={assetType==='document'} onClick={()=>setAssetType('document')}>文档资产</button>
       <button role="tab" aria-selected={assetType==='data'} onClick={()=>setAssetType('data')}>数据资产</button>
+      <button role="tab" aria-selected={assetType==='document'} onClick={()=>setAssetType('document')}>文档资产</button>
     </div>
     {assetType !== 'document' ? <div className="asset-type-empty">
       <strong>{assetLabel}资产</strong>

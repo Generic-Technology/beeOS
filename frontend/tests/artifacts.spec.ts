@@ -17,6 +17,7 @@ async function preview(page: Page, artifact_view: string, artifact: Record<strin
   }}))
   await page.goto('/?box=demo_box&order=fixture')
   await page.getByRole('button', { name: '企业资产' }).click()
+  await page.getByRole('tab', { name: '文档资产' }).click()
   await page.getByRole('button', { name: /示例资产/ }).click()
   return page.getByRole('dialog')
 }

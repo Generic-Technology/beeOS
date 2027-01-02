@@ -29,6 +29,12 @@ for (const [width, height] of [[1440, 900], [390, 844], [320, 720]]) {
     await expect(page.getByRole('heading', { name: '系统构建与迭代工作台' })).toBeVisible()
     if (width < 980) {
       await expect(page.locator('.mobile-nav').getByRole('button')).toHaveText(['业务需求管理', '业务需求交付', '业务需求验收'])
+    } else {
+      const headers = page.locator('.tasks, .fulfillment, .evaluation').locator('.panel-head')
+      await expect(headers).toHaveCount(3)
+      const borders = await headers.evaluateAll(nodes=>nodes.map(node=>getComputedStyle(node).borderBottom))
+      expect(borders[0]).toMatch(/^1px solid /)
+      expect(new Set(borders).size).toBe(1)
     }
     const canvas = page.locator('.topo-stage canvas')
     await expect(page.locator('.topo-box')).toHaveCount(ids.length)
@@ -78,6 +84,7 @@ test('empty registry leaves the workbench usable without a default flow or Agent
   await page.route('**/api/data', route=>route.fulfill({json:dashboard([],{
     agent_accesses:[{name:'旧配置',subject:'retired',source:'agent',boxes:['retired_box']}],
   })}))
+  await page.route('**/api/v1/assets**', route=>route.fulfill({json:{items:[]}}))
   await page.goto('/')
   await expect(page.getByRole('button',{name:'提交需求'})).toBeDisabled()
   await expect(page.getByRole('button',{name:/需求交付流程 0/})).toBeDisabled()
@@ -88,6 +95,12 @@ test('empty registry leaves the workbench usable without a default flow or Agent
   await expect(page.getByText(/调用记录/)).toHaveCount(0)
   await expect(page.locator('.agent-access-tile')).toHaveCount(0)
   await expect(page.getByRole('region',{name:'Agent'})).toContainText('暂无接入的 Agent')
-  await page.getByRole('button',{name:'企业资产'}).click()
+  const assets = page.getByRole('button',{name:'企业资产'})
+  await assets.click()
+  await expect(page.locator('.drawer')).toContainText('暂无已登记系统资产')
+  await page.getByRole('tab',{name:'文档资产'}).click()
   await expect(page.locator('.drawer')).toContainText('暂无文档资产')
+  await page.getByRole('button',{name:'关闭',exact:true}).click()
+  await assets.click()
+  await expect(page.getByRole('tab',{name:'系统资产'})).toHaveAttribute('aria-selected','true')
 })

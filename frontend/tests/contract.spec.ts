@@ -49,6 +49,7 @@ test('old artifacts use the manifest while unknown views keep the original JSON'
     } }))
     await page.goto('/?box=flow_box&order=' + id)
     await page.getByRole('button', { name: '企业资产' }).click()
+    await page.getByRole('tab', { name: '文档资产' }).click()
     await page.getByRole('button', { name: /流程资产/ }).click()
     const dialog = page.getByRole('dialog')
     if (view) {

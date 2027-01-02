@@ -65,6 +65,7 @@ time,.sync,.donut { font-variant-numeric: tabular-nums }
   border:1px solid var(--border); border-radius:8px; overflow:hidden; box-shadow:0 1px 3px #122d3c04;
 }
 .panel-head { flex:none; height:56px; padding:0 18px; gap:12px; justify-content:space-between }
+.workspace .panel-head { border-bottom:1px solid var(--line) }
 .panel-head h2 { gap:9px; font-size:16px; white-space:nowrap }
 .panel-head h2 svg { color:var(--brand); width:19px; height:19px; stroke-width:2 }
 .action,.secondary {
@@ -182,7 +183,6 @@ button.delivery-row:hover,.verdict-count:enabled:hover { background:#f5faf9; col
 .list-caption { padding:12px 18px 0; color:var(--muted); font-size:12px }
 .filter-tag { padding:4px 15px; justify-content:space-between; background:var(--active); color:var(--brand); font-size:13px }
 .filter-tag span { text-overflow:ellipsis; white-space:nowrap; overflow:hidden }
-.fulfillment .panel-head,.access .panel-head,.evaluation .panel-head { border-bottom:1px solid var(--line) }
 .fulfillment.maximized { position:fixed; inset:8px; z-index:8; box-shadow:0 0 0 10px #dce5e9 }
 .canvas { position:relative; flex:1; min-height:0; display:flex; flex-direction:column; background:#fbfdfd }
 .choice-bar { padding:12px 14px 2px; justify-content:space-between; z-index:1 }
